@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn entry_fields_distinguish_absence_and_empty_and_refuse_ambiguous_insertions() -> io::Result<()>
     {
-        let mut vault = super::super::create("Synthetic metadata")?;
+        let mut vault = super::super::create(&uuid::Uuid::new_v4().to_string())?;
         let mut root = vault.db.root_mut();
         let mut available = root.add_entry();
         available.tags = (0..super::super::classification::MAX_TAGS)

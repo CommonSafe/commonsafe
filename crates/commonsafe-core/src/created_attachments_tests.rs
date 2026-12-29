@@ -87,8 +87,8 @@ fn operation(kind: u32, protected: u32, name: &str, argument: &[u8]) -> Attachme
 
 #[test]
 fn selected_attachment_transactions_preserve_history_and_encrypted_generations() -> io::Result<()> {
-    let password = "Synthetic attachment model";
-    let mut vault = create(password)?;
+    let password = Uuid::new_v4().to_string();
+    let mut vault = create(&password)?;
     let mut root = vault.db.root_mut();
     let mut first = root.add_entry();
     let id = first.id().uuid().into_bytes();
@@ -105,7 +105,7 @@ fn selected_attachment_transactions_preserve_history_and_encrypted_generations()
         .save_snapshot()
         .map_err(|error| io::Error::other(format!("Fixture seed snapshot: {error:?}")))?;
     let editor = Session::try_new(required(
-        open_authored(&seed, password, || false),
+        open_authored(&seed, &password, || false),
         "Fixture seed could not reopen",
     )?)?;
 
@@ -155,7 +155,7 @@ fn selected_attachment_transactions_preserve_history_and_encrypted_generations()
         with_session_result(editor.0, |vault| seal(vault, || false)),
         "Fixture attachment snapshot unavailable",
     )?;
-    let old = Vault::open(&seed, password)
+    let old = Vault::open(&seed, &password)
         .map_err(|error| io::Error::other(format!("Fixture original open: {error:?}")))?;
     let entry_id = EntryId::from_uuid(Uuid::from_bytes(id));
     let old_entry = required(old.db.entry(entry_id), "Fixture original entry missing")?;
@@ -166,7 +166,7 @@ fn selected_attachment_transactions_preserve_history_and_encrypted_generations()
     assert!(old_attachment.data.is_protected());
     assert_eq!(old_attachment.data.get(), &[0, 7, 255]);
     let imported = Session::try_new(
-        Vault::open(&saved, password)
+        Vault::open(&saved, &password)
             .map_err(|error| io::Error::other(format!("Fixture read-only open: {error:?}")))?,
     )?;
     assert_eq!(imported.list(&id), (1, vec![]));
@@ -177,7 +177,7 @@ fn selected_attachment_transactions_preserve_history_and_encrypted_generations()
     );
 
     let new = required(
-        open_authored(&saved, password, || false),
+        open_authored(&saved, &password, || false),
         "Fixture saved attachments could not reopen",
     )?;
     let live = required(new.db.entry(entry_id), "Fixture saved entry missing")?;
@@ -236,7 +236,7 @@ fn selected_attachment_transactions_preserve_history_and_encrypted_generations()
 #[test]
 #[deny(clippy::indexing_slicing, clippy::unwrap_used)]
 fn attachment_edits_refuse_invalid_names_and_bound_requests_and_retained_bytes() -> io::Result<()> {
-    let mut vault = create("Synthetic attachment limits")?;
+    let mut vault = create(&Uuid::new_v4().to_string())?;
     let mut root = vault.db.root_mut();
     let first = root.add_entry().id().uuid().into_bytes();
     let second = root.add_entry().id().uuid().into_bytes();
@@ -329,7 +329,7 @@ fn attachment_edits_refuse_invalid_names_and_bound_requests_and_retained_bytes()
 #[deny(clippy::indexing_slicing, clippy::unwrap_used)]
 fn net_attachment_noops_skip_history_and_retained_binaries_count_against_budget() -> io::Result<()>
 {
-    let mut vault = create("Synthetic attachment atomicity")?;
+    let mut vault = create(&Uuid::new_v4().to_string())?;
     let mut root = vault.db.root_mut();
     let mut target = root.add_entry();
     let id = target.id();
