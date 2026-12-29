@@ -270,61 +270,58 @@ fn legacy_restore_requires_conflict_record_and_upgrades_on_next_conflict_write()
 }
 
 #[test]
-fn interrupted_conflict_publish_leaves_the_previous_candidate_and_sibling() {
+fn interrupted_conflict_publish_leaves_the_previous_candidate_and_sibling() -> std::io::Result<()> {
     let scratch = Scratch::create();
     let journal = Journal::new(&scratch.0);
-    journal.stage(&pending()).unwrap();
-    let first = Snapshot::new(id(11), Some(id(1)), b"first".to_vec()).unwrap();
-    let second = Snapshot::new(id(12), Some(id(1)), b"second".to_vec()).unwrap();
-    journal
-        .keep_conflicts(&pending(), std::slice::from_ref(&first))
-        .unwrap();
+    journal.stage(&pending())?;
+    let first = Snapshot::new(id(11), Some(id(1)), b"first".to_vec())?;
+    let second = Snapshot::new(id(12), Some(id(1)), b"second".to_vec())?;
+    journal.keep_conflicts(&pending(), std::slice::from_ref(&first))?;
 
     // A restored/second process cannot publish while a writer holds the lease.
-    let reopened = Workspace::reopen_synthetic(&scratch.1).unwrap();
+    let reopened = Workspace::reopen_synthetic(&scratch.1)?;
     let another = Journal::new(&reopened);
-    scratch
-        .0
-        .with_sync_lock(|| {
-            assert!(another
-                .keep_conflicts(&pending(), &[first.clone(), second.clone()])
-                .is_err());
-            Ok(())
-        })
-        .unwrap();
+    scratch.0.with_sync_lock(|| {
+        assert!(another
+            .keep_conflicts(&pending(), &[first.clone(), second.clone()])
+            .is_err());
+        Ok(())
+    })?;
     assert_eq!(
-        another.load(binding()).unwrap().peers.as_slice(),
+        another.load(binding())?.peers.as_slice(),
         std::slice::from_ref(&first)
     );
-    assert_eq!(another.load(binding()).unwrap().pending, pending());
-    another
-        .keep_conflicts(&pending(), &[first.clone(), second.clone()])
-        .unwrap();
-    assert_eq!(journal.load(binding()).unwrap().peers, [first, second]);
+    assert_eq!(another.load(binding())?.pending, pending());
+    another.keep_conflicts(&pending(), &[first.clone(), second.clone()])?;
+    assert_eq!(journal.load(binding())?.peers, [first, second]);
+    Ok(())
 }
 
 #[test]
-fn largest_allowed_conflict_set_restores_and_extra_peer_is_refused() {
+fn largest_allowed_conflict_set_restores_and_extra_peer_is_refused() -> std::io::Result<()> {
     let scratch = Scratch::create();
     let journal = Journal::new(&scratch.0);
     let pending = Pending::new(
         binding(),
         id(4),
-        Snapshot::new(id(1), None, vec![1; MAX_CIPHERTEXT]).unwrap(),
-        Snapshot::new(id(5), Some(id(1)), vec![5; MAX_CIPHERTEXT]).unwrap(),
-    )
-    .unwrap();
-    journal.stage(&pending).unwrap();
-    let mut peers: Vec<_> = (11..11 + MAX_PEERS as u8)
-        .map(|n| Snapshot::new(id(n), Some(id(1)), vec![n; MAX_CIPHERTEXT]).unwrap())
-        .collect();
-    journal.keep_conflicts(&pending, &peers).unwrap();
-    assert_eq!(journal.load(binding()).unwrap().peers, peers);
+        Snapshot::new(id(1), None, vec![1; MAX_CIPHERTEXT])?,
+        Snapshot::new(id(5), Some(id(1)), vec![5; MAX_CIPHERTEXT])?,
+    )?;
+    journal.stage(&pending)?;
+    let end = 11u8
+        .checked_add(u8::try_from(MAX_PEERS).map_err(io::Error::other)?)
+        .ok_or_else(|| io::Error::other("Fictional peer identifier range overflow"))?;
+    let mut peers = (11..end)
+        .map(|n| Snapshot::new(id(n), Some(id(1)), vec![n; MAX_CIPHERTEXT]))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    journal.keep_conflicts(&pending, &peers)?;
+    assert_eq!(journal.load(binding())?.peers, peers);
 
-    peers.push(Snapshot::new(id(20), Some(id(1)), b"extra".to_vec()).unwrap());
+    peers.push(Snapshot::new(id(20), Some(id(1)), b"extra".to_vec())?);
     assert!(journal.keep_conflicts(&pending, &peers).is_err());
     peers.pop();
-    let restored = journal.load(binding()).unwrap();
+    let restored = journal.load(binding())?;
     assert_eq!(restored.pending, pending);
     assert_eq!(restored.peers, peers);
+    Ok(())
 }
