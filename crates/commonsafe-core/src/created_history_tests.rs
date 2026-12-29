@@ -1,8 +1,20 @@
+#![deny(clippy::unwrap_used, clippy::indexing_slicing)]
+
 use super::*;
 use crate::{commonsafe_lock, register_session, Vault};
 use keepass::db::{fields, Times, Value};
 
 type Row = (usize, u32, i64);
+
+struct FixtureSession(u64);
+impl Drop for FixtureSession {
+    fn drop(&mut self) {
+        commonsafe_lock(self.0);
+    }
+}
+fn required<T>(value: Option<T>, context: &'static str) -> std::io::Result<T> {
+    value.ok_or_else(|| std::io::Error::other(context))
+}
 
 extern "C" fn collect(context: *mut c_void, index: usize, has_date: u32, date: i64) {
     // SAFETY: The inventory helper passes its exclusive stack Vec to the synchronous visitor and
@@ -28,15 +40,6 @@ fn inventory(handle: u64, id: &[u8; 16]) -> (i32, Vec<Row>) {
 #[test]
 #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
 fn history_snapshot_preserves_fields_payloads_and_version_order_on_reopen() -> std::io::Result<()> {
-    struct FixtureSession(u64);
-    impl Drop for FixtureSession {
-        fn drop(&mut self) {
-            commonsafe_lock(self.0);
-        }
-    }
-    fn required<T>(value: Option<T>, context: &'static str) -> std::io::Result<T> {
-        value.ok_or_else(|| std::io::Error::other(context))
-    }
     let key = Uuid::new_v4().to_string();
     let mut vault = super::super::create(&key)?;
     let mut root = vault.db.root_mut();
@@ -209,11 +212,11 @@ fn history_snapshot_refuses_count_and_weight_limits_without_pruning() -> std::io
 }
 
 #[test]
-fn credential_edits_at_history_limit_are_atomic_and_noops_still_succeed() {
+fn credential_edits_at_history_limit_are_atomic_and_noops_still_succeed() -> std::io::Result<()> {
     use crate::{EntryField, Error};
 
-    let key = "Synthetic automatic history cap";
-    let mut vault = super::super::create(key).unwrap();
+    let key = Uuid::new_v4().to_string();
+    let mut vault = super::super::create(&key)?;
     let mut root = vault.db.root_mut();
     let mut entry = root.add_entry();
     let id = entry.id();
@@ -224,9 +227,16 @@ fn credential_edits_at_history_limit_are_atomic_and_noops_still_succeed() {
     entry.set_icon_custom_new(vec![1, 17, 42]);
 
     for _ in 0..MAX_ENTRY_VERSIONS {
-        entry.snapshot_history().unwrap();
+        required(
+            entry.snapshot_history(),
+            "Fixture history snapshot unavailable",
+        )?;
     }
-    let handle = register_session(vault).unwrap();
+    let session = FixtureSession(required(
+        register_session(vault),
+        "History-limit fixture session unavailable",
+    )?);
+    let handle = session.0;
     let no_op = [
         (EntryField::Username, "Synthetic username"),
         (EntryField::Password, "Synthetic unchanged password"),
@@ -235,33 +245,44 @@ fn credential_edits_at_history_limit_are_atomic_and_noops_still_succeed() {
         (EntryField::Username, "New username"),
         (EntryField::Notes, "New notes"),
     ];
-    with_session_result(handle, |vault| {
-        let original = vault.db.clone();
-        assert_eq!(vault.edit_fields(id, &no_op), Ok(()));
-        assert_eq!(vault.edit_fields(id, &actual), Err(Error::InvalidEdit));
-        assert_eq!(vault.db, original);
+    required(
+        with_session_result(handle, |vault| {
+            let original = vault.db.clone();
+            assert_eq!(vault.edit_fields(id, &no_op), Ok(()));
+            assert_eq!(vault.edit_fields(id, &actual), Err(Error::InvalidEdit));
+            assert_eq!(vault.db, original);
 
-        let empty = vault.db.root_mut().add_entry().id();
-        vault.db.meta.history_max_size = Some(1024);
-        let before = vault.db.clone();
-        assert_eq!(vault.edit_fields(empty, &actual), Err(Error::InvalidEdit));
-        assert_eq!(vault.db, before);
-        Some(())
-    })
-    .unwrap();
-    commonsafe_lock(handle);
+            let empty = vault.db.root_mut().add_entry().id();
+            vault.db.meta.history_max_size = Some(1024);
+            let before = vault.db.clone();
+            assert_eq!(vault.edit_fields(empty, &actual), Err(Error::InvalidEdit));
+            assert_eq!(vault.db, before);
+            Some(())
+        }),
+        "History-limit fixture results unavailable",
+    )?;
+    drop(session);
+    Ok(())
 }
 
 #[test]
-fn restore_refuses_stale_inventory_invalid_positions_and_caps_without_mutation() {
-    let mut vault = super::super::create("Synthetic restore refusal").unwrap();
+fn restore_refuses_stale_inventory_invalid_positions_and_caps_without_mutation(
+) -> std::io::Result<()> {
+    let mut vault = super::super::create(&Uuid::new_v4().to_string())?;
     let mut root = vault.db.root_mut();
     let mut entry = root.add_entry();
     let id = entry.id();
     let bytes = id.uuid().into_bytes();
     entry.set_unprotected(fields::TITLE, "Synthetic unchanged");
-    entry.snapshot_history().unwrap();
-    let handle = register_session(vault).unwrap();
+    required(
+        entry.snapshot_history(),
+        "Fixture history snapshot unavailable",
+    )?;
+    let session = FixtureSession(required(
+        register_session(vault),
+        "Restore fixture session unavailable",
+    )?);
+    let handle = session.0;
     // SAFETY: The inline HistorySelection is initialized, aligned, immutable, and lives through
     // the synchronous call.
     let restore = |session, revision, position, count| unsafe {
@@ -288,35 +309,42 @@ fn restore_refuses_stale_inventory_invalid_positions_and_caps_without_mutation()
     assert_eq!(unsafe { snapshot(handle, bytes.as_ptr()) }, 0);
     assert_eq!(restore(handle, 0, 0, 1), 1);
     assert_eq!(inventory(handle, &bytes).1.len(), 2);
-    with_session_result(handle, |vault| {
-        vault
-            .db
-            .entry_mut(id)?
-            .set_unprotected(fields::TITLE, "Synthetic replacement");
-        vault.db.meta.history_max_items = Some(2);
-        Some(())
-    })
-    .unwrap();
+    required(
+        with_session_result(handle, |vault| {
+            vault
+                .db
+                .entry_mut(id)?
+                .set_unprotected(fields::TITLE, "Synthetic replacement");
+            vault.db.meta.history_max_items = Some(2);
+            Some(())
+        }),
+        "Restore fixture edit unavailable",
+    )?;
     assert_eq!(restore(handle, 1, 0, 2), 1);
-    with_session_result(handle, |vault| {
-        let entry = vault.db.entry(id)?;
-        assert_eq!(entry.get_title(), Some("Synthetic replacement"));
-        assert_eq!(versions(&entry).len(), 2);
-        vault.db.meta.history_max_items = None;
-        vault.db.meta.history_max_size = Some(1024);
-        Some(())
-    })
-    .unwrap();
+    required(
+        with_session_result(handle, |vault| {
+            let entry = vault.db.entry(id)?;
+            assert_eq!(entry.get_title(), Some("Synthetic replacement"));
+            assert_eq!(versions(&entry).len(), 2);
+            vault.db.meta.history_max_items = None;
+            vault.db.meta.history_max_size = Some(1024);
+            Some(())
+        }),
+        "Restore fixture inventory unavailable",
+    )?;
     assert_eq!(restore(handle, 1, 0, 2), 1);
-    with_session_result(handle, |vault| {
-        let entry = vault.db.entry(id)?;
-        assert_eq!(entry.get_title(), Some("Synthetic replacement"));
-        assert_eq!(versions(&entry).len(), 2);
-        Some(())
-    })
-    .unwrap();
-    commonsafe_lock(handle);
+    required(
+        with_session_result(handle, |vault| {
+            let entry = vault.db.entry(id)?;
+            assert_eq!(entry.get_title(), Some("Synthetic replacement"));
+            assert_eq!(versions(&entry).len(), 2);
+            Some(())
+        }),
+        "Restore fixture final inventory unavailable",
+    )?;
+    drop(session);
     assert_eq!(restore(handle, 1, 0, 2), 1);
+    Ok(())
 }
 
 #[test]
