@@ -49,6 +49,12 @@ python3 ci/compare-local-clippy.py baseline-all.jsonl candidate-all.jsonl --touc
 
 Exit 1 means an increased category or a touched coordinate needs review. Exit 2 means invalid or incomplete evidence. Exit 0 means the helper found neither issue in the supplied logs and path list. A line shift can move an existing diagnostic. Use the actual diff to prove it is the same pre-existing site, record the mapping and keep the original logs. A replacement at the same coordinate can fool a coordinate match, so review matched sites on edited lines too. Hold the candidate if any site remains ambiguous or if the path list, scope, log origin or successful exit cannot be verified. The helper cannot verify those properties, evaluate assertions, execute commands or accept a change.
 
+When changing the audit comparison helper or its fixture tests, run its standalone contract tests. They use fictional Cargo records and require only the Python standard library.
+
+```sh
+python3 -B ci/test-compare-local-clippy.py
+```
+
 ## First pilot and stop criteria
 
 A first GLM pilot, if separately approved, would use an independently authored, disposable fictional Rust module outside CommonSafe. Give it a tiny fixed-width inventory row task with a few invented labels and numbers and an expected-output test. Limit the output to a proposed diff on that one module and a short explanation. Keep the initial CommonSafe source, history, configuration and audit logs local. Review the exact allowed payload and provider handling before any submission. Treat the returned diff as inert until the checks above are complete.
