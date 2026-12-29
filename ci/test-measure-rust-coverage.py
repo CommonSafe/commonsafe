@@ -80,6 +80,25 @@ class CoverageTests(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 self.helper['validate_test_results'](rows, 2)
 
+    def test_runner_manifest_identifies_primary_profile_and_ignores_child_other_binary(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            harness = root / 'target' / 'test-harness'
+            run = root / 'harness.0001'
+            run.mkdir()
+            (run / 'name').write_text('test-harness\n')
+            (run / 'pid').write_text('321\n')
+            primary = run / '123_0-321.profraw'
+            matching_child = run / '123_0-322.profraw'
+            other = run / '456_0-323.profraw'
+            for file in (primary, matching_child, other):
+                file.touch()
+            selected = self.helper['read_harness_runs'](root, [harness])
+            self.assertEqual(selected[harness], sorted([primary, matching_child]))
+            primary.unlink()
+            with self.assertRaises(ValueError):
+                self.helper['read_harness_runs'](root, [harness])
+
     def test_profile_selection_is_exact_and_requires_matches(self):
         raw = [Path('123_0-12.profraw'), Path('123_0-45.profraw'),
                Path('1234_0-12.profraw'), Path('7_0-12.profraw')]

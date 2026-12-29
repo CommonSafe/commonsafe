@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/rust-coverage.yml
       - ci/measure-rust-coverage.py
+      - ci/run-coverage-harness.sh
       - ci/test-measure-rust-coverage.py
 permissions:
   contents: read
@@ -41,13 +42,16 @@ jobs:
             export "COMMONSAFE_${kind}_FIXTURE_PYTHON=$fixture_python"
           done
           coverage_dir="$(mktemp -d "$RUNNER_TEMP/commonsafe-coverage.XXXXXX")"
-          mkdir "$coverage_dir/raw"
+          mkdir "$coverage_dir/raw" "$coverage_dir/build"
           export CARGO_TARGET_DIR="$coverage_dir/target"
           export RUSTFLAGS='-C instrument-coverage'
-          export LLVM_PROFILE_FILE="$coverage_dir/raw/%m-%p.profraw"
+          export COMMONSAFE_COVERAGE_RUN_DIR="$coverage_dir/raw"
+          export LLVM_PROFILE_FILE="$coverage_dir/build/%m-%p.profraw"
           sysroot="$(rustup run 1.100.0 rustc --print sysroot)"
           host="$(rustup run 1.100.0 rustc -vV | sed -n 's/^host: //p')"
-          cargo +1.100.0 test --release --locked --all-targets --all-features --message-format=json |
+          runner_var="CARGO_TARGET_$(printf '%s' "$host" | tr '[:lower:]-' '[:upper:]_')_RUNNER"
+          export "$runner_var=$GITHUB_WORKSPACE/ci/run-coverage-harness.sh"
+          cargo +1.100.0 test --target "$host" --release --locked --all-targets --all-features --message-format=json |
             tee "$coverage_dir/cargo.log"
           python3 ci/measure-rust-coverage.py --source-root "$GITHUB_WORKSPACE" \
             --target-dir "$CARGO_TARGET_DIR" --raw-dir "$coverage_dir/raw" \

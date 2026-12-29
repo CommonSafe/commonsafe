@@ -1,14 +1,13 @@
 """Report aggregate Rust line coverage from a successful instrumented test run.
 
-Match raw profiles to each compiled test harness by its runtime signature;
-merging profiles across differently compiled binaries can silently undercount.
-The disposable signature probes are not included in the measurements.
+Read profiles created by the Cargo coverage runner for each test harness.
+Merging profiles across differently compiled binaries can silently undercount.
+The report does not execute test harnesses or run code from the Cargo log.
 """
 
 import argparse
 from collections import defaultdict
 import json
-import os
 import re
 from pathlib import Path
 import subprocess
@@ -101,43 +100,52 @@ def validate_test_results(log_lines, harness_count):
     return passed
 
 
+def read_harness_runs(raw_dir, harnesses):
+    """Match runner records to artifacts and the primary process profile."""
+    names = {harness.name: harness for harness in harnesses}
+    if len(names) != len(harnesses):
+        raise ValueError('Cargo harness names are ambiguous')
+    selected = {}
+    for directory in sorted(raw_dir.glob('harness.*')):
+        if not directory.is_dir() or directory.is_symlink():
+            raise ValueError('Unexpected runner record')
+        name = (directory / 'name').read_text(encoding='utf-8').strip()
+        pid = (directory / 'pid').read_text(encoding='utf-8').strip()
+        if name not in names or not pid.isdecimal() or names[name] in selected:
+            raise ValueError('Invalid or duplicate runner record')
+        raw = sorted(directory.glob('*.profraw'))
+        primary = [path for path in raw if path.name.endswith(f'-{pid}.profraw')]
+        if len(primary) != 1:
+            raise ValueError('Expected exactly one original primary harness profile')
+        selected[names[name]] = select_profiles(raw, primary[0].name.rsplit('-', 1)[0])
+    if set(selected) != set(harnesses):
+        raise ValueError('Missing coverage runner records')
+    return selected
+
+
 def measure(root, target, raw_dir, cargo_log, llvm):
     harnesses = find_harnesses(cargo_log, target)
     passed = validate_test_results(cargo_log.read_text(encoding='utf-8').splitlines(), len(harnesses))
-    raw = sorted(raw_dir.glob('*.profraw'))
-    if not raw:
-        raise ValueError('No original raw profiles')
+    runs = read_harness_runs(raw_dir, harnesses)
     tracked = set(subprocess.check_output(
         ['git', '-C', str(root), 'ls-files', '-z'], text=True).split('\0'))
     reports = []
-    used = set()
     with tempfile.TemporaryDirectory(prefix='commonsafe-coverage-') as temp:
         scratch = Path(temp)
         for index, harness in enumerate(harnesses):
-            probe = scratch / str(index)
-            probe.mkdir()
-            env = dict(os.environ, LLVM_PROFILE_FILE=str(probe / '%m-%p.profraw'))
-            subprocess.run([str(harness), '--list'], env=env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, check=True, timeout=30)
-            signatures = {path.name.rsplit('-', 1)[0] for path in probe.glob('*.profraw')}
-            if len(signatures) != 1:
-                raise ValueError('Could not determine a unique test harness signature')
-            selected = select_profiles(raw, signatures.pop())
-            if used.intersection(selected):
-                raise ValueError('A raw profile matches more than one test harness')
-            used.update(selected)
-            prof = probe / 'merged.profdata'
+            prof = scratch / f'harness-{index}.profdata'
             subprocess.run([str(llvm / 'llvm-profdata'), 'merge', '-sparse',
-                            *map(str, selected), '-o', str(prof)], check=True)
+                            *map(str, runs[harness]), '-o', str(prof)], check=True)
             report = subprocess.run([str(llvm / 'llvm-cov'), 'export', '--format=lcov',
-                                     '--instr-profile=' + str(prof), str(harness)],
+                                     '--instr-profile=' + str(prof), '--', str(harness)],
                                     capture_output=True, text=True, check=True)
             if report.stderr.strip():
                 raise ValueError('LLVM coverage reported a warning; no baseline emitted')
             reports.append(report.stdout)
     result = combine_lines(reports, root, tracked)
-    result['inputs'] = {'test_harnesses': len(harnesses), 'tests_passed': passed, 'matched_original_raw_profiles': len(used),
-                        'all_raw_profiles': len(raw),
+    result['inputs'] = {'test_harnesses': len(harnesses), 'tests_passed': passed,
+                        'matched_original_raw_profiles': sum(map(len, runs.values())),
+                        'all_raw_profiles': len(list(raw_dir.glob('harness.*/*.profraw'))),
                         'tracked_first_party_rust_files': sum(
                             path.startswith('crates/') and path.endswith('.rs') for path in tracked),
                         'excluded': 'non-test harnesses, build-time profiles and uninstrumented code'}
