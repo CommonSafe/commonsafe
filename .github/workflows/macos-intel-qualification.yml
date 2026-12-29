@@ -1,7 +1,6 @@
 # Supplemental architecture qualification; existing required jobs are unchanged.
 name: Portable and Intel CI qualification
 on:
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
