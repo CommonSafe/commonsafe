@@ -19,13 +19,13 @@ unset CARGO_ENCODED_RUSTFLAGS
 export RUSTFLAGS='-C instrument-coverage'
 cargo_test=(rustup run "$toolchain" cargo test --locked --release --all-features -p commonsafe-core --lib --message-format=json)
 
-LLVM_PROFILE_FILE="$scratch/build/%m-%p.profraw" "${cargo_test[@]}" --no-run > "$scratch/build.jsonl"
-artifact="$(python3 ci/rust-unit-coverage.py artifact "$scratch/build.jsonl" "$CARGO_TARGET_DIR")"
+artifact="$(LLVM_PROFILE_FILE="$scratch/build/%m-%p.profraw" "${cargo_test[@]}" --no-run |
+    python3 ci/rust-unit-coverage.py artifact "$CARGO_TARGET_DIR")"
 if ! LLVM_PROFILE_FILE="$scratch/run/%m-%p.profraw" "${cargo_test[@]}" > "$scratch/run.jsonl"; then
     cat "$scratch/run.jsonl" >&2
     exit 1
 fi
-run_artifact="$(python3 ci/rust-unit-coverage.py artifact "$scratch/run.jsonl" "$CARGO_TARGET_DIR")"
+run_artifact="$(python3 ci/rust-unit-coverage.py artifact "$CARGO_TARGET_DIR" < "$scratch/run.jsonl")"
 if [[ "$run_artifact" != "$artifact" ]]; then
     echo "Cargo reported a different unit test executable for the measured run." >&2
     exit 1
@@ -62,9 +62,9 @@ require_quiet_llvm() {
 
 require_quiet_llvm "$llvm_bin/llvm-profdata" merge -sparse \
     -o "$scratch/unit.profdata" "${profiles[@]}"
-require_quiet_llvm "$llvm_bin/llvm-cov" export --summary-only \
-    -instr-profile="$scratch/unit.profdata" "$artifact" --sources "${sources[@]}" > "$scratch/report.json"
-summary="$(python3 ci/rust-unit-coverage.py summary "$scratch/report.json" "${sources[@]}")"
+summary="$(require_quiet_llvm "$llvm_bin/llvm-cov" export --summary-only \
+    -instr-profile="$scratch/unit.profdata" "$artifact" --sources "${sources[@]}" |
+    python3 ci/rust-unit-coverage.py summary "${sources[@]}")"
 printf '%s\n' "$summary"
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     printf '%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY"

@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 
 
 def unit_artifact(messages, root, target_dir):
@@ -76,20 +77,16 @@ def line_summary(report, sources):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    artifact = commands.add_parser("artifact")
-    artifact.add_argument("log", type=Path)
+    artifact = commands.add_parser("artifact", description="Read Cargo JSON lines from standard input.")
     artifact.add_argument("target", type=Path)
-    summary = commands.add_parser("summary")
-    summary.add_argument("report", type=Path)
+    summary = commands.add_parser("summary", description="Read an LLVM coverage export from standard input.")
     summary.add_argument("sources", nargs="+", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "artifact":
-            with args.log.open(encoding="utf-8") as stream:
-                print(unit_artifact(stream, Path.cwd(), args.target.resolve()))
+            print(unit_artifact(sys.stdin, Path.cwd(), args.target.resolve()))
         else:
-            with args.report.open(encoding="utf-8") as stream:
-                print(line_summary(json.load(stream), {source.resolve() for source in args.sources}))
+            print(line_summary(json.load(sys.stdin), {source.resolve() for source in args.sources}))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         parser.exit(1, f"Unit coverage: {error}\n")
 

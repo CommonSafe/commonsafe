@@ -1,15 +1,34 @@
 #!/usr/bin/env python3
 """Fictional Cargo and LLVM metadata checks."""
 
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("coverage_helper", Path(__file__).with_name("rust-unit-coverage.py"))
 coverage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(coverage)
+
+
+def run_cli(args, stream):
+    output, errors = io.StringIO(), io.StringIO()
+    with (
+        patch.object(sys, "argv", ["rust-unit-coverage.py", *args]),
+        patch.object(sys, "stdin", io.StringIO(stream)),
+        redirect_stdout(output),
+        redirect_stderr(errors),
+    ):
+        try:
+            coverage.main()
+        except SystemExit as error:
+            return error.code, output.getvalue(), errors.getvalue()
+    return 0, output.getvalue(), errors.getvalue()
 
 
 class UnitArtifactTests(unittest.TestCase):
@@ -39,6 +58,12 @@ class UnitArtifactTests(unittest.TestCase):
         integration = self.artifact | {"target": self.artifact["target"] | {"name": "integration"}}
         normal_library = self.artifact | {"profile": {"test": False}, "executable": None}
         self.assertEqual(self.select(normal_library, integration, self.artifact, self.finished), self.executable)
+
+    def test_cli_reads_cargo_result_stream_from_stdin(self):
+        records = "\n".join([json.dumps(self.artifact), json.dumps(self.finished), "test result: ok. 1 passed"])
+        with patch.object(Path, "cwd", return_value=self.root):
+            result = run_cli(["artifact", str(self.target_dir)], records)
+        self.assertEqual(result, (0, f"{self.executable}\n", ""))
 
     def test_refuses_missing_or_ambiguous_unit_artifact(self):
         for messages in [(), (self.artifact, self.artifact)]:
@@ -79,6 +104,17 @@ class LineSummaryTests(unittest.TestCase):
             coverage.line_summary(self.report, self.sources),
             "CommonSafe Rust unit line coverage: 149/200 (74.50%)",
         )
+
+    def test_cli_reads_llvm_export_from_stdin(self):
+        result = run_cli(["summary", *sorted(map(str, self.sources))], json.dumps(self.report, indent=2))
+        self.assertEqual(result, (0, "CommonSafe Rust unit line coverage: 149/200 (74.50%)\n", ""))
+
+    def test_cli_refuses_malformed_stdin_without_output(self):
+        args = ["summary", *sorted(map(str, self.sources))]
+        status, output, errors = run_cli(args, "{")
+        self.assertEqual(status, 1)
+        self.assertEqual(output, "")
+        self.assertIn("Unit coverage:", errors)
 
     def test_refuses_empty_duplicate_or_out_of_scope_records(self):
         for files in [[], self.data["files"] * 2, [{"filename": "unrelated.rs"}]]:
