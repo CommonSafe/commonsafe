@@ -1217,25 +1217,23 @@ mod tests {
     }
 
     #[test]
-    fn deleting_an_app_owned_entry_preserves_it_in_the_recycle_bin() {
+    fn deleting_an_app_owned_entry_preserves_it_in_the_recycle_bin() -> io::Result<()> {
         let test = PrivateTestVault::new("Synthetic recycle baseline");
         let editor = &test.editor;
         assert_eq!(editor.add("Synthetic selected"), 0);
-        let id =
-            with_session_result(editor.session(), |vault| Some(vault.entries().next()?.0)).unwrap();
+        let id = with_session_result(editor.session(), |vault| Some(vault.entries().next()?.0))
+            .ok_or_else(|| io::Error::other("Find entry selected for recycling"))?;
         assert_eq!(editor.delete(id), 0);
         with_session_result(editor.session(), |vault| {
             assert!(vault.entries().next().is_none());
-            let entry = vault
-                .db
-                .entry(id)
-                .expect("discarded entry must remain recoverable");
+            let entry = vault.db.entry(id)?;
             assert_eq!(entry.parent_id(), vault.db.recycle_bin()?.id());
             assert_eq!(entry.previous_parent_id(), Some(vault.db.root().id()));
             assert!(!vault.db.deleted_objects.contains_key(&id.uuid()));
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Verify recycled entry metadata"))?;
+        Ok(())
     }
 
     #[test]
@@ -1678,7 +1676,8 @@ mod tests {
     }
 
     #[test]
-    fn app_owned_history_restore_keeps_live_location_and_retains_recovery_on_disk() {
+    fn app_owned_history_restore_keeps_live_location_and_retains_recovery_on_disk() -> io::Result<()>
+    {
         use keepass::db::{Times, Value};
 
         let key = "Synthetic history restore workspace";
@@ -1726,11 +1725,13 @@ mod tests {
             entry.move_to(live_parent).ok()?;
             Some((entry.id(), original_parent, live_parent))
         })
-        .unwrap();
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let prior_path = test.path.join(prior.name.to_str().unwrap());
-        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        .ok_or_else(|| io::Error::other("Build history restore fixture"))?;
+        editor.save()?;
+        let prior = editor.workspace.load()?;
+        let prior_path = test
+            .path
+            .join(prior.name.to_str().map_err(io::Error::other)?);
+        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key)?;
         use crate::created_model::history::HistorySelection;
         // SAFETY: The inline HistorySelection is aligned initialized immutable storage through
         // this synchronous restore; the editor is live.
@@ -1751,12 +1752,13 @@ mod tests {
         assert_eq!(restore(editor, session, 0, 1, 2), 1);
         assert_eq!(restore(editor, session, 1, 2, 3), 2);
         assert_eq!(restore(&stale, stale.session(), 0, 0, 2), 0);
-        editor.save().unwrap();
-        let saved = editor.workspace.load().unwrap();
+        editor.save()?;
+        let saved = editor.workspace.load()?;
         assert!(stale.save().is_err());
-        assert_eq!(editor.workspace.load().unwrap(), saved);
-        assert_eq!(fs::read(&prior_path).unwrap(), prior.snapshot.bytes);
-        let previous = Vault::open(&prior.snapshot.bytes, key).unwrap();
+        assert_eq!(editor.workspace.load()?, saved);
+        assert_eq!(fs::read(&prior_path)?, prior.snapshot.bytes);
+        let previous = Vault::open(&prior.snapshot.bytes, key)
+            .map_err(|error| io::Error::other(format!("Open prior history fixture: {error:?}")))?;
 
         editor.lock();
         assert_eq!(restore(editor, session, 1, 0, 3), 1);
@@ -1764,7 +1766,7 @@ mod tests {
         assert_ne!(viewer, 0);
         assert_eq!(restore(editor, viewer, 0, 0, 3), 1);
 
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), key)?;
         assert_eq!(restore(&reopened, session, 0, 0, 3), 1);
         with_session_result(reopened.session(), |vault| {
             let old_live = previous.db.entry(id)?;
@@ -1813,7 +1815,8 @@ mod tests {
             );
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Verify restored history and parent metadata"))?;
+        Ok(())
     }
 
     #[test]
@@ -2023,7 +2026,8 @@ mod tests {
     }
 
     #[test]
-    fn app_owned_history_removal_frees_one_slot_and_invalidates_equal_count_selection() {
+    fn app_owned_history_removal_frees_one_slot_and_invalidates_equal_count_selection(
+    ) -> io::Result<()> {
         use crate::created_model::history::{HistorySelection, HistoryUsage};
         use keepass::db::Value;
 
@@ -2076,7 +2080,7 @@ mod tests {
             entry.set_protected(fields::PASSWORD, "Synthetic current");
             Some(entry.id())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Build history capacity fixture"))?;
         let id_bytes = id.uuid().into_bytes();
         let summarize = |editor: &CreatedVault| {
             let mut output: Option<(HistorySelection, u32, u32, usize, usize)> = None;
@@ -2109,13 +2113,16 @@ mod tests {
         let remove = |editor: &CreatedVault, selection: &HistorySelection| unsafe {
             commonsafe_created_vault_history_remove_selected(editor, selection)
         };
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let path = test.path.join(prior.name.to_str().unwrap());
+        editor.save()?;
+        let prior = editor.workspace.load()?;
+        let path = test
+            .path
+            .join(prior.name.to_str().map_err(io::Error::other)?);
 
         let (status, output) = summarize(editor);
         assert_eq!(status, 0);
-        let (mut selection, fits, supported, total, full_weight) = output.unwrap();
+        let (mut selection, fits, supported, total, full_weight) =
+            output.ok_or_else(|| io::Error::other("Read initial history inventory"))?;
         selection.session = editor.session();
         assert_eq!(
             (selection.entry_id, selection.count, fits, supported, total),
@@ -2124,25 +2131,43 @@ mod tests {
         assert!(full_weight > 0);
         assert_eq!(edit(editor, "Synthetic refused change"), 1);
         assert_eq!(edit(editor, "Synthetic current"), 0);
-        assert_eq!(summarize(editor).1.unwrap().0.revision, selection.revision);
+        assert_eq!(
+            summarize(editor)
+                .1
+                .ok_or_else(|| io::Error::other("Read unchanged revision"))?
+                .0
+                .revision,
+            selection.revision
+        );
         with_session_result(editor.session(), |vault| {
             vault.db.meta.history_max_size = Some(1024);
             Some(())
         })
-        .unwrap();
-        assert_eq!(summarize(editor).1.unwrap().2, 0);
+        .ok_or_else(|| io::Error::other("Set restrictive history policy fixture"))?;
+        assert_eq!(
+            summarize(editor)
+                .1
+                .ok_or_else(|| io::Error::other("Read unsupported history inventory"))?
+                .2,
+            0
+        );
         assert_eq!(remove(editor, &selection), 1);
         with_session_result(editor.session(), |vault| {
             vault.db.meta.history_max_size = None;
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Restore history policy fixture"))?;
         assert_eq!(remove(editor, &selection), 0);
-        let (new_selection, fits, _, total, reduced_weight) = summarize(editor).1.unwrap();
+        let (new_selection, fits, _, total, reduced_weight) = summarize(editor)
+            .1
+            .ok_or_else(|| io::Error::other("Read reduced history inventory"))?;
         assert_eq!((new_selection.count, fits, total), (7, 1, 7));
         assert!(reduced_weight < full_weight);
         assert_eq!(edit(editor, "Synthetic resumed editing"), 0);
-        let refreshed = summarize(editor).1.unwrap().0;
+        let refreshed = summarize(editor)
+            .1
+            .ok_or_else(|| io::Error::other("Read renewed history selection"))?
+            .0;
         assert_eq!(refreshed.count, selection.count);
         assert_ne!(refreshed.revision, selection.revision);
         assert_eq!(remove(editor, &selection), 1);
@@ -2153,17 +2178,19 @@ mod tests {
             1
         );
 
-        editor.save().unwrap();
-        assert_eq!(fs::read(&path).unwrap(), prior.snapshot.bytes);
+        editor.save()?;
+        assert_eq!(fs::read(&path)?, prior.snapshot.bytes);
         editor.lock();
         assert_eq!(remove(editor, &selection), 1);
         assert_eq!(summarize(editor).0, 1);
         assert_ne!(editor.reopen_read_only(key), 0);
         assert_eq!(remove(editor, &selection), 1);
         assert_eq!(summarize(editor).0, 1);
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), key)?;
         assert_eq!(remove(&reopened, &selection), 1);
-        let previous = Vault::open(&prior.snapshot.bytes, key).unwrap();
+        let previous = Vault::open(&prior.snapshot.bytes, key).map_err(|error| {
+            io::Error::other(format!("Open prior history capacity fixture: {error:?}"))
+        })?;
         with_session_result(reopened.session(), |vault| {
             let original = previous.db.entry(id)?;
             let live = vault.db.entry(id)?;
@@ -2198,23 +2225,26 @@ mod tests {
             assert_eq!(vault.db.num_attachments(), 1);
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Verify persisted history inventory"))?;
+        Ok(())
     }
 
     #[test]
-    fn app_owned_history_snapshot_publishes_only_from_the_current_generation() {
+    fn app_owned_history_snapshot_publishes_only_from_the_current_generation() -> io::Result<()> {
         let key = "Synthetic history workspace";
         let mut test = PrivateTestVault::new(key);
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic entry"), 0);
         let id = with_session_result(editor.session(), |vault| Some(vault.entries().next()?.0))
-            .unwrap()
+            .ok_or_else(|| io::Error::other("Find history snapshot fixture entry"))?
             .uuid()
             .into_bytes();
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let path = test.path.join(prior.name.to_str().unwrap());
-        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        editor.save()?;
+        let prior = editor.workspace.load()?;
+        let path = test
+            .path
+            .join(prior.name.to_str().map_err(io::Error::other)?);
+        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key)?;
         // SAFETY: The editor is live and the initialized UUID array remains readable for all 16
         // bytes during snapshot.
         let snapshot = |editor: &CreatedVault| unsafe {
@@ -2222,11 +2252,11 @@ mod tests {
         };
         assert_eq!(snapshot(editor), 0);
         assert_eq!(snapshot(&stale), 0);
-        editor.save().unwrap();
-        let saved = editor.workspace.load().unwrap();
+        editor.save()?;
+        let saved = editor.workspace.load()?;
         assert!(stale.save().is_err());
-        assert_eq!(editor.workspace.load().unwrap(), saved);
-        assert_eq!(fs::read(&path).unwrap(), prior.snapshot.bytes);
+        assert_eq!(editor.workspace.load()?, saved);
+        assert_eq!(fs::read(&path)?, prior.snapshot.bytes);
         editor.lock();
         assert_eq!(snapshot(editor), 1);
         assert_ne!(editor.reopen_read_only(key), 0);
@@ -2238,7 +2268,7 @@ mod tests {
             *unsafe { &mut *context.cast::<usize>() } += 1;
         }
         let mut rows = 0usize;
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), key)?;
         assert_eq!(
             // SAFETY: The UUID and stack row counter are live, and the history visitor updates
             // only that exclusive context synchronously.
@@ -2253,13 +2283,16 @@ mod tests {
             0
         );
         assert_eq!(rows, 1);
-        let original = Vault::open(&fs::read(path).unwrap(), key).unwrap();
+        let original = Vault::open(&fs::read(path)?, key).map_err(|error| {
+            io::Error::other(format!("Open original history snapshot fixture: {error:?}"))
+        })?;
         assert!(original
             .db
             .entry(keepass::db::EntryId::from_uuid(uuid::Uuid::from_bytes(id)))
-            .unwrap()
+            .ok_or_else(|| io::Error::other("Find entry in prior snapshot"))?
             .historical(0)
             .is_none());
+        Ok(())
     }
 
     #[test]
@@ -2415,7 +2448,7 @@ mod tests {
     }
 
     #[test]
-    fn app_owned_icons_preserve_pool_history_and_prior_ciphertext() {
+    fn app_owned_icons_preserve_pool_history_and_prior_ciphertext() -> io::Result<()> {
         use crate::created_model::{
             entry_fields::{apply, inspect, EmailEdit},
             icons::{list, read, IconChoice},
@@ -2429,10 +2462,10 @@ mod tests {
         let session = editor.session();
         let old_image = data_encoding::BASE64
             .decode(b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
-            .unwrap();
+            .map_err(|error| io::Error::other(format!("Decode original fictional icon: {error:?}")))?;
         let new_image = data_encoding::BASE64
             .decode(b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC")
-            .unwrap();
+            .map_err(|error| io::Error::other(format!("Decode replacement fictional icon: {error:?}")))?;
         let (selected, other, old_icon, new_icon) = with_session_result(session, |vault| {
             let mut root = vault.db.root_mut();
             let mut entry = root.add_entry();
@@ -2453,8 +2486,8 @@ mod tests {
             let new_icon = icon.id();
             Some((selected, entry.id(), old_icon.uuid(), new_icon.uuid()))
         })
-        .unwrap();
-        let choices = list(session).unwrap();
+        .ok_or_else(|| io::Error::other("Build icon and history fixture"))?;
+        let choices = list(session).ok_or_else(|| io::Error::other("List initial icon choices"))?;
         assert_eq!(choices.len(), 2);
         assert!(choices.contains(&old_icon) && choices.contains(&new_icon));
         assert_eq!(
@@ -2462,14 +2495,18 @@ mod tests {
             Some(true)
         );
         assert_eq!(
-            inspect(session, selected).unwrap().icon,
+            inspect(session, selected)
+                .ok_or_else(|| io::Error::other("Read original icon selection"))?
+                .icon,
             IconChoice::Custom(old_icon)
         );
 
-        editor.save().unwrap();
-        let before = editor.workspace.load().unwrap();
-        let before_path = test.path.join(before.name.to_str().unwrap());
-        let mut stale = CreatedVault::open_owned(editor.workspace.id(), password).unwrap();
+        editor.save()?;
+        let before = editor.workspace.load()?;
+        let before_path = test
+            .path
+            .join(before.name.to_str().map_err(io::Error::other)?);
+        let mut stale = CreatedVault::open_owned(editor.workspace.id(), password)?;
         let edit = |handle, revision, icon, favorite| {
             apply(
                 handle,
@@ -2496,21 +2533,40 @@ mod tests {
             edit(session, 0, IconChoice::Custom(unknown), Some(true)),
             None
         );
-        assert!(!inspect(session, selected).unwrap().favorite);
+        assert!(
+            !inspect(session, selected)
+                .ok_or_else(|| io::Error::other("Read favorite after refused icon edit"))?
+                .favorite
+        );
         assert_eq!(
             edit(session, 0, IconChoice::Custom(old_icon), None),
             Some(())
         );
-        assert_eq!(inspect(session, selected).unwrap().revision, 0);
+        assert_eq!(
+            inspect(session, selected)
+                .ok_or_else(|| io::Error::other("Read revision after unchanged icon selection"))?
+                .revision,
+            0
+        );
 
         assert_eq!(edit(session, 0, IconChoice::BuiltIn(68), None), Some(()));
         assert_eq!(edit(session, 0, IconChoice::Clear, Some(true)), None);
-        editor.save().unwrap();
-        let built_in = editor.workspace.load().unwrap().snapshot;
+        editor.save()?;
+        let built_in = editor.workspace.load()?.snapshot;
         assert_eq!(edit(session, 1, IconChoice::Clear, None), Some(()));
-        assert_eq!(inspect(session, selected).unwrap().icon, IconChoice::Clear);
+        assert_eq!(
+            inspect(session, selected)
+                .ok_or_else(|| io::Error::other("Read cleared icon selection"))?
+                .icon,
+            IconChoice::Clear
+        );
         assert_eq!(edit(session, 2, IconChoice::Clear, None), Some(()));
-        assert_eq!(inspect(session, selected).unwrap().revision, 2);
+        assert_eq!(
+            inspect(session, selected)
+                .ok_or_else(|| io::Error::other("Read revision after unchanged clear"))?
+                .revision,
+            2
+        );
 
         assert_eq!(
             edit(session, 2, IconChoice::Custom(new_icon), Some(true)),
@@ -2520,24 +2576,27 @@ mod tests {
             edit(stale.session(), 0, IconChoice::BuiltIn(0), None),
             Some(())
         );
-        editor.save().unwrap();
-        let candidate = editor.workspace.load().unwrap();
+        editor.save()?;
+        let candidate = editor.workspace.load()?;
         assert!(stale.save().is_err());
-        assert_eq!(editor.workspace.load().unwrap(), candidate);
-        assert_eq!(fs::read(&before_path).unwrap(), before.snapshot.bytes);
+        assert_eq!(editor.workspace.load()?, candidate);
+        assert_eq!(fs::read(&before_path)?, before.snapshot.bytes);
 
         editor.lock();
         assert!(list(session).is_none());
         assert!(read(session, old_icon, |_| true).is_none());
         assert!(edit(session, 3, IconChoice::Clear, None).is_none());
-        let viewer =
-            register_session(Vault::open(&candidate.snapshot.bytes, password).unwrap()).unwrap();
+        let viewer = register_session(Vault::open(&candidate.snapshot.bytes, password).map_err(
+            |error| io::Error::other(format!("Open icon snapshot as a viewer: {error:?}")),
+        )?)
+        .ok_or_else(|| io::Error::other("Register fictional icon viewer"))?;
         assert!(inspect(viewer, selected).is_none());
         assert!(edit(viewer, 0, IconChoice::Clear, None).is_none());
         commonsafe_lock(viewer);
 
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), password).unwrap();
-        let state = inspect(reopened.session(), selected).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), password)?;
+        let state = inspect(reopened.session(), selected)
+            .ok_or_else(|| io::Error::other("Inspect persisted icon selection"))?;
         assert!(state.favorite);
         assert_eq!(state.icon, IconChoice::Custom(new_icon));
         with_session_result(reopened.session(), |vault| {
@@ -2563,7 +2622,7 @@ mod tests {
                 current_icon.id()
             );
             assert_eq!(entry.get("Email"), Some("preserved@example.invalid"));
-            assert!(entry.fields["Email"].is_protected());
+            assert!(entry.fields.get("Email")?.is_protected());
             assert_eq!(
                 entry.attachment_by_name("sample.bin")?.id(),
                 previous.attachment_by_name("sample.bin")?.id()
@@ -2572,7 +2631,7 @@ mod tests {
             assert!(entry.historical(4).is_none());
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Verify persisted icon pool and entry history"))?;
 
         if let Some(output) = std::env::var_os("COMMONSAFE_RICH_TEST_OUTPUT") {
             for (name, snapshot) in [
@@ -2580,12 +2639,11 @@ mod tests {
                 ("icons-built-in.kdbx", built_in),
                 ("icons-edited.kdbx", candidate.snapshot),
             ] {
-                fs::File::create_new(std::path::Path::new(&output).join(name))
-                    .unwrap()
-                    .write_all(&snapshot.bytes)
-                    .unwrap();
+                fs::File::create_new(std::path::Path::new(&output).join(name))?
+                    .write_all(&snapshot.bytes)?;
             }
         }
+        Ok(())
     }
 
     #[test]
@@ -3251,16 +3309,21 @@ mod tests {
     }
 
     #[test]
-    fn authored_attachment_saves_and_reopens_without_replacing_prior_copy() {
+    fn authored_attachment_saves_and_reopens_without_replacing_prior_copy() -> io::Result<()> {
         use keepass::db::Value;
 
         let password = "Synthetic attachment workspace";
         let mut test = PrivateTestVault::new(password);
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic attachment entry"), 0);
-        editor.save().unwrap();
-        let previous = editor.latest.as_ref().unwrap();
-        let old_path = test.path.join(previous.name.to_str().unwrap());
+        editor.save()?;
+        let previous = editor
+            .latest
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Read original attachment generation"))?;
+        let old_path = test
+            .path
+            .join(previous.name.to_str().map_err(io::Error::other)?);
         let old_bytes = previous.snapshot.bytes.clone();
 
         let id = with_session_result(editor.session(), |vault| {
@@ -3269,22 +3332,31 @@ mod tests {
             entry.add_attachment("fixture.bin", Value::protected(vec![0, 7, 255]));
             Some(id)
         })
-        .unwrap();
-        editor.save().unwrap();
-        let latest = editor.latest.as_ref().unwrap();
-        assert_ne!(test.path.join(latest.name.to_str().unwrap()), old_path);
-        assert_eq!(fs::read(&old_path).unwrap(), old_bytes);
+        .ok_or_else(|| io::Error::other("Add fictional attachment to selected entry"))?;
+        editor.save()?;
+        let latest = editor
+            .latest
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Read saved attachment generation"))?;
+        assert_ne!(
+            test.path
+                .join(latest.name.to_str().map_err(io::Error::other)?),
+            old_path
+        );
+        assert_eq!(fs::read(&old_path)?, old_bytes);
         assert!(Vault::open(&old_bytes, password)
-            .unwrap()
+            .map_err(|error| io::Error::other(format!(
+                "Open original attachment snapshot: {error:?}"
+            )))?
             .db
             .entry(id)
-            .unwrap()
+            .ok_or_else(|| io::Error::other("Find original attachment entry"))?
             .attachments()
             .next()
             .is_none());
 
         editor.lock();
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), password).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), password)?;
         assert!(with_session_result(reopened.session(), |vault| {
             let entry = vault.db.entry(id)?;
             let attachment = entry.attachment_by_name("fixture.bin")?;
@@ -3300,11 +3372,13 @@ mod tests {
             Some(())
         })
         .is_some());
-        assert_eq!(fs::read(old_path).unwrap(), old_bytes);
+        assert_eq!(fs::read(old_path)?, old_bytes);
+        Ok(())
     }
 
     #[test]
-    fn authored_attachment_removal_saves_a_sparse_pool_without_changing_the_previous_copy() {
+    fn authored_attachment_removal_saves_a_sparse_pool_without_changing_the_previous_copy(
+    ) -> io::Result<()> {
         use keepass::db::Value;
 
         let password = "Synthetic sparse attachment pool";
@@ -3330,10 +3404,15 @@ mod tests {
             );
             Some(id)
         })
-        .unwrap();
-        editor.save().unwrap();
-        let previous = editor.latest.as_ref().unwrap();
-        let prior_path = test.path.join(previous.name.to_str().unwrap());
+        .ok_or_else(|| io::Error::other("Seed sparse attachment fixture"))?;
+        editor.save()?;
+        let previous = editor
+            .latest
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Read prior attachment generation"))?;
+        let prior_path = test
+            .path
+            .join(previous.name.to_str().map_err(io::Error::other)?);
         let prior_bytes = previous.snapshot.bytes.clone();
 
         assert_eq!(
@@ -3346,10 +3425,10 @@ mod tests {
             }),
             0
         );
-        editor.save().unwrap();
-        assert_eq!(fs::read(&prior_path).unwrap(), prior_bytes);
+        editor.save()?;
+        assert_eq!(fs::read(&prior_path)?, prior_bytes);
         editor.lock();
-        let mut reopened = CreatedVault::open_owned(editor.workspace.id(), password).unwrap();
+        let mut reopened = CreatedVault::open_owned(editor.workspace.id(), password)?;
         assert!(with_session_result(reopened.session(), |vault| {
             let entry = vault.db.entry(id)?;
             let kept = entry.attachment_by_name("keep.bin")?;
@@ -3361,7 +3440,7 @@ mod tests {
             Some(())
         })
         .is_some());
-        let acknowledged = reopened.workspace.load().unwrap();
+        let acknowledged = reopened.workspace.load()?;
         assert_eq!(
             with_session(reopened.session(), |vault| {
                 let mut entry = vault.db.entry_mut(id)?;
@@ -3376,8 +3455,9 @@ mod tests {
             0
         );
         assert!(reopened.save().is_err());
-        assert_eq!(reopened.workspace.load().unwrap(), acknowledged);
-        assert_eq!(fs::read(prior_path).unwrap(), prior_bytes);
+        assert_eq!(reopened.workspace.load()?, acknowledged);
+        assert_eq!(fs::read(prior_path)?, prior_bytes);
+        Ok(())
     }
 
     #[test]
