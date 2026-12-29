@@ -11,22 +11,22 @@ fn binding(account: u8) -> Binding {
     }
 }
 
-fn data(revision: u8, parent: Option<u8>, bytes: &[u8]) -> Snapshot {
-    Snapshot::new(id(revision), parent.map(id), bytes.to_vec()).unwrap()
+fn data(revision: u8, parent: Option<u8>, bytes: &[u8]) -> io::Result<Snapshot> {
+    Snapshot::new(id(revision), parent.map(id), bytes.to_vec())
 }
 
-fn device(account: u8, edit: u8) -> Coordinator {
+fn device(account: u8, edit: u8) -> io::Result<Coordinator> {
     Coordinator::new(
         Pending::new(
             binding(account),
-            id(edit + 10),
-            data(1, None, b"base"),
-            data(edit, Some(1), &[edit]),
-        )
-        .unwrap(),
+            id(edit
+                .checked_add(10)
+                .ok_or_else(|| io::Error::other("Synthetic operation ID overflow"))?),
+            data(1, None, b"base")?,
+            data(edit, Some(1), &[edit])?,
+        )?,
         Vec::new(),
     )
-    .unwrap()
 }
 
 fn siblings(client: &Coordinator, peer: Snapshot) -> Observation {
@@ -45,22 +45,22 @@ impl Transport for Fake {
 }
 
 #[test]
-fn staged_siblings_survive_and_no_branch_is_promoted() {
-    let mut a = device(10, 2);
-    let mut b = device(11, 3);
+fn staged_siblings_survive_and_no_branch_is_promoted() -> io::Result<()> {
+    let mut a = device(10, 2)?;
+    let mut b = device(11, 3)?;
     let mut saves = Vec::new();
     for (client, peer) in [
-        (&mut a, data(3, Some(1), &[3])),
-        (&mut b, data(2, Some(1), &[2])),
+        (&mut a, data(3, Some(1), &[3])?),
+        (&mut b, data(2, Some(1), &[2])?),
     ] {
-        let (ticket, lookup) = client.begin(client.pending.binding).unwrap();
+        let (ticket, lookup) = client
+            .begin(client.pending.binding)
+            .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
         let receipt = Fake(siblings(client, peer.clone())).observe(lookup);
-        let outcome = client
-            .finish(ticket, receipt, |peers| {
-                saves.push(peers.to_vec());
-                Ok(())
-            })
-            .unwrap();
+        let outcome = client.finish(ticket, receipt, |peers| {
+            saves.push(peers.to_vec());
+            Ok(())
+        })?;
         assert_eq!(outcome, State::Conflict);
         assert_eq!(client.pending.base.bytes, b"base");
         assert_eq!(client.peers, [peer]);
@@ -68,11 +68,12 @@ fn staged_siblings_survive_and_no_branch_is_promoted() {
     assert_eq!(saves.len(), 2);
     assert_eq!(a.pending.candidate.bytes, [2]);
     assert_eq!(b.pending.candidate.bytes, [3]);
+    Ok(())
 }
 
 #[test]
-fn provider_failure_categories_preserve_pending() {
-    let mut client = device(10, 2);
+fn provider_failure_categories_preserve_pending() -> io::Result<()> {
+    let mut client = device(10, 2)?;
     let cases = [
         (Observation::Offline, State::Offline),
         (Observation::Incomplete, State::Incomplete),
@@ -87,80 +88,88 @@ fn provider_failure_categories_preserve_pending() {
         (Observation::Corrupted, State::Corrupted),
     ];
     for (remote, expected) in cases {
-        let (ticket, _) = client.begin(binding(10)).unwrap();
+        let (ticket, _) = client
+            .begin(binding(10))
+            .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
         assert_eq!(
-            client
-                .finish(ticket, remote, |_| panic!("must not persist"))
-                .unwrap(),
+            client.finish(ticket, remote, |_| panic!("must not persist"))?,
             expected
         );
         assert_eq!(client.pending.candidate.bytes, [2]);
         assert_eq!(client.pending.base.bytes, b"base");
         assert!(client.peers.is_empty());
     }
+    Ok(())
 }
 
 #[test]
-fn stale_or_wrong_binding_does_not_publish() {
-    let mut client = device(10, 2);
+fn stale_or_wrong_binding_does_not_publish() -> io::Result<()> {
+    let mut client = device(10, 2)?;
     assert_eq!(
         client.begin(binding(11)).err(),
         Some(State::BindingMismatch)
     );
-    let (cancelled, _) = client.begin(binding(10)).unwrap();
+    let (cancelled, _) = client
+        .begin(binding(10))
+        .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
     client.cancel();
-    let (locked, _) = client.begin(binding(10)).unwrap();
+    let (locked, _) = client
+        .begin(binding(10))
+        .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
     client.lock();
     for ticket in [cancelled, locked] {
-        let observation = siblings(&client, data(3, Some(1), &[3]));
+        let observation = siblings(&client, data(3, Some(1), &[3])?);
         assert_eq!(
-            client
-                .finish(ticket, observation, |_| panic!("stale result"))
-                .unwrap(),
+            client.finish(ticket, observation, |_| panic!("stale result"))?,
             State::Stale
         );
     }
     assert_eq!(client.begin(binding(10)).err(), Some(State::Stale));
+    Ok(())
 }
 
 #[test]
-fn unknown_lineage_and_corruption_never_reach_the_journal() {
-    let mut client = device(10, 2);
-    let mut corrupt = data(3, Some(1), b"peer");
+fn unknown_lineage_and_corruption_never_reach_the_journal() -> io::Result<()> {
+    let mut client = device(10, 2)?;
+    let mut corrupt = data(3, Some(1), b"peer")?;
     corrupt.bytes[0] ^= 1;
     for (peer, state) in [
-        (data(3, Some(9), b"peer"), State::UnknownLineage),
+        (data(3, Some(9), b"peer")?, State::UnknownLineage),
         (corrupt, State::Corrupted),
     ] {
-        let (ticket, _) = client.begin(binding(10)).unwrap();
+        let (ticket, _) = client
+            .begin(binding(10))
+            .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
         let observation = siblings(&client, peer);
         assert_eq!(
-            client
-                .finish(ticket, observation, |_| panic!("untrusted object"))
-                .unwrap(),
+            client.finish(ticket, observation, |_| panic!("untrusted object"))?,
             state
         );
     }
-    let (ticket, _) = client.begin(binding(10)).unwrap();
+    let (ticket, _) = client
+        .begin(binding(10))
+        .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
     let observation = Observation::Complete {
         binding: binding(11),
         base: client.pending.base.reference(),
         siblings: Vec::new(),
     };
     assert_eq!(
-        client
-            .finish(ticket, observation, |_| panic!("wrong binding"))
-            .unwrap(),
+        client.finish(ticket, observation, |_| panic!("wrong binding"))?,
         State::BindingMismatch
     );
+    Ok(())
 }
 
 #[test]
-fn failed_persistence_preserves_existing_state_and_duplicate_response_is_idempotent() {
-    let mut client = device(10, 2);
-    let peer = data(3, Some(1), b"peer");
+fn failed_persistence_preserves_existing_state_and_duplicate_response_is_idempotent(
+) -> io::Result<()> {
+    let mut client = device(10, 2)?;
+    let peer = data(3, Some(1), b"peer")?;
     let result = siblings(&client, peer.clone());
-    let (ticket, _) = client.begin(binding(10)).unwrap();
+    let (ticket, _) = client
+        .begin(binding(10))
+        .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
     assert!(client
         .finish(ticket, result.clone(), |_| Err(io::Error::other(
             "disk full"
@@ -168,68 +177,75 @@ fn failed_persistence_preserves_existing_state_and_duplicate_response_is_idempot
         .is_err());
     assert!(client.peers.is_empty());
     assert_eq!(client.pending.candidate.bytes, [2]);
-    let (ticket, _) = client.begin(binding(10)).unwrap();
+    let (ticket, _) = client
+        .begin(binding(10))
+        .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
     assert_eq!(
-        client.finish(ticket, result.clone(), |_| Ok(())).unwrap(),
+        client.finish(ticket, result.clone(), |_| Ok(()))?,
         State::Conflict
     );
-    let (ticket, _) = client.begin(binding(10)).unwrap();
+    let (ticket, _) = client
+        .begin(binding(10))
+        .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
     assert_eq!(
-        client
-            .finish(ticket, result, |_| panic!("duplicate write"))
-            .unwrap(),
+        client.finish(ticket, result, |_| panic!("duplicate write"))?,
         State::Conflict
     );
     assert_eq!(client.peers, [peer]);
+    Ok(())
 }
 
 #[test]
-fn acknowledged_local_edit_stays_durable_and_disappearing_sibling_is_preserved() {
-    let mut client = device(10, 2);
-    let peer = data(3, Some(1), b"peer");
-    let (ticket, _) = client.begin(binding(10)).unwrap();
+fn acknowledged_local_edit_stays_durable_and_disappearing_sibling_is_preserved() -> io::Result<()> {
+    let mut client = device(10, 2)?;
+    let peer = data(3, Some(1), b"peer")?;
+    let (ticket, _) = client
+        .begin(binding(10))
+        .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
     let only_local = Observation::Complete {
         binding: binding(10),
         base: client.pending.base.reference(),
         siblings: vec![client.pending.candidate.clone()],
     };
     assert_eq!(
-        client
-            .finish(ticket, only_local.clone(), |_| panic!("no conflict"))
-            .unwrap(),
+        client.finish(ticket, only_local.clone(), |_| panic!("no conflict"))?,
         State::LocalObserved
     );
     assert_eq!(client.pending.candidate.bytes, [2]);
-    let (ticket, _) = client.begin(binding(10)).unwrap();
+    let (ticket, _) = client
+        .begin(binding(10))
+        .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
     let observation = siblings(&client, peer.clone());
     assert_eq!(
-        client.finish(ticket, observation, |_| Ok(())).unwrap(),
+        client.finish(ticket, observation, |_| Ok(()))?,
         State::Conflict
     );
-    let (ticket, _) = client.begin(binding(10)).unwrap();
+    let (ticket, _) = client
+        .begin(binding(10))
+        .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
     assert_eq!(
-        client
-            .finish(ticket, only_local, |_| panic!("should retain peer"))
-            .unwrap(),
+        client.finish(ticket, only_local, |_| panic!("should retain peer"))?,
         State::Conflict
     );
     assert_eq!(client.peers, [peer]);
+    Ok(())
 }
 
 #[test]
-fn account_switch_invalidates_in_flight_observation() {
-    let mut client = device(10, 2);
-    let (ticket, _) = client.begin(binding(10)).unwrap();
+fn account_switch_invalidates_in_flight_observation() -> io::Result<()> {
+    let mut client = device(10, 2)?;
+    let (ticket, _) = client
+        .begin(binding(10))
+        .map_err(|state| io::Error::other(format!("Begin synthetic observation: {state:?}")))?;
     assert_eq!(
         client.begin(binding(11)).err(),
         Some(State::BindingMismatch)
     );
-    let observation = siblings(&client, data(3, Some(1), b"peer"));
+    let observation = siblings(&client, data(3, Some(1), b"peer")?);
     assert_eq!(
-        client
-            .finish(ticket, observation, |_| panic!("other account"))
-            .unwrap(),
+        client.finish(ticket, observation, |_| panic!("other account"))?,
         State::Stale
     );
     assert_eq!(client.pending.candidate.bytes, [2]);
+    Ok(())
 }
