@@ -88,18 +88,19 @@ fn saves_and_restores_the_encrypted_backup() -> io::Result<()> {
 }
 
 #[test]
-fn rejects_unreadable_stage_before_replacement() {
-    let test = TestWorkspace::new();
+fn rejects_unreadable_stage_before_replacement() -> io::Result<()> {
+    let test = TestWorkspace(Workspace::new()?);
     let workspace = &test.0;
-    let source = workspace.snapshot().unwrap();
-    let mut candidate = edited_fixture("synthetic-after").unwrap();
+    let source = workspace.snapshot()?;
+    let mut candidate = edited_fixture("synthetic-after")?;
     candidate.pop();
     let failure = workspace.save(&source, &candidate, |_| Ok(())).unwrap_err();
     assert_eq!(failure.phase, Phase::BeforeReplace);
     assert_eq!(failure.cause.kind(), io::ErrorKind::InvalidData);
     assert!(failure.pending.is_none() && failure.backup.is_none());
-    assert_eq!(workspace.snapshot().unwrap(), source);
+    assert_eq!(workspace.snapshot()?, source);
     assert!(filenames(workspace.path(), "pending-").is_empty());
+    Ok(())
 }
 
 #[test]
@@ -176,12 +177,12 @@ fn final_sync_failure_reports_that_replacement_already_happened() -> io::Result<
 }
 
 #[test]
-fn external_write_after_backup_leaves_both_edits_readable() {
-    let test = TestWorkspace::new();
+fn external_write_after_backup_leaves_both_edits_readable() -> io::Result<()> {
+    let test = TestWorkspace(Workspace::new()?);
     let workspace = &test.0;
-    let source = workspace.snapshot().unwrap();
-    let candidate = edited_fixture("synthetic-after").unwrap();
-    let external = edited_fixture("external-edit").unwrap();
+    let source = workspace.snapshot()?;
+    let candidate = edited_fixture("synthetic-after")?;
+    let external = edited_fixture("external-edit")?;
     let failure = workspace
         .save(&source, &candidate, |step| {
             if step == Checkpoint::BeforeReplace {
@@ -191,39 +192,58 @@ fn external_write_after_backup_leaves_both_edits_readable() {
         })
         .unwrap_err();
     assert_eq!(failure.phase, Phase::Conflict);
-    let disk = workspace.snapshot().unwrap();
+    let disk = workspace.snapshot()?;
     assert_eq!(disk.bytes, external);
     assert_eq!(disk.version.inode, source.version.inode);
     assert_eq!(
-        workspace.read(&failure.pending.unwrap()).unwrap().bytes,
+        workspace
+            .read(
+                &failure
+                    .pending
+                    .ok_or_else(|| io::Error::other("Missing synthetic pending save"))?
+            )?
+            .bytes,
         candidate
     );
     assert_eq!(
-        workspace.read(&failure.backup.unwrap()).unwrap().bytes,
+        workspace
+            .read(
+                &failure
+                    .backup
+                    .ok_or_else(|| io::Error::other("Missing synthetic backup"))?
+            )?
+            .bytes,
         FIXTURE
     );
-    Vault::open(&disk.bytes, MASTER).unwrap();
+    Vault::open(&disk.bytes, MASTER)
+        .map_err(|error| io::Error::other(format!("Reopen synthetic fixture: {error:?}")))?;
+    Ok(())
 }
 
 #[test]
-fn identical_bytes_at_a_new_inode_are_a_conflict() {
-    let test = TestWorkspace::new();
+fn identical_bytes_at_a_new_inode_are_a_conflict() -> io::Result<()> {
+    let test = TestWorkspace(Workspace::new()?);
     let workspace = &test.0;
-    let source = workspace.snapshot().unwrap();
-    let candidate = edited_fixture("synthetic-after").unwrap();
-    workspace
-        .create_checked(c"external.kdbx", FIXTURE, || Ok(()))
-        .unwrap();
-    workspace.replace(c"external.kdbx", VAULT).unwrap();
+    let source = workspace.snapshot()?;
+    let candidate = edited_fixture("synthetic-after")?;
+    workspace.create_checked(c"external.kdbx", FIXTURE, || Ok(()))?;
+    workspace.replace(c"external.kdbx", VAULT)?;
     let failure = workspace.save(&source, &candidate, |_| Ok(())).unwrap_err();
     assert_eq!(failure.phase, Phase::Conflict);
-    let disk = workspace.snapshot().unwrap();
+    let disk = workspace.snapshot()?;
     assert_eq!(disk.bytes, source.bytes);
     assert_ne!(disk.version.inode, source.version.inode);
     assert_eq!(
-        workspace.read(&failure.pending.unwrap()).unwrap().bytes,
+        workspace
+            .read(
+                &failure
+                    .pending
+                    .ok_or_else(|| io::Error::other("Missing synthetic pending save"))?
+            )?
+            .bytes,
         candidate
     );
+    Ok(())
 }
 
 #[test]
