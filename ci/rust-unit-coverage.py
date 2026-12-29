@@ -71,7 +71,13 @@ def line_summary(report, sources):
         file_covered += record_covered
     if (count, covered) != (file_count, file_covered):
         raise ValueError("coverage export line totals do not match per-file summaries")
-    return f"CommonSafe Rust unit line coverage: {covered:,}/{count:,} ({covered / count:.2%})"
+    reported = len(filenames)
+    unreported = len(sources) - reported
+    return (
+        f"CommonSafe Rust unit line coverage: {covered:,}/{count:,} ({covered / count:.2%})\n"
+        f"LLVM reported {reported:,} of {len(sources):,} selected source files "
+        f"({unreported:,} unreported)."
+    )
 
 
 def main():

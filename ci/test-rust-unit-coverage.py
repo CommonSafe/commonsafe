@@ -102,12 +102,18 @@ class LineSummaryTests(unittest.TestCase):
     def test_uses_aggregate_line_totals(self):
         self.assertEqual(
             coverage.line_summary(self.report, self.sources),
-            "CommonSafe Rust unit line coverage: 149/200 (74.50%)",
+            "CommonSafe Rust unit line coverage: 149/200 (74.50%)\n"
+            "LLVM reported 2 of 2 selected source files (0 unreported).",
         )
 
     def test_cli_reads_llvm_export_from_stdin(self):
         result = run_cli(["summary", *sorted(map(str, self.sources))], json.dumps(self.report, indent=2))
-        self.assertEqual(result, (0, "CommonSafe Rust unit line coverage: 149/200 (74.50%)\n", ""))
+        self.assertEqual(result, (
+            0,
+            "CommonSafe Rust unit line coverage: 149/200 (74.50%)\n"
+            "LLVM reported 2 of 2 selected source files (0 unreported).\n",
+            "",
+        ))
 
     def test_cli_refuses_malformed_stdin_without_output(self):
         args = ["summary", *sorted(map(str, self.sources))]
@@ -146,8 +152,20 @@ class LineSummaryTests(unittest.TestCase):
         self.data["totals"]["lines"]["count"] = 150
         self.assertEqual(
             coverage.line_summary(self.report, self.sources),
-            "CommonSafe Rust unit line coverage: 149/150 (99.33%)",
+            "CommonSafe Rust unit line coverage: 149/150 (99.33%)\n"
+            "LLVM reported 2 of 2 selected source files (0 unreported).",
         )
+
+    def test_cli_labels_a_selected_file_with_no_report_row(self):
+        self.data["files"].pop()
+        self.data["totals"]["lines"]["count"] = 150
+        result = run_cli(["summary", *sorted(map(str, self.sources))], json.dumps(self.report))
+        self.assertEqual(result, (
+            0,
+            "CommonSafe Rust unit line coverage: 149/150 (99.33%)\n"
+            "LLVM reported 1 of 2 selected source files (1 unreported).\n",
+            "",
+        ))
 
     def test_refuses_invalid_or_empty_totals(self):
         for count, covered in [(0, 0), (10, 11), (10, -1), (10, True), ("10", 2)]:
