@@ -99,8 +99,8 @@ extern "C" fn capture_expiry(context: *mut c_void, state: u32, seconds: i64) {
 
 #[test]
 fn validated_tags_and_expiry_preserve_history_and_ancestor_provenance() -> io::Result<()> {
-    let password = "synthetic tag and expiry";
-    let mut vault = create(password)?;
+    let password = Uuid::new_v4().to_string();
+    let mut vault = create(&password)?;
     let root_id = vault.db.root().id().uuid();
     let group_id = GroupId::from_uuid(Uuid::from_u128(11));
     let entry_id = EntryId::from_uuid(Uuid::from_u128(12));
@@ -127,11 +127,11 @@ fn validated_tags_and_expiry_preserve_history_and_ancestor_provenance() -> io::R
         .save_snapshot()
         .map_err(|error| io::Error::other(format!("Fixture snapshot: {error:?}")))?;
     let original = required(
-        open_authored(&seed, password, || false),
+        open_authored(&seed, &password, || false),
         "Original fixture metadata could not reopen",
     )?;
     let session = Session::new(required(
-        open_authored(&seed, password, || false),
+        open_authored(&seed, &password, || false),
         "Fixture metadata seed could not reopen",
     )?)?;
 
@@ -167,7 +167,7 @@ fn validated_tags_and_expiry_preserve_history_and_ancestor_provenance() -> io::R
         "Fixture metadata could not seal",
     )?;
     let reopened = required(
-        open_authored(&snapshot, password, || false),
+        open_authored(&snapshot, &password, || false),
         "Saved metadata could not reopen",
     )?;
     let old = required(original.db.entry(entry_id), "Original entry missing")?;
@@ -207,7 +207,7 @@ fn validated_tags_and_expiry_preserve_history_and_ancestor_provenance() -> io::R
     assert_eq!(binary.entries(true).count(), 4);
 
     let visitor = Session::new(
-        Vault::open(&snapshot, password)
+        Vault::open(&snapshot, &password)
             .map_err(|error| io::Error::other(format!("Fixture read-only open: {error:?}")))?,
     )?;
     assert_eq!(visitor.read(2, entry_id.uuid()), (1, Metadata::default()));
@@ -227,7 +227,7 @@ fn validated_tags_and_expiry_preserve_history_and_ancestor_provenance() -> io::R
 #[test]
 #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
 fn invalid_edits_leave_both_properties_intact() -> io::Result<()> {
-    let mut vault = create("synthetic rejection")?;
+    let mut vault = create(&Uuid::new_v4().to_string())?;
     let mut root = vault.db.root_mut();
     let group = root.id().uuid();
     let entry = root.add_entry().id().uuid();

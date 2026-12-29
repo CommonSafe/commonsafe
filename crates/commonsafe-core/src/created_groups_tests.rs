@@ -162,7 +162,7 @@ fn hierarchy_batches_reject_root_cycles_missing_parents_and_depth_overflow_atomi
 #[test]
 #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
 fn hierarchy_enforces_the_group_inventory_and_reserves_tombstoned_ids() -> io::Result<()> {
-    let mut vault = create("Synthetic group count")?;
+    let mut vault = create(&Uuid::new_v4().to_string())?;
     let deleted = uuid(9999);
     let id_of_entry = vault.db.root_mut().add_entry().id().uuid();
     vault
@@ -196,8 +196,8 @@ fn hierarchy_enforces_the_group_inventory_and_reserves_tombstoned_ids() -> io::R
 
 #[test]
 fn group_and_entry_moves_reopen_with_history_and_protected_data_intact() -> io::Result<()> {
-    let password = "Synthetic rich hierarchy";
-    let mut vault = create(password)?;
+    let password = Uuid::new_v4().to_string();
+    let mut vault = create(&password)?;
     let mut root = vault.db.root_mut();
     let mut left = root
         .add_group_with_id(GroupId::from_uuid(uuid(10)))
@@ -230,7 +230,7 @@ fn group_and_entry_moves_reopen_with_history_and_protected_data_intact() -> io::
         .save_snapshot()
         .map_err(|error| io::Error::other(format!("Fixture snapshot: {error:?}")))?;
     let session = Session::new(required(
-        open_authored(&seed, password, || false),
+        open_authored(&seed, &password, || false),
         "Fixture seed could not reopen",
     )?)?;
 
@@ -249,7 +249,7 @@ fn group_and_entry_moves_reopen_with_history_and_protected_data_intact() -> io::
         "Fixture hierarchy could not seal",
     )?;
     let reopened = required(
-        open_authored(&saved, password, || false),
+        open_authored(&saved, &password, || false),
         "Saved hierarchy could not reopen",
     )?;
     let group = required(
@@ -300,7 +300,7 @@ fn group_and_entry_moves_reopen_with_history_and_protected_data_intact() -> io::
     );
     assert_eq!(attachment.entries(true).count(), 2);
     let reader = Session::new(
-        Vault::open(&saved, password)
+        Vault::open(&saved, &password)
             .map_err(|error| io::Error::other(format!("Fixture read-only open: {error:?}")))?,
     )?;
     assert_eq!(reader.rows(), (1, vec![]));
