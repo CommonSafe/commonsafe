@@ -348,21 +348,30 @@ fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() -> s
         Authorized::bind(&child).fixture("Authorize child fixture")?,
         Authorized::bind(&lab).fixture("Authorize lab fixture")?,
     ];
+    let family_group = *family_groups.first().fixture("Find family fixture group")?;
+    let child_group = *child_groups.first().fixture("Find child fixture group")?;
+    let lab_group = *lab_groups.first().fixture("Find lab fixture group")?;
     let mut decisions = [Decision::Skip; 10];
-    decisions[1] = selected(&family, family_groups[0], false, false);
-    decisions[4] = selected(&child, child_groups[0], false, false);
-    decisions[2] = selected(&lab, lab_groups[0], true, false);
+    decisions[1] = selected(&family, family_group, false, false);
+    decisions[4] = selected(&child, child_group, false, false);
+    decisions[2] = selected(&lab, lab_group, true, false);
     let review = Review::new(&table, &columns, &decisions, &authorized)
         .fixture("Review fictional staging selections")?;
     let mut candidates = review
         .stage(&editors)
         .fixture("Stage fictional candidates")?;
-    candidates.sort_by_key(|candidate| {
-        editors
-            .iter()
-            .position(|editor| editor.workspace.id() == candidate.vault)
-            .unwrap()
-    });
+    let mut ranked = candidates
+        .drain(..)
+        .map(|candidate| {
+            let position = editors
+                .iter()
+                .position(|editor| editor.workspace.id() == candidate.vault)
+                .fixture("Find candidate source fixture")?;
+            Ok((position, candidate))
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
+    ranked.sort_by_key(|(position, _)| *position);
+    candidates.extend(ranked.into_iter().map(|(_, candidate)| candidate));
     assert_eq!(candidates.len(), 3);
 
     let stores = [
@@ -406,7 +415,10 @@ fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() -> s
         .fixture("Open recovered fictional candidate store")?
         .load()
         .fixture("Load recovered fictional candidate")?;
-    assert!(recovered.snapshot.bytes == candidates[0].bytes);
+    let first_candidate = candidates
+        .first()
+        .fixture("Find first fictional candidate")?;
+    assert!(recovered.snapshot.bytes == first_candidate.bytes);
     let vault = Vault::open(&recovered.snapshot.bytes, PASSWORD)
         .fixture("Open recovered fictional candidate")?;
     assert!(vault.write_key().is_none());
@@ -414,11 +426,20 @@ fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() -> s
     let imported = vault
         .db
         .iter_all_entries()
-        .find(|entry| entry.parent().id() == family_groups[0])
+        .find(|entry| entry.parent().id() == family_group)
         .fixture("Find imported fictional entry")?;
-    assert!(imported.get_username() == Some(table.rows[1][2].as_str()));
-    assert!(imported.get_password() == Some(table.rows[1][3].as_str()));
-    assert!(imported.fields[fields::PASSWORD].is_protected());
+    let source_row = table.rows.get(1).fixture("Read fictional source row")?;
+    let source_username = source_row
+        .get(2)
+        .fixture("Read fictional source username")?;
+    let source_value = source_row.get(3).fixture("Read fictional source value")?;
+    assert!(imported.get_username() == Some(source_username.as_str()));
+    assert!(imported.get_password() == Some(source_value.as_str()));
+    assert!(imported
+        .fields
+        .get(fields::PASSWORD)
+        .fixture("Find imported fictional field")?
+        .is_protected());
     assert!(editors
         .iter()
         .all(|source| source.workspace.id() != stores[0].id()));
@@ -428,25 +449,27 @@ fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() -> s
             CreatedStore::open(store.id())
                 .fixture("Open remaining fictional candidate store")?
                 .load()
-                .unwrap_err()
+                .err()
+                .fixture("Expected unpublished fictional candidate to be absent")?
                 .kind(),
             std::io::ErrorKind::NotFound
         );
     }
-    let staged_files = |store: &CreatedStore| {
-        fs::read_dir(store.path())
-            .unwrap()
-            .map(Result::unwrap)
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("sync-stage-")
-            })
-            .map(|entry| entry.path())
-            .collect::<Vec<_>>()
+    let staged_files = |store: &CreatedStore| -> std::io::Result<Vec<_>> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(store.path())? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("sync-stage-")
+            {
+                files.push(entry.path());
+            }
+        }
+        Ok(files)
     };
-    let flushed = staged_files(&stores[1]);
+    let flushed = staged_files(&stores[1])?;
     assert_eq!(flushed.len(), 1);
     let flushed_file = flushed.first().fixture("Find flushed fictional stage")?;
     let second_candidate = candidates
