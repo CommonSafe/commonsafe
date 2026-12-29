@@ -12,14 +12,19 @@ use std::{
 };
 
 fn edited_fixture(password: &str) -> io::Result<Vec<u8>> {
-    let mut vault = Vault::open(FIXTURE, MASTER).unwrap();
+    let mut vault = Vault::open(FIXTURE, MASTER)
+        .map_err(|error| io::Error::other(format!("Open synthetic save fixture: {error:?}")))?;
     let id = vault
         .entries()
         .find(|(_, title)| title == "Interop")
-        .unwrap()
+        .ok_or_else(|| io::Error::other("Find synthetic fixture entry"))?
         .0;
-    vault.change_password(id, password).unwrap();
-    Ok(vault.serialize(MASTER).unwrap())
+    vault
+        .change_password(id, password)
+        .map_err(|error| io::Error::other(format!("Edit synthetic fixture: {error:?}")))?;
+    vault
+        .serialize(MASTER)
+        .map_err(|error| io::Error::other(format!("Serialize synthetic fixture: {error:?}")))
 }
 
 struct TestWorkspace(Workspace);
@@ -45,36 +50,41 @@ fn filenames(path: &Path, prefix: &str) -> Vec<PathBuf> {
 }
 
 #[test]
-fn saves_and_restores_the_encrypted_backup() {
-    let test = TestWorkspace::new();
+fn saves_and_restores_the_encrypted_backup() -> io::Result<()> {
+    let test = TestWorkspace(Workspace::new()?);
     let workspace = &test.0;
-    let source = workspace.snapshot().unwrap();
-    let candidate = edited_fixture("synthetic-after").unwrap();
-    let backup = workspace.save(&source, &candidate, |_| Ok(())).unwrap();
-    let edited = workspace.snapshot().unwrap();
-    let recovery = workspace.read(&backup).unwrap();
+    let source = workspace.snapshot()?;
+    let candidate = edited_fixture("synthetic-after")?;
+    let backup = workspace
+        .save(&source, &candidate, |_| Ok(()))
+        .map_err(|error| io::Error::other(format!("Save synthetic fixture: {error:?}")))?;
+    let edited = workspace.snapshot()?;
+    let recovery = workspace.read(&backup)?;
     assert_eq!(edited.bytes, candidate);
     assert_eq!(recovery.bytes, FIXTURE);
     assert_ne!(edited.version.inode, source.version.inode);
     assert_eq!(
-        fs::metadata(workspace.path()).unwrap().permissions().mode() & 0o777,
+        fs::metadata(workspace.path())?.permissions().mode() & 0o777,
         0o700
     );
     for name in [VAULT, LOCK, &backup] {
-        let metadata = workspace.open_regular(name).unwrap().metadata().unwrap();
+        let metadata = workspace.open_regular(name)?.metadata()?;
         assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
         assert_eq!(metadata.dev(), source.version.device);
     }
 
     let edited_backup = workspace
         .save(&edited, &recovery.bytes, |_| Ok(()))
-        .unwrap();
-    let restored = workspace.snapshot().unwrap();
+        .map_err(|error| io::Error::other(format!("Restore synthetic fixture: {error:?}")))?;
+    let restored = workspace.snapshot()?;
     assert_eq!(restored.bytes, FIXTURE);
-    Vault::open(&restored.bytes, MASTER).unwrap();
-    assert_eq!(workspace.read(&edited_backup).unwrap().bytes, candidate);
-    assert_eq!(workspace.read(&backup).unwrap().bytes, FIXTURE);
+    Vault::open(&restored.bytes, MASTER).map_err(|error| {
+        io::Error::other(format!("Reopen restored synthetic fixture: {error:?}"))
+    })?;
+    assert_eq!(workspace.read(&edited_backup)?.bytes, candidate);
+    assert_eq!(workspace.read(&backup)?.bytes, FIXTURE);
     assert!(filenames(workspace.path(), "pending-").is_empty());
+    Ok(())
 }
 
 #[test]
@@ -93,17 +103,17 @@ fn rejects_unreadable_stage_before_replacement() {
 }
 
 #[test]
-fn write_backup_and_rename_failures_keep_the_original() {
+fn write_backup_and_rename_failures_keep_the_original() -> io::Result<()> {
     for (point, errno) in [
         (Checkpoint::DuringStageWrite, libc::ENOSPC),
         (Checkpoint::DuringStageWrite, libc::EIO),
         (Checkpoint::DuringBackupWrite, libc::ENOSPC),
         (Checkpoint::Rename, libc::EACCES),
     ] {
-        let test = TestWorkspace::new();
+        let test = TestWorkspace(Workspace::new()?);
         let workspace = &test.0;
-        let source = workspace.snapshot().unwrap();
-        let candidate = edited_fixture("synthetic-after").unwrap();
+        let source = workspace.snapshot()?;
+        let candidate = edited_fixture("synthetic-after")?;
         let failure = workspace
             .save(&source, &candidate, |step| {
                 if step == point {
@@ -114,13 +124,13 @@ fn write_backup_and_rename_failures_keep_the_original() {
             .unwrap_err();
         assert_eq!(failure.phase, Phase::BeforeReplace);
         assert_eq!(failure.cause.raw_os_error(), Some(errno));
-        assert_eq!(workspace.snapshot().unwrap(), source);
+        assert_eq!(workspace.snapshot()?, source);
         match failure.pending {
-            Some(name) => assert_eq!(workspace.read(&name).unwrap().bytes, candidate),
+            Some(name) => assert_eq!(workspace.read(&name)?.bytes, candidate),
             None => assert!(filenames(workspace.path(), "pending-").is_empty()),
         }
         match failure.backup {
-            Some(name) => assert_eq!(workspace.read(&name).unwrap().bytes, FIXTURE),
+            Some(name) => assert_eq!(workspace.read(&name)?.bytes, FIXTURE),
             None => assert!(filenames(workspace.path(), "backup-").is_empty()),
         }
         assert_eq!(
@@ -132,14 +142,15 @@ fn write_backup_and_rename_failures_keep_the_original() {
             usize::from(point == Checkpoint::Rename)
         );
     }
+    Ok(())
 }
 
 #[test]
-fn final_sync_failure_reports_that_replacement_already_happened() {
-    let test = TestWorkspace::new();
+fn final_sync_failure_reports_that_replacement_already_happened() -> io::Result<()> {
+    let test = TestWorkspace(Workspace::new()?);
     let workspace = &test.0;
-    let source = workspace.snapshot().unwrap();
-    let candidate = edited_fixture("synthetic-after").unwrap();
+    let source = workspace.snapshot()?;
+    let candidate = edited_fixture("synthetic-after")?;
     let failure = workspace
         .save(&source, &candidate, |step| {
             if step == Checkpoint::BeforeFinalSync {
@@ -150,11 +161,18 @@ fn final_sync_failure_reports_that_replacement_already_happened() {
         .unwrap_err();
     assert_eq!(failure.phase, Phase::AfterReplace);
     assert!(failure.pending.is_none());
-    assert_eq!(workspace.snapshot().unwrap().bytes, candidate);
+    assert_eq!(workspace.snapshot()?.bytes, candidate);
     assert_eq!(
-        workspace.read(&failure.backup.unwrap()).unwrap().bytes,
+        workspace
+            .read(
+                &failure
+                    .backup
+                    .ok_or_else(|| io::Error::other("Missing synthetic backup"))?
+            )?
+            .bytes,
         FIXTURE
     );
+    Ok(())
 }
 
 #[test]
