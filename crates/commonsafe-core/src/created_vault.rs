@@ -1237,7 +1237,8 @@ mod tests {
     }
 
     #[test]
-    fn app_owned_recycling_and_restore_reopen_with_rich_data_and_old_ciphertext() {
+    fn app_owned_recycling_and_restore_reopen_with_rich_data_and_old_ciphertext() -> io::Result<()>
+    {
         use keepass::db::Value;
 
         type RecycleRow = (u64, [u8; 16], Option<[u8; 16]>, String);
@@ -1293,7 +1294,7 @@ mod tests {
                 .then_some(())?;
             Some((entry.id(), parent))
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Build recycle history fixture"))?;
         let bytes = id.uuid().into_bytes();
         // SAFETY: The fixture editor is live and bytes is an initialized 16-byte UUID array
         // throughout the call.
@@ -1315,10 +1316,12 @@ mod tests {
             commonsafe_created_vault_recycle_restore(editor, session, revision, bytes.as_ptr())
         };
 
-        editor.save().unwrap();
-        let original = editor.workspace.load().unwrap();
-        let original_path = test.path.join(original.name.to_str().unwrap());
-        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        editor.save()?;
+        let original = editor.workspace.load()?;
+        let original_path = test.path.join(original.name.to_str().map_err(|error| {
+            io::Error::other(format!("Decode original generation name: {error:?}"))
+        })?);
+        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key)?;
         assert_eq!(inventory(editor), (0, vec![]));
         assert_eq!(apply(editor), 0);
         assert_eq!(apply(editor), 1);
@@ -1362,13 +1365,15 @@ mod tests {
             assert!(!vault.db.deleted_objects.contains_key(&id.uuid()));
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Verify recycled fixture metadata before save"))?;
         assert_eq!(apply(&stale), 0);
-        editor.save().unwrap();
-        let recycled = editor.workspace.load().unwrap();
-        let recycled_path = test.path.join(recycled.name.to_str().unwrap());
+        editor.save()?;
+        let recycled = editor.workspace.load()?;
+        let recycled_path = test.path.join(recycled.name.to_str().map_err(|error| {
+            io::Error::other(format!("Decode recycled generation name: {error:?}"))
+        })?);
         assert!(stale.save().is_err());
-        assert_eq!(fs::read(&original_path).unwrap(), original.snapshot.bytes);
+        assert_eq!(fs::read(&original_path)?, original.snapshot.bytes);
 
         editor.lock();
         assert_eq!(restore(editor, session, 1), 1);
@@ -1382,26 +1387,38 @@ mod tests {
             assert_eq!(vault.entries().count(), 1);
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Verify recycled fixture metadata after save"))?;
 
-        let mut reopened = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        let mut reopened = CreatedVault::open_owned(editor.workspace.id(), key)?;
         let active = reopened.session();
         let rows = inventory(&reopened).1;
         assert_eq!(rows.len(), 1);
-        let revision = rows[0].0;
+        let revision = rows
+            .first()
+            .ok_or_else(|| io::Error::other("Missing recycle inventory row"))?
+            .0;
         assert_eq!(restore(&reopened, session, revision), 1);
         assert_eq!(restore(&reopened, active, revision), 0);
         assert_eq!(apply(&reopened), 0);
         assert_eq!(restore(&reopened, active, revision), 1);
-        assert_eq!(restore(&reopened, active, inventory(&reopened).1[0].0), 0);
+        let current_inventory = inventory(&reopened).1;
+        let current_revision = current_inventory
+            .first()
+            .ok_or_else(|| io::Error::other("Missing refreshed recycle inventory row"))?
+            .0;
+        assert_eq!(restore(&reopened, active, current_revision), 0);
         assert_eq!(inventory(&reopened), (0, vec![]));
-        reopened.save().unwrap();
-        assert_eq!(fs::read(original_path).unwrap(), original.snapshot.bytes);
-        assert_eq!(fs::read(recycled_path).unwrap(), recycled.snapshot.bytes);
+        reopened.save()?;
+        assert_eq!(fs::read(original_path)?, original.snapshot.bytes);
+        assert_eq!(fs::read(recycled_path)?, recycled.snapshot.bytes);
 
-        let after = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
-        let prior = Vault::open(&original.snapshot.bytes, key).unwrap();
-        let prior_bin = Vault::open(&recycled.snapshot.bytes, key).unwrap();
+        let after = CreatedVault::open_owned(editor.workspace.id(), key)?;
+        let prior = Vault::open(&original.snapshot.bytes, key).map_err(|error| {
+            io::Error::other(format!("Open original recycle fixture: {error:?}"))
+        })?;
+        let prior_bin = Vault::open(&recycled.snapshot.bytes, key).map_err(|error| {
+            io::Error::other(format!("Open recycled fixture generation: {error:?}"))
+        })?;
         with_session_result(after.session(), |vault| {
             let live = vault.live_entry(id)?;
             let before = prior.db.entry(id)?;
@@ -1427,11 +1444,12 @@ mod tests {
             assert!(!vault.db.deleted_objects.contains_key(&id.uuid()));
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Verify restored fixture contents"))?;
+        Ok(())
     }
 
     #[test]
-    fn app_owned_attachment_abi_saves_reopens_and_refuses_stale_publication() {
+    fn app_owned_attachment_abi_saves_reopens_and_refuses_stale_publication() -> io::Result<()> {
         use crate::created_model::attachments::AttachmentEdit;
         let key = "Synthetic application attachment";
         let mut test = PrivateTestVault::new(key);
@@ -1456,11 +1474,15 @@ mod tests {
                 .then_some(())?;
             Some(id.uuid().into_bytes())
         })
-        .unwrap();
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let prior_path = test.path.join(prior.name.to_str().unwrap());
-        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        .ok_or_else(|| io::Error::other("Seed attachment generations"))?;
+        editor.save()?;
+        let prior = editor.workspace.load()?;
+        let prior_path = test.path.join(prior.name.to_str().map_err(|error| {
+            io::Error::other(format!(
+                "Decode attachment fixture generation name: {error:?}"
+            ))
+        })?);
+        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key)?;
 
         let name = "Synthetic 東京.bin";
         let data = [0u8, 127, 255, 9];
@@ -1506,11 +1528,11 @@ mod tests {
             },
             0
         );
-        editor.save().unwrap();
-        let saved = editor.workspace.load().unwrap();
+        editor.save()?;
+        let saved = editor.workspace.load()?;
         assert!(stale.save().is_err());
-        assert_eq!(editor.workspace.load().unwrap(), saved);
-        assert_eq!(fs::read(&prior_path).unwrap(), prior.snapshot.bytes);
+        assert_eq!(editor.workspace.load()?, saved);
+        assert_eq!(fs::read(&prior_path)?, prior.snapshot.bytes);
 
         extern "C" fn collect(context: *mut c_void, bytes: *const u8, len: usize) {
             // SAFETY: The read helper passes its live exclusive Option<Vec<u8>> as context;
@@ -1540,10 +1562,12 @@ mod tests {
         assert_eq!(apply(editor), 1);
         assert!(received.is_none());
 
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), key)?;
         assert_eq!(read(&reopened, &mut received), 0);
         assert_eq!(received, Some(data.to_vec()));
-        let prior_vault = Vault::open(&prior.snapshot.bytes, key).unwrap();
+        let prior_vault = Vault::open(&prior.snapshot.bytes, key).map_err(|error| {
+            io::Error::other(format!("Open prior attachment fixture: {error:?}"))
+        })?;
         let entry_id = EntryId::from_uuid(uuid::Uuid::from_bytes(id));
         with_session_result(reopened.session(), |vault| {
             let original = prior_vault.db.entry(entry_id)?;
@@ -1574,8 +1598,9 @@ mod tests {
             );
             Some(())
         })
-        .unwrap();
-        assert_eq!(fs::read(prior_path).unwrap(), prior.snapshot.bytes);
+        .ok_or_else(|| io::Error::other("Check persisted attachment fixture"))?;
+        assert_eq!(fs::read(prior_path)?, prior.snapshot.bytes);
+        Ok(())
     }
 
     #[test]
@@ -3037,15 +3062,15 @@ mod tests {
     }
 
     #[test]
-    fn created_vault_native_entry_icons() {
+    fn created_vault_native_entry_icons() -> io::Result<()> {
         use crate::created_model::icons::{exercise_native_icons, IconState};
         let key = "Synthetic native icons password";
         let mut test = PrivateTestVault::new(key);
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic icon entry"), 0);
         let handle = editor.session();
-        let id =
-            with_session_result(handle, |vault| Some(vault.entries().next()?.0.uuid())).unwrap();
+        let id = with_session_result(handle, |vault| Some(vault.entries().next()?.0.uuid()))
+            .ok_or_else(|| io::Error::other("Find native icon fixture entry"))?;
         exercise_native_icons(
             editor,
             handle,
@@ -3054,7 +3079,7 @@ mod tests {
             commonsafe_created_vault_entry_icon_apply,
             commonsafe_created_vault_custom_icon_visit,
         );
-        editor.save().unwrap();
+        editor.save()?;
         editor.lock();
         let mut state = IconState::default();
         assert_eq!(
@@ -3082,6 +3107,7 @@ mod tests {
             },
             1
         );
+        Ok(())
     }
 
     #[test]

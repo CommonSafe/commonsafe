@@ -152,6 +152,7 @@ pub unsafe extern "C" fn commonsafe_synthetic_restore_copy(
 
 #[cfg(test)]
 mod tests {
+    use super::super::spreadsheet_import::tests::FixtureResult;
     use super::*;
     use std::{fs, os::unix::fs::symlink, sync::atomic::AtomicBool};
 
@@ -165,80 +166,98 @@ mod tests {
         }
     }
 
-    fn saved_backup() -> (CreatedVault, Arc<CreatedLibrary>, Cleanup) {
-        let library = Arc::new(CreatedLibrary::new_test().unwrap());
+    fn saved_backup() -> std::io::Result<(CreatedVault, Arc<CreatedLibrary>, Cleanup)> {
+        let library =
+            Arc::new(CreatedLibrary::new_test().fixture("Create restore fixture library")?);
         let cleanup = Cleanup(PathBuf::from(format!(
             "/private/tmp/commonsafe-library-test.{}",
-            library.test_id().unwrap()
+            library
+                .test_id()
+                .fixture("Read restore fixture library ID")?
         )));
         let mut source = CreatedVault::new_with(
             || CreatedStore::initialize_in_library(library.clone(), "Fictional restore"),
             PASSWORD,
         )
-        .unwrap();
+        .fixture("Create source fixture vault")?;
         assert_eq!(source.add("Fictional saved entry"), 0);
-        source.save().unwrap();
-        let mut review = Review::begin(&source, source.session()).unwrap();
+        source.save().fixture("Save original restore fixture")?;
+        let mut review =
+            Review::begin(&source, source.session()).fixture("Begin backup for restore fixture")?;
         assert_eq!(
             review.copy(&source, true, || false, |_| Ok(())),
             Outcome::Verified
         );
-        (source, library, cleanup)
+        Ok((source, library, cleanup))
     }
 
     #[test]
-    fn portable_restore_refuses_substituted_backup_occupied_target_and_stale_head() {
-        let (source, library, _cleanup) = saved_backup();
-        let mut review = Restore::begin(&source, source.session()).unwrap();
+    fn portable_restore_refuses_substituted_backup_occupied_target_and_stale_head(
+    ) -> std::io::Result<()> {
+        let (source, library, _cleanup) = saved_backup()?;
+        let mut review = Restore::begin(&source, source.session())
+            .fixture("Begin occupied-destination fixture review")?;
         let target = source
             .workspace
             .path()
             .parent()
-            .unwrap()
+            .fixture("Find restore fixture root directory")?
             .join(format!("restore-{}", review.destination));
-        symlink(source.workspace.path(), &target).unwrap();
+        symlink(source.workspace.path(), &target).fixture("Set up occupied fixture destination")?;
         assert_eq!(
             review.apply(&source, true, || false, |_| Ok(())).0,
             Outcome::Refused
         );
-        assert!(fs::symlink_metadata(&target).unwrap().is_symlink());
-        fs::remove_file(target).unwrap();
+        assert!(fs::symlink_metadata(&target)
+            .fixture("Inspect occupied fixture destination")?
+            .is_symlink());
+        fs::remove_file(target).fixture("Remove occupied fixture symlink")?;
 
-        let mut review = Restore::begin(&source, source.session()).unwrap();
+        let mut review = Restore::begin(&source, source.session())
+            .fixture("Begin substituted-backup fixture review")?;
         let original = source.workspace.path().join("portable-backup.kdbx");
         let replacement = original.with_extension("replacement");
-        fs::copy(&original, &replacement).unwrap();
-        fs::rename(&replacement, &original).unwrap();
+        fs::copy(&original, &replacement).fixture("Copy fictional backup for replacement")?;
+        fs::rename(&replacement, &original).fixture("Replace fictional backup file")?;
         assert_eq!(
             review.apply(&source, true, || false, |_| Ok(())).0,
             Outcome::Refused
         );
 
-        let mut review = Restore::begin(&source, source.session()).unwrap();
+        let mut review = Restore::begin(&source, source.session())
+            .fixture("Begin stale-head restore fixture review")?;
         let mut other = CreatedVault::open_store(
-            CreatedStore::in_library(library, source.workspace.id()).unwrap(),
+            CreatedStore::in_library(library, source.workspace.id())
+                .fixture("Find competing restore fixture store")?,
             PASSWORD,
         )
-        .unwrap();
-        other.save().unwrap();
+        .fixture("Open competing restore fixture editor")?;
+        other
+            .save()
+            .fixture("Save competing restore fixture generation")?;
         assert_eq!(
             review.apply(&source, true, || false, |_| Ok(())).0,
             Outcome::Refused
         );
         assert!(Restore::begin(&source, source.session()).is_none());
+        Ok(())
     }
 
     #[test]
-    fn portable_restore_distinguishes_cancel_from_uncertain_publication() {
-        let (source, library, _cleanup) = saved_backup();
-        let original = source.workspace.load().unwrap();
-        let mut review = Restore::begin(&source, source.session()).unwrap();
+    fn portable_restore_distinguishes_cancel_from_uncertain_publication() -> std::io::Result<()> {
+        let (source, library, _cleanup) = saved_backup()?;
+        let original = source
+            .workspace
+            .load()
+            .fixture("Read restore source head")?;
+        let mut review = Restore::begin(&source, source.session())
+            .fixture("Begin cancellable restore fixture review")?;
         let cancelled = AtomicBool::new(false);
         let target = source
             .workspace
             .path()
             .parent()
-            .unwrap()
+            .fixture("Find cancelled restore fixture root")?
             .join(format!("restore-{}", review.destination));
         assert_eq!(
             review
@@ -258,12 +277,13 @@ mod tests {
         );
         assert!(!target.join("restored.kdbx").exists());
 
-        let mut review = Restore::begin(&source, source.session()).unwrap();
+        let mut review = Restore::begin(&source, source.session())
+            .fixture("Begin uncertain restore fixture review")?;
         let target = source
             .workspace
             .path()
             .parent()
-            .unwrap()
+            .fixture("Find uncertain restore fixture root")?
             .join(format!("restore-{}", review.destination));
         let failure = |point| {
             if point == CreatedCheckpoint::AfterPublish {
@@ -281,10 +301,23 @@ mod tests {
             (Outcome::Refused, None)
         );
         assert_eq!(
-            fs::read(target.join("restored.kdbx")).unwrap(),
+            fs::read(target.join("restored.kdbx")).fixture("Read restored fictional snapshot")?,
             original.snapshot.bytes
         );
-        assert_eq!(source.workspace.load().unwrap(), original);
-        assert_eq!(library.rows().unwrap().len(), 1);
+        assert_eq!(
+            source
+                .workspace
+                .load()
+                .fixture("Verify unchanged restore source head")?,
+            original
+        );
+        assert_eq!(
+            library
+                .rows()
+                .fixture("List restore fixture library rows")?
+                .len(),
+            1
+        );
+        Ok(())
     }
 }
