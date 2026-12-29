@@ -35,6 +35,29 @@ class AuditTest(unittest.TestCase):
         sites = HELPER["warning_sites"](lines(warning(), warning("src/sibling/../fictional.rs"), COMPLETE))
         self.assertEqual(sites, {("indexing_slicing", PATH, 10, 3)})
 
+    def test_clean_audit_allows_cargo_build_metadata(self):
+        records = lines(
+            {"reason": "build-script-executed"},
+            {"reason": "compiler-artifact"},
+            COMPLETE,
+        )
+        self.assertEqual(HELPER["warning_sites"](records), set())
+
+    def test_counts_all_primary_locations_and_ignores_secondary_locations(self):
+        report = warning()
+        report["message"]["spans"].extend([
+            {"file_name": PATH, "line_start": 10, "column_start": 8, "is_primary": True},
+            {"file_name": "src/other.rs", "line_start": 5, "column_start": 1, "is_primary": False},
+        ])
+        sites = HELPER["warning_sites"](lines(report, COMPLETE))
+        self.assertEqual(sites, {("indexing_slicing", PATH, 10, 3), ("indexing_slicing", PATH, 10, 8)})
+
+    def test_category_increase_requires_review_even_when_total_decreases(self):
+        before = HELPER["warning_sites"](lines(warning(), warning(row=11), COMPLETE))
+        after = HELPER["warning_sites"](lines(warning("src/other.rs", rule="unwrap_used"), COMPLETE))
+        self.assertLess(len(after), len(before))
+        self.assertEqual(HELPER["compare"](before, after, set()), ({"unwrap_used": (0, 1)}, []))
+
     def test_reports_swapped_category_even_when_total_is_unchanged(self):
         before = HELPER["warning_sites"](lines(warning(), COMPLETE))
         after = HELPER["warning_sites"](lines(warning("src/other.rs", rule="unwrap_used"), COMPLETE))
@@ -57,6 +80,19 @@ class AuditTest(unittest.TestCase):
         ]:
             with self.subTest(records=records), self.assertRaises(ValueError):
                 HELPER["warning_sites"](records)
+
+    def test_rejects_warning_without_primary_location(self):
+        report = warning()
+        report["message"]["spans"][0]["is_primary"] = False
+        with self.assertRaises(ValueError):
+            HELPER["warning_sites"](lines(report, COMPLETE))
+
+    def test_rejects_invalid_primary_coordinates(self):
+        for column in (0, -1, True, "3"):
+            with self.subTest(column=column), self.assertRaises(ValueError):
+                report = warning()
+                report["message"]["spans"][0]["column_start"] = column
+                HELPER["warning_sites"](lines(report, COMPLETE))
 
     def test_cli_reports_only_counts_and_review_status(self):
         with tempfile.TemporaryDirectory() as directory:
