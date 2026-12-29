@@ -1,7 +1,13 @@
+#![deny(clippy::unwrap_used, clippy::indexing_slicing)]
+
 use super::*;
 use crate::created_model::{create, open_authored, seal};
 use keepass::db::{fields, Value};
 use std::io;
+
+fn required<T>(value: Option<T>, context: &'static str) -> io::Result<T> {
+    value.ok_or_else(|| io::Error::other(context))
+}
 
 fn uuid(value: u128) -> Uuid {
     Uuid::from_u128(value)
@@ -19,8 +25,12 @@ fn change(operation: u32, id: Uuid, parent: Uuid, name: &'static str) -> GroupEd
 
 struct Session(u64);
 impl Session {
-    fn new(vault: Vault) -> Self {
-        Self(crate::register_session(vault).unwrap())
+    fn new(vault: Vault) -> io::Result<Self> {
+        required(
+            crate::register_session(vault),
+            "Synthetic hierarchy session unavailable",
+        )
+        .map(Self)
     }
 
     fn apply(&self, edits: &[GroupEdit]) -> i32 {
@@ -85,7 +95,7 @@ struct Row(u32, Option<Uuid>, Option<Uuid>, Option<Uuid>, String);
 #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
 fn hierarchy_batches_reject_root_cycles_missing_parents_and_depth_overflow_atomically(
 ) -> io::Result<()> {
-    let session = Session::new(create("Synthetic hierarchy bounds")?);
+    let session = Session::new(create("Synthetic hierarchy bounds")?)?;
     let root = session.root()?;
     let nil = Uuid::nil();
     assert_eq!(
@@ -159,7 +169,7 @@ fn hierarchy_enforces_the_group_inventory_and_reserves_tombstoned_ids() -> io::R
         .db
         .deleted_objects
         .insert(deleted, Some(Times::epoch()));
-    let session = Session::new(vault);
+    let session = Session::new(vault)?;
     let root = session.root()?;
     assert_eq!(
         session.apply(&[change(1, deleted, root, "Deleted identity")]),
@@ -185,23 +195,23 @@ fn hierarchy_enforces_the_group_inventory_and_reserves_tombstoned_ids() -> io::R
 }
 
 #[test]
-fn group_and_entry_moves_reopen_with_history_and_protected_data_intact() {
+fn group_and_entry_moves_reopen_with_history_and_protected_data_intact() -> io::Result<()> {
     let password = "Synthetic rich hierarchy";
-    let mut vault = create(password).unwrap();
+    let mut vault = create(password)?;
     let mut root = vault.db.root_mut();
     let mut left = root
         .add_group_with_id(GroupId::from_uuid(uuid(10)))
-        .unwrap();
+        .map_err(|error| io::Error::other(format!("Fixture left group: {error:?}")))?;
     left.name = "Left".into();
     let mut child = left
         .add_group_with_id(GroupId::from_uuid(uuid(12)))
-        .unwrap();
+        .map_err(|error| io::Error::other(format!("Fixture child group: {error:?}")))?;
     child.name = "Child".into();
     child.notes = Some("Retained group notes".into());
     child.tags.push("group-tag".into());
     let mut entry = child
         .add_entry_with_id(EntryId::from_uuid(uuid(30)))
-        .unwrap();
+        .map_err(|error| io::Error::other(format!("Fixture entry: {error:?}")))?;
     entry.set_unprotected(fields::TITLE, "Historical entry");
     entry.set_protected("Custom", "retained synthetic value");
     entry.tags.push("entry-tag".into());
@@ -214,10 +224,15 @@ fn group_and_entry_moves_reopen_with_history_and_protected_data_intact() {
     entry.set_unprotected(fields::TITLE, "Live entry");
     let mut right = root
         .add_group_with_id(GroupId::from_uuid(uuid(11)))
-        .unwrap();
+        .map_err(|error| io::Error::other(format!("Fixture right group: {error:?}")))?;
     right.name = "Right".into();
-    let seed = vault.save_snapshot().unwrap();
-    let session = Session::new(open_authored(&seed, password, || false).unwrap());
+    let seed = vault
+        .save_snapshot()
+        .map_err(|error| io::Error::other(format!("Fixture snapshot: {error:?}")))?;
+    let session = Session::new(required(
+        open_authored(&seed, password, || false),
+        "Fixture seed could not reopen",
+    )?)?;
 
     assert_eq!(
         session.apply(&[
@@ -229,9 +244,18 @@ fn group_and_entry_moves_reopen_with_history_and_protected_data_intact() {
         ]),
         0
     );
-    let saved = with_session_result(session.0, |vault| seal(vault, || false)).unwrap();
-    let reopened = open_authored(&saved, password, || false).unwrap();
-    let group = reopened.db.group(GroupId::from_uuid(uuid(12))).unwrap();
+    let saved = required(
+        with_session_result(session.0, |vault| seal(vault, || false)),
+        "Fixture hierarchy could not seal",
+    )?;
+    let reopened = required(
+        open_authored(&saved, password, || false),
+        "Saved hierarchy could not reopen",
+    )?;
+    let group = required(
+        reopened.db.group(GroupId::from_uuid(uuid(12))),
+        "Saved child group missing",
+    )?;
     assert_eq!(group.name, "Renamed 東京");
     assert_eq!(group.tags, ["group-tag"]);
     assert_eq!(group.notes.as_deref(), Some("Retained group notes"));
@@ -240,7 +264,10 @@ fn group_and_entry_moves_reopen_with_history_and_protected_data_intact() {
         group.previous_parent_id(),
         Some(GroupId::from_uuid(uuid(10)))
     );
-    let entry = reopened.db.entry(EntryId::from_uuid(uuid(30))).unwrap();
+    let entry = required(
+        reopened.db.entry(EntryId::from_uuid(uuid(30))),
+        "Saved entry missing",
+    )?;
     assert_eq!(entry.parent_id(), GroupId::from_uuid(uuid(10)));
     assert_eq!(
         entry.previous_parent_id(),
@@ -248,24 +275,38 @@ fn group_and_entry_moves_reopen_with_history_and_protected_data_intact() {
     );
     assert_eq!(entry.tags, ["entry-tag"]);
     assert_eq!(entry.get("Custom"), Some("retained synthetic value"));
-    assert!(entry.fields["Custom"].is_protected());
-    let history = entry.historical(0).unwrap();
+    assert!(entry
+        .fields
+        .get("Custom")
+        .is_some_and(|field| field.is_protected()));
+    let history = required(entry.historical(0), "Fixture history missing")?;
     assert_eq!(history.get_title(), Some("Historical entry"));
     assert_eq!(history.parent_id(), entry.parent_id());
     assert_eq!(history.previous_parent_id(), None);
     assert_eq!(history.get("Custom"), Some("retained synthetic value"));
-    let attachment = entry.attachment_by_name("fixture.bin").unwrap();
+    let attachment = required(
+        entry.attachment_by_name("fixture.bin"),
+        "Fixture attachment missing",
+    )?;
     assert!(attachment.data.is_protected());
     assert_eq!(attachment.data.get().as_slice(), &[0, 5, 255]);
     assert_eq!(
-        history.attachment_by_name("fixture.bin").unwrap().id(),
+        required(
+            history.attachment_by_name("fixture.bin"),
+            "Fixture historical attachment missing"
+        )?
+        .id(),
         attachment.id()
     );
     assert_eq!(attachment.entries(true).count(), 2);
-    let reader = Session::new(Vault::open(&saved, password).unwrap());
+    let reader = Session::new(
+        Vault::open(&saved, password)
+            .map_err(|error| io::Error::other(format!("Fixture read-only open: {error:?}")))?,
+    )?;
     assert_eq!(reader.rows(), (1, vec![]));
     assert_eq!(
         reader.apply(&[change(2, uuid(12), Uuid::nil(), "Read-only")]),
         1
     );
+    Ok(())
 }

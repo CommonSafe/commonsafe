@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used, clippy::indexing_slicing)]
+
 use super::*;
 use crate::{
     commonsafe_lock,
@@ -7,11 +9,19 @@ use crate::{
 use keepass::db::{fields, Value};
 use std::{io, ptr};
 
+fn required<T>(value: Option<T>, context: &'static str) -> io::Result<T> {
+    value.ok_or_else(|| io::Error::other(context))
+}
+
 struct Session(u64);
 
 impl Session {
-    fn new(vault: Vault) -> Self {
-        Self(register_session(vault).unwrap())
+    fn new(vault: Vault) -> io::Result<Self> {
+        required(
+            register_session(vault),
+            "Synthetic metadata session unavailable",
+        )
+        .map(Self)
     }
 
     fn edit(&self, kind: u32, id: Uuid, tags: Option<&[&str]>, mode: u32, seconds: i64) -> i32 {
@@ -88,16 +98,20 @@ extern "C" fn capture_expiry(context: *mut c_void, state: u32, seconds: i64) {
 }
 
 #[test]
-fn validated_tags_and_expiry_preserve_history_and_ancestor_provenance() {
+fn validated_tags_and_expiry_preserve_history_and_ancestor_provenance() -> io::Result<()> {
     let password = "synthetic tag and expiry";
-    let mut vault = create(password).unwrap();
+    let mut vault = create(password)?;
     let root_id = vault.db.root().id().uuid();
     let group_id = GroupId::from_uuid(Uuid::from_u128(11));
     let entry_id = EntryId::from_uuid(Uuid::from_u128(12));
     let mut root = vault.db.root_mut();
-    let mut group = root.add_group_with_id(group_id).unwrap();
+    let mut group = root
+        .add_group_with_id(group_id)
+        .map_err(|error| io::Error::other(format!("Fixture group: {error:?}")))?;
     group.name = "Synthetic group".into();
-    let mut entry = group.add_entry_with_id(entry_id).unwrap();
+    let mut entry = group
+        .add_entry_with_id(entry_id)
+        .map_err(|error| io::Error::other(format!("Fixture entry: {error:?}")))?;
     entry.set_unprotected(fields::TITLE, "Synthetic historical entry");
     entry.set_protected("Custom", "synthetic retained");
     entry.add_attachment("fixture.bin", Value::protected(vec![7, 0, 255]));
@@ -109,9 +123,17 @@ fn validated_tags_and_expiry_preserve_history_and_ancestor_provenance() {
         .get_or_insert_with(Default::default)
         .add_entry(historical);
     entry.tags.clear();
-    let seed = vault.save_snapshot().unwrap();
-    let original = open_authored(&seed, password, || false).unwrap();
-    let session = Session::new(open_authored(&seed, password, || false).unwrap());
+    let seed = vault
+        .save_snapshot()
+        .map_err(|error| io::Error::other(format!("Fixture snapshot: {error:?}")))?;
+    let original = required(
+        open_authored(&seed, password, || false),
+        "Original fixture metadata could not reopen",
+    )?;
+    let session = Session::new(required(
+        open_authored(&seed, password, || false),
+        "Fixture metadata seed could not reopen",
+    )?)?;
 
     assert_eq!(session.edit(1, root_id, Some(&["root"]), 0, 0), 0);
     assert_eq!(
@@ -140,37 +162,58 @@ fn validated_tags_and_expiry_preserve_history_and_ancestor_provenance() {
     );
     assert_eq!(session.read(1, group_id.uuid()).1.tags.len(), 2);
 
-    let snapshot = with_session_result(session.0, |vault| seal(vault, || false)).unwrap();
-    let reopened = open_authored(&snapshot, password, || false).unwrap();
-    let old = original.db.entry(entry_id).unwrap();
-    let entry = reopened.db.entry(entry_id).unwrap();
+    let snapshot = required(
+        with_session_result(session.0, |vault| seal(vault, || false)),
+        "Fixture metadata could not seal",
+    )?;
+    let reopened = required(
+        open_authored(&snapshot, password, || false),
+        "Saved metadata could not reopen",
+    )?;
+    let old = required(original.db.entry(entry_id), "Original entry missing")?;
+    let entry = required(reopened.db.entry(entry_id), "Saved entry missing")?;
     assert_eq!(entry.tags, ["Shared", "R&D 東京"]);
     assert_eq!(entry.times.expires, Some(false));
     assert_eq!(entry.times.expiry_unix_seconds(), date);
     let mut times = old.times.clone();
-    times.set_expiry_unix_seconds(date).unwrap();
+    required(
+        times.set_expiry_unix_seconds(date),
+        "Fixture expiry rejected",
+    )?;
     times.expires = Some(false);
     assert_eq!(entry.times, times);
-    let before_disable = entry.historical(0).unwrap();
+    let before_disable = required(entry.historical(0), "Fixture disable history missing")?;
     assert_eq!(before_disable.tags, ["Shared", "R&D 東京"]);
     assert_eq!(before_disable.times.expires, Some(true));
     assert_eq!(before_disable.times.expiry_unix_seconds(), date);
     let mut before_tags = (*old).clone();
     before_tags.history = None;
-    assert_eq!(&*entry.historical(1).unwrap(), &before_tags);
-    assert_eq!(&*entry.historical(2).unwrap(), &*old.historical(0).unwrap());
+    assert_eq!(
+        &*required(entry.historical(1), "Fixture tags history missing")?,
+        &before_tags
+    );
+    assert_eq!(
+        &*required(entry.historical(2), "Fixture prior history missing")?,
+        &*required(old.historical(0), "Original history missing")?
+    );
     assert!(entry.historical(3).is_none());
     assert_eq!(entry.fields, old.fields);
-    let binary = entry.attachment_by_name("fixture.bin").unwrap();
+    let binary = required(
+        entry.attachment_by_name("fixture.bin"),
+        "Fixture attachment missing",
+    )?;
     assert!(binary.data.is_protected());
     assert_eq!(binary.data.get().as_slice(), &[7, 0, 255]);
     assert_eq!(binary.entries(true).count(), 4);
 
-    let visitor = Session::new(Vault::open(&snapshot, password).unwrap());
+    let visitor = Session::new(
+        Vault::open(&snapshot, password)
+            .map_err(|error| io::Error::other(format!("Fixture read-only open: {error:?}")))?,
+    )?;
     assert_eq!(visitor.read(2, entry_id.uuid()), (1, Metadata::default()));
     assert_eq!(visitor.edit(2, entry_id.uuid(), None, 2, 0), 1);
 
-    let reopened = Session::new(reopened);
+    let reopened = Session::new(reopened)?;
     assert_eq!(reopened.edit(2, entry_id.uuid(), Some(&[]), 2, 0), 0);
     let (_, actual) = reopened.read(2, entry_id.uuid());
     assert_eq!(actual.expiry, Some((2, date)));
@@ -178,6 +221,7 @@ fn validated_tags_and_expiry_preserve_history_and_ancestor_provenance() {
         .tags
         .iter()
         .any(|(source, _)| *source == entry_id.uuid()));
+    Ok(())
 }
 
 #[test]
@@ -187,7 +231,7 @@ fn invalid_edits_leave_both_properties_intact() -> io::Result<()> {
     let mut root = vault.db.root_mut();
     let group = root.id().uuid();
     let entry = root.add_entry().id().uuid();
-    let session = Session::new(vault);
+    let session = Session::new(vault)?;
     assert_eq!(
         session.edit(2, entry, Some(&["existing"]), 4, -62_135_596_800),
         0
