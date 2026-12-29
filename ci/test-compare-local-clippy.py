@@ -84,15 +84,18 @@ class AuditTest(unittest.TestCase):
     def test_rejects_warning_without_primary_location(self):
         report = warning()
         report["message"]["spans"][0]["is_primary"] = False
+        records = lines(report, COMPLETE)
         with self.assertRaises(ValueError):
-            HELPER["warning_sites"](lines(report, COMPLETE))
+            HELPER["warning_sites"](records)
 
     def test_rejects_invalid_primary_coordinates(self):
         for column in (0, -1, True, "3"):
-            with self.subTest(column=column), self.assertRaises(ValueError):
+            with self.subTest(column=column):
                 report = warning()
                 report["message"]["spans"][0]["column_start"] = column
-                HELPER["warning_sites"](lines(report, COMPLETE))
+                records = lines(report, COMPLETE)
+                with self.assertRaises(ValueError):
+                    HELPER["warning_sites"](records)
 
     def test_cli_reports_only_counts_and_review_status(self):
         with tempfile.TemporaryDirectory() as directory:
