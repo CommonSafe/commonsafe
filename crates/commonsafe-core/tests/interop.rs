@@ -512,13 +512,13 @@ fn generate(session: u64, length: usize) -> (i32, Vec<Vec<u8>>) {
 }
 
 #[test]
-fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() {
+fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() -> std::io::Result<()> {
     let session = open_for_visit(DUPLICATES_FIXTURE);
     let original_db = read(DUPLICATES_FIXTURE);
     let original = original_db
         .iter_all_entries()
         .find(|entry| entry.get_username() == Some("second-user"))
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("selected fictional fixture entry missing"))?;
     let id = original.id();
     let uuid = id.uuid();
     assert_eq!(commonsafe_can_edit(session), 1);
@@ -541,20 +541,33 @@ fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() {
     );
     let (status, output) = save(session);
     assert_eq!((status, output.len()), (0, 1));
-    let bytes = &output[0];
+    let bytes = output
+        .first()
+        .ok_or_else(|| std::io::Error::other("fixture save returned no snapshot"))?;
 
     let saved_db = read(bytes);
-    let entry = saved_db.entry(id).unwrap();
+    let entry = saved_db
+        .entry(id)
+        .ok_or_else(|| std::io::Error::other("saved fixture entry missing"))?;
     assert_eq!(entry.get_title(), Some(edits[0].1));
     assert_eq!(entry.get_username(), Some(edits[1].1));
     assert_eq!(entry.get_url().unwrap_or_default(), "");
     assert_eq!(entry.get_password(), Some(edits[3].1));
-    assert!(entry.fields[fields::PASSWORD].is_protected());
+    assert!(entry
+        .fields
+        .get(fields::PASSWORD)
+        .ok_or_else(|| std::io::Error::other("saved fixture field missing"))?
+        .is_protected());
     let untouched = original_db
         .iter_all_entries()
         .find(|entry| entry.id() != id)
-        .unwrap();
-    assert!(*saved_db.entry(untouched.id()).unwrap() == *untouched);
+        .ok_or_else(|| std::io::Error::other("unselected fictional fixture entry missing"))?;
+    assert!(
+        *saved_db
+            .entry(untouched.id())
+            .ok_or_else(|| std::io::Error::other("unselected saved fixture entry missing"))?
+            == *untouched
+    );
     let mut invalid = 99;
     assert_eq!(
         // SAFETY: The ciphertext Vec and wrong synthetic password literal are live readable
@@ -593,6 +606,7 @@ fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() {
         (0, vec!["synthetic-second".into()])
     );
     commonsafe_lock(fresh);
+    Ok(())
 }
 
 #[test]
