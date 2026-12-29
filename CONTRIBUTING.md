@@ -9,6 +9,7 @@ Use synthetic fixtures, preserve applicable notices, and follow the repository's
 When adding or deliberately regenerating a fictional fixture, add a short
 record to its fixture README. For an inline fixture, use a nearby test
 comment or link to a record that identifies the fixture by test name.
+See the [existing fixture inventory](docs/fixture-provenance.md) for recorded origins.
 
 | Record | What to include |
 | --- | --- |
