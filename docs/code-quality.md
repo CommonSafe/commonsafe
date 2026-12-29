@@ -14,7 +14,7 @@ The core denies implicit unsafe operations in unsafe functions (each operation m
 
 The production library and binary targets also require one explicit unsafe operation per block in the macOS and Windows CI jobs. The separate all-target audit continues to count remaining test-only multi-operation blocks.
 
-The pull-request CI job compares first-party Rust and Swift source lint directives against the exact base commit and rejects new allow/expect or SwiftLint-disable directives, including additional duplicate directives. This conservative structural guard is not a substitute for reviewing moves, configuration changes, or existing exceptions.
+The pull-request CI job compares first-party Rust and Swift source lint directives and Cargo lint settings against the exact base commit. It rejects new allow/expect, ignored-test or SwiftLint-disable directives, additional duplicate directives, new manifest allowances, lowered or removed lint levels, changes to lint priority, and lost workspace inheritance. This conservative structural guard is not a substitute for reviewing moves, configuration changes, or existing exceptions.
 
 Do not lower the warning threshold to land ordinary changes. Fix the source. Any genuinely necessary exception must be narrowly scoped, documented with its rationale and independently reviewed. Lint success is not a security certification: test cancellation, boundaries, lifecycle and error handling, and review new unsafe or secret-handling changes independently. The Windows CMake build enables MSVC `/W4 /WX` for all C++ targets without changing normal exception handling. Resource compiler and third-party Rust code are not subject to these C++ flags. Native Debug and Release tests and separate static analysis remain required.
 

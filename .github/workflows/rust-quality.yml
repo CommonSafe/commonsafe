@@ -17,7 +17,7 @@ jobs:
           fetch-depth: 2
       - name: Test lint suppression guard
         run: python3 ci/test-no-new-lint-suppressions.py
-      - name: Reject newly introduced source lint suppressions
+      - name: Reject added lint suppressions and weakened Cargo rules
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 ci/check-no-new-lint-suppressions.py --base "$BASE_SHA" --head "$(git rev-parse HEAD)"
