@@ -191,6 +191,8 @@ pub unsafe extern "C" fn commonsafe_synthetic_password_policy_apply(
 
 #[cfg(test)]
 mod tests {
+    #![deny(clippy::unwrap_used, clippy::indexing_slicing)]
+
     use super::*;
 
     fn required<T>(value: Option<T>, context: &'static str) -> std::io::Result<T> {
@@ -380,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn password_policy_abi_refuses_cancel_revision_and_read_only() {
+    fn password_policy_abi_refuses_cancel_revision_and_read_only() -> std::io::Result<()> {
         struct Cleanup(std::path::PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
@@ -392,32 +394,33 @@ mod tests {
             1
         }
 
-        let library = Arc::new(CreatedLibrary::new_test().unwrap());
+        let library = Arc::new(CreatedLibrary::new_test()?);
         let _cleanup = Cleanup(std::path::PathBuf::from(format!(
             "/private/tmp/commonsafe-library-test.{}",
-            library.test_id().unwrap()
+            required(library.test_id(), "fixture library ID missing")?
         )));
-        let password = "Fictional password policy ABI";
+        let password = uuid::Uuid::new_v4().to_string();
         let mut editor = CreatedVault::new_with(
             || CreatedStore::initialize_in_library(library, "Fictional password policy"),
-            password,
-        )
-        .unwrap();
+            &password,
+        )?;
         assert_eq!(editor.add("Fictional password entry"), 0);
-        editor.save().unwrap();
-        let saved = editor.workspace.load().unwrap();
+        editor.save()?;
+        let saved = editor.workspace.load()?;
         let session = editor.session();
         let model = || {
-            with_session_result(session, |vault| {
-                Some((
-                    vault.db.iter_all_entries().next()?.id(),
-                    vault.app_owned_revision?,
-                    vault.db.clone(),
-                ))
-            })
-            .unwrap()
+            required(
+                with_session_result(session, |vault| {
+                    Some((
+                        vault.db.iter_all_entries().next()?.id(),
+                        vault.app_owned_revision?,
+                        vault.db.clone(),
+                    ))
+                }),
+                "fixture model unavailable",
+            )
         };
-        let (entry, revision, before) = model();
+        let (entry, revision, before) = model()?;
         // SAFETY: The editor and temporary UUID remain live through the synchronous call; null
         // optional symbol and context pointers use zero length and the test cancellation callback
         // ignores context.
@@ -438,15 +441,16 @@ mod tests {
         assert_eq!(call(&editor, session, revision, Some(cancelled)), 1);
         assert_eq!(call(&editor, session, revision + 1, None), 1);
         assert_eq!(call(&editor, 0, revision, None), 1);
-        assert!(model().2 == before);
+        assert!(model()?.2 == before);
         assert_eq!(call(&editor, session, revision, None), 0);
-        assert!(model().2 != before);
-        assert_eq!(editor.workspace.load().unwrap(), saved);
+        assert!(model()?.2 != before);
+        assert_eq!(editor.workspace.load()?, saved);
         editor.lock();
         assert_eq!(call(&editor, session, revision, None), 1);
-        let read_only = editor.reopen_read_only(password);
+        let read_only = editor.reopen_read_only(&password);
         assert_ne!(read_only, 0);
         assert_eq!(call(&editor, read_only, revision, None), 1);
-        assert_eq!(editor.workspace.load().unwrap(), saved);
+        assert_eq!(editor.workspace.load()?, saved);
+        Ok(())
     }
 }
