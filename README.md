@@ -7,7 +7,7 @@ CommonSafe is an experimental cross-platform password vault project built around
 ## Development
 
 - Rust core: pinned toolchain in `rust-toolchain.toml`.
-- Apple client: see [client integration](docs/client-integration.md).
+- Apple client: see the [Apple build and test guide](apple/README.md) and [client integration](docs/client-integration.md).
 - Windows client: see [Windows README](windows/README.md).
 - Verification: the [code quality policy](docs/code-quality.md) and GitHub Actions workflows define the current automated checks.
 - Compatibility: see [KDBX compatibility](docs/kdbx-compatibility.md).
