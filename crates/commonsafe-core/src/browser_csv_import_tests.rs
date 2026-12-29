@@ -1,3 +1,4 @@
+use super::super::tests::FixtureResult;
 use super::*;
 
 #[test]
@@ -153,8 +154,8 @@ impl Drop for Cleanup {
     }
 }
 
-fn fixture() -> (CreatedVault, Cleanup, GroupId) {
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+fn fixture() -> std::io::Result<(CreatedVault, Cleanup, GroupId)> {
+    let mut editor = CreatedVault::new(PASSWORD).fixture("Create browser fixture")?;
     let cleanup = Cleanup(editor.workspace.path().to_owned());
     let group = with_session_result(editor.session(), |vault| {
         let mut root = vault.db.root_mut();
@@ -167,28 +168,37 @@ fn fixture() -> (CreatedVault, Cleanup, GroupId) {
         entry.set_protected(fields::PASSWORD, "unchanged fictional value");
         Some(group.id())
     })
-    .unwrap();
-    editor.save().unwrap();
-    (editor, cleanup, group)
+    .fixture("Read browser fixture destination")?;
+    editor.save().fixture("Save browser fixture")?;
+    Ok((editor, cleanup, group))
 }
 
-fn assert_exact(entry: &keepass::db::Entry, fields: &[(&str, &str, bool)]) {
+fn assert_exact(entry: &keepass::db::Entry, fields: &[(&str, &str, bool)]) -> std::io::Result<()> {
     for &(key, expected, protected) in fields {
-        let value = &entry.fields[key];
+        let value = entry
+            .fields
+            .get(key)
+            .fixture("Missing expected browser field")?;
         assert!(
             value.as_str() == expected && value.is_protected() == protected,
             "{key}"
         );
     }
+    Ok(())
 }
 
-fn independent(source: &str, stage: &Stage, opening: &crate::Vault, original: &[u8]) {
+fn independent(
+    source: &str,
+    stage: &Stage,
+    opening: &crate::Vault,
+    original: &[u8],
+) -> std::io::Result<()> {
     use std::{
         io::Write,
         process::{Command, Stdio},
     };
     let Some(python) = std::env::var_os("COMMONSAFE_BROWSER_FIXTURE_PYTHON") else {
-        return;
+        return Ok(());
     };
     let program = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/browser-csv-import/check_staging.py");
@@ -198,24 +208,39 @@ fn independent(source: &str, stage: &Stage, opening: &crate::Vault, original: &[
         .arg(source)
         .stdin(Stdio::piped())
         .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
+        .fixture("Launch browser fixture reader")?;
+    let mut input = child.stdin.take().fixture("Get browser reader input")?;
     for bytes in [original, &stage.bytes] {
+        let length = u32::try_from(bytes.len()).fixture("Browser fixture frame exceeds u32")?;
         input
-            .write_all(&(bytes.len() as u32).to_le_bytes())
-            .unwrap();
-        input.write_all(bytes).unwrap();
+            .write_all(&length.to_le_bytes())
+            .fixture("Write browser frame length")?;
+        input
+            .write_all(bytes)
+            .fixture("Write browser frame bytes")?;
     }
     drop(input);
-    assert!(child.wait().unwrap().success());
+    assert!(child
+        .wait()
+        .fixture("Wait for browser fixture reader")?
+        .success());
+    Ok(())
 }
 
 #[test]
-fn browser_csv_all_presets_stage_exact_selected_rows_as_separate_encrypted_candidates() {
-    let (editor, _cleanup, group) = fixture();
-    let saved = editor.verified_latest().unwrap();
-    let original = crate::Vault::open(&saved.bytes, PASSWORD).unwrap();
-    let old = original.db.iter_all_entries().next().unwrap();
+fn browser_csv_all_presets_stage_exact_selected_rows_as_separate_encrypted_candidates(
+) -> std::io::Result<()> {
+    let (editor, _cleanup, group) = fixture()?;
+    let saved = editor
+        .verified_latest()
+        .fixture("Read original browser commit")?;
+    let original =
+        crate::Vault::open(&saved.bytes, PASSWORD).fixture("Open original browser fixture")?;
+    let old = original
+        .db
+        .iter_all_entries()
+        .next()
+        .fixture("Find original browser entry")?;
 
     for (source, input, decisions) in [
         (
@@ -227,10 +252,10 @@ fn browser_csv_all_presets_stage_exact_selected_rows_as_separate_encrypted_candi
         ("apple", APPLE, &[ADD, RowDecision::Skip, ADD][..]),
     ] {
         let bound = BrowserCsv::parse(input, None)
-            .unwrap()
+            .fixture("Parse browser fixture")?
             .bind(&editor, group)
-            .unwrap();
-        let preview = bound.preview(&editor).unwrap();
+            .fixture("Bind browser destination")?;
+        let preview = bound.preview(&editor).fixture("Read browser preview")?;
         let redacted = format!("{preview:?}");
         assert!(![
             "0007",
@@ -241,46 +266,97 @@ fn browser_csv_all_presets_stage_exact_selected_rows_as_separate_encrypted_candi
         ]
         .iter()
         .any(|text| redacted.contains(text)));
+        let first_preview = preview
+            .first()
+            .fixture("Missing first browser preview row")?;
         match source {
             "chrome" => {
-                assert_eq!(preview[0].address, Some(Address::Web));
-                assert!(
-                    preview[0].review.cells[3].formula_like && preview[0].review.cells[3].protected
+                let password = first_preview
+                    .review
+                    .cells
+                    .get(3)
+                    .fixture("Missing Chrome password preview")?;
+                let address = first_preview
+                    .review
+                    .cells
+                    .get(1)
+                    .fixture("Missing Chrome address preview")?;
+                assert_eq!(first_preview.address, Some(Address::Web));
+                assert!(password.formula_like && password.protected);
+                assert!(!address.protected && first_preview.competing_account);
+                assert_eq!(
+                    preview
+                        .get(1)
+                        .fixture("Missing Chrome Android preview")?
+                        .address,
+                    Some(Address::AndroidMetadata)
                 );
-                assert!(!preview[0].review.cells[1].protected && preview[0].competing_account);
-                assert_eq!(preview[1].address, Some(Address::AndroidMetadata));
-                assert_eq!(preview[3].issue, Some(Issue::UnsafeAddress));
+                assert_eq!(
+                    preview
+                        .get(3)
+                        .fixture("Missing Chrome refusal preview")?
+                        .issue,
+                    Some(Issue::UnsafeAddress)
+                );
             }
             "firefox" => {
-                assert_eq!(preview[0].address, Some(Address::FirefoxMetadata));
-                assert_eq!(preview[0].unknown_source_times, 2);
-                assert_eq!(preview[2].issue, Some(Issue::UnsafeScope));
+                assert_eq!(first_preview.address, Some(Address::FirefoxMetadata));
+                assert_eq!(first_preview.unknown_source_times, 2);
+                assert_eq!(
+                    preview
+                        .get(2)
+                        .fixture("Missing Firefox refusal preview")?
+                        .issue,
+                    Some(Issue::UnsafeScope)
+                );
             }
             "apple" => {
-                assert!(preview[0].review.cells[5].protected);
-                assert_eq!(preview[1].issue, Some(Issue::UnsupportedOtp));
+                assert!(
+                    first_preview
+                        .review
+                        .cells
+                        .get(5)
+                        .fixture("Missing Apple OTP preview")?
+                        .protected
+                );
+                assert_eq!(
+                    preview
+                        .get(1)
+                        .fixture("Missing Apple refusal preview")?
+                        .issue,
+                    Some(Issue::UnsupportedOtp)
+                );
             }
             _ => unreachable!(),
         }
-        let staged = bound.stage(&editor, decisions, || false).unwrap();
+        let staged = bound
+            .stage(&editor, decisions, || false)
+            .fixture("Stage selected browser rows")?;
         assert_eq!((staged.added, staged.skipped), (2, decisions.len() - 2));
         assert_eq!(staged.candidate.vault, editor.workspace.id());
-        let reopened = crate::Vault::open(&staged.candidate.bytes, PASSWORD).unwrap();
+        let reopened = crate::Vault::open(&staged.candidate.bytes, PASSWORD)
+            .fixture("Open staged browser fixture")?;
         assert!(
             crate::Vault::open(&staged.candidate.bytes, "Incorrect fictional password").is_err()
         );
         assert!(reopened.write_key().is_none());
         assert!(reopened.db.entry(old.id()).as_deref() == Some(&*old));
-        let group = reopened.db.group(group).unwrap();
+        let group = reopened
+            .db
+            .group(group)
+            .fixture("Find staged browser group")?;
         let entries: Vec<_> = group
             .entries()
             .filter(|entry| entry.id() != old.id())
             .collect();
         assert_eq!(entries.len(), 2);
+        let [first, second] = entries.as_slice() else {
+            return Err(std::io::Error::other("Expected two staged browser entries"));
+        };
         match source {
             "chrome" => {
                 assert_exact(
-                    &entries[0],
+                    first,
                     &[
                         (fields::TITLE, "Fictional Café", false),
                         (fields::URL, "https://chrome.example.invalid/login", false),
@@ -288,9 +364,9 @@ fn browser_csv_all_presets_stage_exact_selected_rows_as_separate_encrypted_candi
                         (fields::PASSWORD, " =0007 ", true),
                         (fields::NOTES, "First, line\r\n第二行 \"quoted\"", true),
                     ],
-                );
+                )?;
                 assert_exact(
-                    &entries[1],
+                    second,
                     &[
                         (fields::USERNAME, " app fixture ", false),
                         (fields::PASSWORD, "0091", true),
@@ -300,12 +376,12 @@ fn browser_csv_all_presets_stage_exact_selected_rows_as_separate_encrypted_candi
                             true,
                         ),
                     ],
-                );
-                assert!(entries[1].get_url().is_none());
+                )?;
+                assert!(second.get_url().is_none());
             }
             "firefox" => {
                 assert_exact(
-                    &entries[0],
+                    first,
                     &[
                         (fields::PASSWORD, "0015", true),
                         (FIREFOX_ADDRESS, "https://realm.example.invalid/", true),
@@ -316,64 +392,93 @@ fn browser_csv_all_presets_stage_exact_selected_rows_as_separate_encrypted_candi
                         (FIREFOX_USED, "0", true),
                         (FIREFOX_CHANGED, "", true),
                     ],
-                );
+                )?;
                 assert_exact(
-                    &entries[1],
+                    second,
                     &[
                         (FIREFOX_FORM, "https://submit.example.invalid", true),
                         (FIREFOX_CREATED, "0000", true),
                         (FIREFOX_USED, "1700000000456", true),
                     ],
-                );
+                )?;
                 assert!(entries.iter().all(|entry| entry.get_url().is_none()));
-                assert!(entries.iter().all(|entry| entry.id().uuid().to_string()
-                    != entry.get(FIREFOX_GUID).unwrap().trim_matches(['{', '}'])));
+                assert!(entries
+                    .iter()
+                    .all(|entry| entry.get(FIREFOX_GUID).is_some_and(|guid| entry
+                        .id()
+                        .uuid()
+                        .to_string()
+                        != guid.trim_matches(['{', '}']))));
             }
             "apple" => {
                 let uri = "otpauth://totp/Fictional?secret=JBSWY3DPEHPK3PXP";
                 assert_exact(
-                    &entries[0],
+                    first,
                     &[
                         (fields::USERNAME, "0003", false),
                         (fields::PASSWORD, "  leading  ", true),
                         (fields::NOTES, "Ligne 1\r\n行 2", true),
                         (fields::OTP, uri, true),
                     ],
-                );
-                assert!(crate::totp::generate(&entries[0], 60).is_ok());
-                assert!(entries[1].get_raw_otp_value().is_none());
+                )?;
+                assert!(crate::totp::generate(first, 60).is_ok());
+                assert!(second.get_raw_otp_value().is_none());
             }
             _ => unreachable!(),
         }
-        independent(source, &staged.candidate, &reopened, &saved.bytes);
-        let last = editor.latest.as_ref().unwrap();
-        let original_path = editor.workspace.path().join(last.name.to_str().unwrap());
-        assert!(std::fs::read(original_path).unwrap() == saved.bytes);
-        assert!(editor.verified_latest().unwrap() == saved);
+        independent(source, &staged.candidate, &reopened, &saved.bytes)?;
+        let last = editor
+            .latest
+            .as_ref()
+            .fixture("Read committed browser generation")?;
+        let original_path = editor.workspace.path().join(
+            last.name
+                .to_str()
+                .fixture("Decode browser generation name")?,
+        );
+        assert!(
+            std::fs::read(original_path).fixture("Read committed browser bytes")? == saved.bytes
+        );
+        assert!(
+            editor
+                .verified_latest()
+                .fixture("Verify committed browser generation")?
+                == saved
+        );
     }
+    Ok(())
 }
 
 #[test]
-fn browser_csv_refuses_unsafe_unreviewed_cancelled_or_changed_routing() {
+fn browser_csv_refuses_unsafe_unreviewed_cancelled_or_changed_routing() -> std::io::Result<()> {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let (mut editor, _cleanup, group) = fixture();
-    let (other, _other_cleanup, _) = fixture();
-    let csv = || BrowserCsv::parse(CHROME, None).unwrap();
-    let bound = csv().bind(&editor, group).unwrap();
+    let (mut editor, _cleanup, group) = fixture()?;
+    let (other, _other_cleanup, _) = fixture()?;
+    let csv = || BrowserCsv::parse(CHROME, None).fixture("Parse browser refusal fixture");
+    let bound = csv()?
+        .bind(&editor, group)
+        .fixture("Bind browser refusal fixture")?;
     let single = b"name,url,username,password\nFictional,https://chrome.example.invalid:443/other,0007,0444\n";
     let matching = BrowserCsv::parse(single, None)
-        .unwrap()
+        .fixture("Parse matching browser fixture")?
         .bind(&editor, group)
-        .unwrap();
-    assert!(matching.preview(&editor).unwrap()[0].competing_account);
+        .fixture("Bind matching browser fixture")?;
+    assert!(
+        matching
+            .preview(&editor)
+            .fixture("Read matching preview")?
+            .first()
+            .fixture("Missing matching preview row")?
+            .competing_account
+    );
     assert!(matches!(
         matching.stage(&editor, &[ADD], || false),
         Err(StagingError::Review)
     ));
 
-    let original = editor.verified_latest().unwrap();
-    let other_snapshot = other.verified_latest().unwrap();
-    assert!(csv()
+    let original = editor.verified_latest().fixture("Read source snapshot")?;
+    let other_snapshot = other.verified_latest().fixture("Read other snapshot")?;
+    assert!(csv()?
         .bind(&editor, GroupId::from_uuid(Uuid::new_v4()))
         .is_err());
     let accepted = [CONFIRMED, ADD, RowDecision::Skip, RowDecision::Skip];
@@ -405,9 +510,9 @@ fn browser_csv_refuses_unsafe_unreviewed_cancelled_or_changed_routing() {
         ));
     }
     let apple = BrowserCsv::parse(APPLE, None)
-        .unwrap()
+        .fixture("Parse Apple fixture")?
         .bind(&editor, group)
-        .unwrap();
+        .fixture("Bind Apple fixture")?;
     assert!(matches!(
         apple.stage(&editor, &[ADD, CONFIRMED, ADD], || false),
         Err(StagingError::Review)
@@ -428,8 +533,13 @@ fn browser_csv_refuses_unsafe_unreviewed_cancelled_or_changed_routing() {
         Err(StagingError::Destination)
     ));
     assert!(checks.load(Ordering::Relaxed) >= 3);
-    assert!(editor.verified_latest().unwrap() == original);
-    assert!(other.verified_latest().unwrap() == other_snapshot);
+    assert!(
+        editor
+            .verified_latest()
+            .fixture("Verify source snapshot after cancellation")?
+            == original
+    );
+    assert!(other.verified_latest().fixture("Verify other snapshot")? == other_snapshot);
     assert_eq!(editor.add("Fictional uncommitted change"), 0);
     assert!(matches!(
         bound.stage(&editor, &accepted, || false),
@@ -438,9 +548,15 @@ fn browser_csv_refuses_unsafe_unreviewed_cancelled_or_changed_routing() {
     editor.lock();
     assert!(bound.preview(&editor).is_err());
     assert_ne!(editor.reopen_read_only(PASSWORD), 0);
-    assert!(csv().bind(&editor, group).is_err());
+    assert!(csv()?.bind(&editor, group).is_err());
     editor.lock();
     assert_ne!(editor.resume_editing(PASSWORD), 0);
     assert!(bound.preview(&editor).is_err());
-    assert!(editor.verified_latest().unwrap() == original);
+    assert!(
+        editor
+            .verified_latest()
+            .fixture("Verify source snapshot after reopen")?
+            == original
+    );
+    Ok(())
 }

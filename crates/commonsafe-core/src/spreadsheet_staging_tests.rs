@@ -2,6 +2,7 @@
 
 use super::super::Format;
 
+use super::super::tests::FixtureResult;
 use super::*;
 use crate::{created_vault::CreatedVault, with_session_result, Vault};
 use std::{fs, path::PathBuf};
@@ -51,28 +52,43 @@ fn selected(editor: &CreatedVault, group: GroupId, literal: bool, separate: bool
 }
 
 #[test]
-fn spreadsheet_staging_matrix_reopens_eight_entries_and_preserves_originals() {
-    let table = Table::parse(CSV, Format::Csv).unwrap();
+fn spreadsheet_staging_matrix_reopens_eight_entries_and_preserves_originals() -> std::io::Result<()>
+{
+    let table = Table::parse(CSV, Format::Csv).fixture("Parse staging corpus")?;
     let columns = super::super::tests::mapping();
     let (family, _family, family_groups) = workspace(&["Mail", "Finance"]);
     let (child, _child, child_groups) = workspace(&["School", "Mail"]);
     let (lab, _lab, lab_groups) = workspace(&["Infrastructure"]);
+    let [family_mail, family_finance] = family_groups.as_slice() else {
+        return Err(std::io::Error::other("Unexpected fixture groups"));
+    };
+    let [child_school, child_mail] = child_groups.as_slice() else {
+        return Err(std::io::Error::other("Unexpected fixture groups"));
+    };
+    let [lab_infrastructure] = lab_groups.as_slice() else {
+        return Err(std::io::Error::other("Unexpected fixture groups"));
+    };
     let editors = [&family, &child, &lab];
-    let auth = editors.map(|editor| Authorized::bind(editor).unwrap());
-    let decisions = [
-        selected(&family, family_groups[0], false, true),
-        selected(&family, family_groups[1], false, false),
-        selected(&lab, lab_groups[0], true, false),
-        Decision::Skip,
-        selected(&child, child_groups[0], false, false),
-        selected(&family, family_groups[0], false, true),
-        Decision::Skip,
-        selected(&family, family_groups[0], false, false),
-        selected(&lab, lab_groups[0], false, false),
-        selected(&child, child_groups[1], false, false),
+    let auth = [
+        Authorized::bind(&family).fixture("Authorize family fixture")?,
+        Authorized::bind(&child).fixture("Authorize child fixture")?,
+        Authorized::bind(&lab).fixture("Authorize lab fixture")?,
     ];
-    let plan = Review::new(&table, &columns, &decisions, &auth).unwrap();
-    let stages = plan.stage(&editors).unwrap();
+    let decisions = [
+        selected(&family, *family_mail, false, true),
+        selected(&family, *family_finance, false, false),
+        selected(&lab, *lab_infrastructure, true, false),
+        Decision::Skip,
+        selected(&child, *child_school, false, false),
+        selected(&family, *family_mail, false, true),
+        Decision::Skip,
+        selected(&family, *family_mail, false, false),
+        selected(&lab, *lab_infrastructure, false, false),
+        selected(&child, *child_mail, false, false),
+    ];
+    let plan =
+        Review::new(&table, &columns, &decisions, &auth).fixture("Review staging selections")?;
+    let stages = plan.stage(&editors).fixture("Stage reviewed rows")?;
     assert_eq!(stages.len(), 3);
 
     // Optional independent checker operates only on this freshly generated
@@ -86,36 +102,61 @@ fn spreadsheet_staging_matrix_reopens_eight_entries_and_preserves_originals() {
         let stage = stages
             .iter()
             .find(|stage| stage.vault == editor.workspace.id())
-            .unwrap();
-        let store = super::super::super::CreatedStore::new().unwrap();
+            .fixture("Find destination candidate")?;
+        let store =
+            super::super::super::CreatedStore::new().fixture("Create candidate readback store")?;
         let _stage_dir = Cleanup(store.path().to_owned());
-        let committed = store.publish(None, &stage.bytes, |_| {}).unwrap();
-        let stage_path = store.path().join(committed.name.to_str().unwrap());
-        let original_path = editor
-            .workspace
+        let committed = store
+            .publish(None, &stage.bytes, |_| {})
+            .fixture("Publish disposable candidate")?;
+        let stage_path = store
             .path()
-            .join(editor.latest.as_ref().unwrap().name.to_str().unwrap());
-        let reopened = Vault::open(&fs::read(&stage_path).unwrap(), PASSWORD).unwrap();
+            .join(committed.name.to_str().fixture("Decode candidate name")?);
+        let original_path = editor.workspace.path().join(
+            editor
+                .latest
+                .as_ref()
+                .fixture("Read original generation")?
+                .name
+                .to_str()
+                .fixture("Decode original generation name")?,
+        );
+        let reopened = Vault::open(
+            &fs::read(&stage_path).fixture("Read staged bytes")?,
+            PASSWORD,
+        )
+        .fixture("Open staged vault")?;
         assert!(reopened.write_key().is_none());
         assert_eq!(reopened.db.iter_all_entries().count(), expected.len() + 1);
-        let original = Vault::open(&authorization.snapshot.bytes, PASSWORD).unwrap();
+        let original =
+            Vault::open(&authorization.snapshot.bytes, PASSWORD).fixture("Open original vault")?;
         for old in original.db.iter_all_entries() {
-            assert!(*reopened.db.entry(old.id()).unwrap() == *old);
+            assert!(
+                *reopened
+                    .db
+                    .entry(old.id())
+                    .fixture("Find unchanged original entry")?
+                    == *old
+            );
         }
         let mut observed_ids = std::collections::HashSet::new();
         for &index in expected {
-            let row = &table.rows[index];
-            let Decision::Add { route, .. } = decisions[index] else {
-                unreachable!()
+            let row = table.rows.get(index).fixture("Missing staged corpus row")?;
+            let username = row.get(2).fixture("Missing staged username column")?;
+            let password = row.get(3).fixture("Missing staged password column")?;
+            let Decision::Add { route, .. } =
+                decisions.get(index).fixture("Missing row decision")?
+            else {
+                return Err(std::io::Error::other("Expected an add decision"));
             };
             let entry = reopened
                 .db
                 .iter_all_entries()
                 .find(|entry| {
-                    entry.get_username() == Some(row[2].as_str())
-                        && entry.get_password() == Some(row[3].as_str())
+                    entry.get_username() == Some(username.as_str())
+                        && entry.get_password() == Some(password.as_str())
                 })
-                .unwrap();
+                .fixture("Find staged fixture entry")?;
             assert!(observed_ids.insert(entry.id()));
             assert_eq!(entry.parent().id(), route.group);
             for (key, col, protected) in [
@@ -127,8 +168,18 @@ fn spreadsheet_staging_matrix_reopens_eight_entries_and_preserves_originals() {
                 ("Recovery Code", 7, true),
                 ("Other Info", 8, false),
             ] {
-                let value = &entry.fields[key];
-                assert!(value.get() == row[col].as_str() && value.is_protected() == protected);
+                let value = entry
+                    .fields
+                    .get(key)
+                    .fixture("Missing staged entry field")?;
+                assert!(
+                    value.get()
+                        == row
+                            .get(col)
+                            .fixture("Missing expected corpus column")?
+                            .as_str()
+                        && value.is_protected() == protected
+                );
             }
         }
         if let Some(python) = &independent {
@@ -141,44 +192,57 @@ fn spreadsheet_staging_matrix_reopens_eight_entries_and_preserves_originals() {
                 .arg(&stage_path)
                 .args(expected.iter().map(|index| index.to_string()))
                 .status()
-                .unwrap();
+                .fixture("Run independent staging reader")?;
             assert!(status.success());
         }
-        assert!(fs::read(original_path).unwrap() == authorization.snapshot.bytes);
-        assert!(editor.verified_latest().unwrap() == authorization.snapshot);
+        assert!(
+            fs::read(original_path).fixture("Read original bytes")? == authorization.snapshot.bytes
+        );
+        assert!(
+            editor
+                .verified_latest()
+                .fixture("Verify retained source snapshot")?
+                == authorization.snapshot
+        );
     }
+    Ok(())
 }
 
 #[test]
-fn spreadsheet_staging_refuses_unreviewed_and_changed_destinations() {
-    let table = Table::parse(CSV, Format::Csv).unwrap();
+fn spreadsheet_staging_refuses_unreviewed_and_changed_destinations() -> std::io::Result<()> {
+    let table = Table::parse(CSV, Format::Csv).fixture("Parse staging refusal corpus")?;
     let columns = super::super::tests::mapping();
     let (mut editor, _cleanup, groups) = workspace(&["Infrastructure", "Other"]);
-    let auth = [Authorized::bind(&editor).unwrap()];
+    let [primary, alternate] = groups.as_slice() else {
+        return Err(std::io::Error::other("Expected two staging fixture groups"));
+    };
+    let auth = [Authorized::bind(&editor).fixture("Authorize original destination")?];
     let mut decisions = [Decision::Skip; 10];
-    decisions[2] = selected(&editor, groups[0], false, false);
+    decisions[2] = selected(&editor, *primary, false, false);
     assert!(matches!(
         Review::new(&table, &columns, &decisions, &auth),
         Err(StagingError::Review)
     ));
 
     decisions[2] = Decision::Skip;
-    decisions[6] = selected(&editor, groups[0], false, false);
+    decisions[6] = selected(&editor, *primary, false, false);
     assert!(matches!(
         Review::new(&table, &columns, &decisions, &auth),
         Err(StagingError::Review)
     ));
     decisions[6] = Decision::Skip;
-    for group in [groups[1], GroupId::from_uuid(Uuid::new_v4())] {
+    for group in [*alternate, GroupId::from_uuid(Uuid::new_v4())] {
         decisions[2] = selected(&editor, group, true, false);
-        let review = Review::new(&table, &columns, &decisions, &auth).unwrap();
+        let review =
+            Review::new(&table, &columns, &decisions, &auth).fixture("Review alternate group")?;
         assert_eq!(
             review.stage(&[&editor]).err(),
             Some(StagingError::Destination)
         );
     }
-    decisions[2] = selected(&editor, groups[0], true, false);
-    let review = Review::new(&table, &columns, &decisions, &auth).unwrap();
+    decisions[2] = selected(&editor, *primary, true, false);
+    let review =
+        Review::new(&table, &columns, &decisions, &auth).fixture("Review expected group")?;
     assert_eq!(review.stage(&[]).err(), Some(StagingError::Destination));
     let (other, _other_cleanup, _) = workspace(&["Infrastructure"]);
     assert_eq!(
@@ -199,20 +263,22 @@ fn spreadsheet_staging_refuses_unreviewed_and_changed_destinations() {
         review.stage(&[&editor]).err(),
         Some(StagingError::Destination)
     );
-    let renewed = [Authorized::bind(&editor).unwrap()];
-    let review = Review::new(&table, &columns, &decisions, &renewed).unwrap();
+    let renewed = [Authorized::bind(&editor).fixture("Authorize reopened destination")?];
+    let review = Review::new(&table, &columns, &decisions, &renewed)
+        .fixture("Review renewed destination")?;
     assert_eq!(editor.add("Unacknowledged synthetic draft"), 0);
     assert_eq!(
         review.stage(&[&editor]).err(),
         Some(StagingError::Destination)
     );
-    assert!(editor.verified_latest().unwrap() == auth[0].snapshot);
-    editor.save().unwrap();
+    assert!(editor.verified_latest().fixture("Verify prior commit")? == auth[0].snapshot);
+    editor.save().fixture("Save changed destination")?;
     assert_eq!(
         review.stage(&[&editor]).err(),
         Some(StagingError::Destination)
     );
-    assert!(editor.verified_latest().unwrap() != auth[0].snapshot);
+    assert!(editor.verified_latest().fixture("Verify updated commit")? != auth[0].snapshot);
+    Ok(())
 }
 
 const INTERRUPT_FIXTURE: &str = "COMMONSAFE_SPREADSHEET_STAGING_INTERRUPT_FIXTURE";

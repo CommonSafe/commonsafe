@@ -1,3 +1,4 @@
+use super::super::super::tests::FixtureResult;
 use super::*;
 use crate::created_vault::{CreatedLibrary, CreatedStore};
 use std::{
@@ -19,13 +20,13 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
-        let library = Arc::new(CreatedLibrary::new_test().unwrap());
+    fn new() -> std::io::Result<Self> {
+        let library = Arc::new(CreatedLibrary::new_test().fixture("Create route fixture library")?);
         let directory = Scratch(PathBuf::from(format!(
             "/private/tmp/commonsafe-library-test.{}",
-            library.test_id().unwrap()
+            library.test_id().fixture("Read route fixture library ID")?
         )));
-        let editors = std::array::from_fn(|index| {
+        let editor = |index| -> std::io::Result<_> {
             let mut editor = CreatedVault::new_with(
                 || {
                     CreatedStore::initialize_in_library(
@@ -35,22 +36,28 @@ impl Fixture {
                 },
                 "Fictional publication fixture only",
             )
-            .unwrap();
+            .fixture("Create route fixture vault")?;
             assert_eq!(editor.add("Fictional retained entry"), 0);
-            editor.save().unwrap();
-            editor
-        });
-        let groups = editors.each_ref().map(|editor| {
+            editor.save().fixture("Save route fixture vault")?;
+            Ok(editor)
+        };
+        let editors = [editor(0)?, editor(1)?, editor(2)?];
+        let group = |editor: &CreatedVault| {
             with_session_result(editor.session(), |vault| {
                 Some(vault.db.root().id().uuid().into_bytes())
             })
-            .unwrap()
-        });
-        Self {
+            .fixture("Read route fixture group")
+        };
+        let groups = [
+            group(&editors[0])?,
+            group(&editors[1])?,
+            group(&editors[2])?,
+        ];
+        Ok(Self {
             editors,
             groups,
             _directory: directory,
-        }
+        })
     }
 
     fn bindings(&self) -> [LiveBinding<'_>; 3] {
@@ -91,12 +98,13 @@ impl Fixture {
 const CHOICES: [u8; 5] = [5, 0, 0, 3, 1];
 
 #[test]
-fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change() {
+fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change(
+) -> std::io::Result<()> {
     for dirty in [0, 1] {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new()?;
         let heads = fixture.heads();
         let bindings = fixture.bindings();
-        let mut batch = Batch::open(&bindings, 1).unwrap();
+        let mut batch = Batch::open(&bindings, 1).fixture("Open route fixture batch")?;
         let mut reports = Vec::new();
         let mut earlier = Vec::new();
         let handle = bindings[dirty].session;
@@ -121,23 +129,25 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
         assert!(result.is_none());
         fixture.verify(heads, earlier, reports);
     }
+    Ok(())
 }
 
 #[test]
-fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() {
-    let fixture = Fixture::new();
+fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() -> std::io::Result<()>
+{
+    let fixture = Fixture::new()?;
     let heads = fixture.heads();
     let bindings = fixture.bindings();
     let source_handle = bindings[0].session;
     let source = Arc::clone(
         crate::SESSIONS
             .lock()
-            .unwrap()
+            .fixture("Access fictional session registry")?
             .open
             .get(&source_handle)
-            .unwrap(),
+            .fixture("Find exact fictional source session")?,
     );
-    let mut batch = Batch::open(&bindings, 1).unwrap();
+    let mut batch = Batch::open(&bindings, 1).fixture("Open route fixture batch")?;
     let mut reports = Vec::new();
     let mut earlier = Vec::new();
     std::thread::scope(|threads| {
@@ -165,4 +175,5 @@ fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() {
         assert!(result.is_none());
     });
     fixture.verify(heads, earlier, reports);
+    Ok(())
 }
