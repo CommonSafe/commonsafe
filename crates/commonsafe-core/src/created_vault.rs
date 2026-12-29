@@ -3075,19 +3075,21 @@ mod tests {
     }
 
     #[test]
-    fn app_owned_classification_saves_without_replacing_prior_ciphertext() {
+    fn app_owned_classification_saves_without_replacing_prior_ciphertext() -> std::io::Result<()> {
         use crate::created_model::classification::{ClassificationEdit, TagText};
 
         let key = "Synthetic tag workspace";
         let mut test = PrivateTestVault::new(key);
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic entry"), 0);
-        let id =
-            with_session_result(editor.session(), |vault| Some(vault.entries().next()?.0)).unwrap();
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let prior_path = test.path.join(prior.name.to_str().unwrap());
-        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        let id = with_session_result(editor.session(), |vault| Some(vault.entries().next()?.0))
+            .ok_or_else(|| std::io::Error::other("Find classification fixture entry"))?;
+        editor.save()?;
+        let prior = editor.workspace.load()?;
+        let prior_path = test
+            .path
+            .join(prior.name.to_str().map_err(std::io::Error::other)?);
+        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key)?;
 
         let text = "proof 東京";
         let tag = TagText {
@@ -3113,17 +3115,17 @@ mod tests {
         };
         assert_eq!(apply(editor), 0);
         assert_eq!(apply(&stale), 0);
-        editor.save().unwrap();
-        let saved = editor.workspace.load().unwrap();
+        editor.save()?;
+        let saved = editor.workspace.load()?;
         assert!(stale.save().is_err());
-        assert_eq!(editor.workspace.load().unwrap(), saved);
-        assert_eq!(fs::read(&prior_path).unwrap(), prior.snapshot.bytes);
+        assert_eq!(editor.workspace.load()?, saved);
+        assert_eq!(fs::read(&prior_path)?, prior.snapshot.bytes);
         editor.lock();
         assert_eq!(apply(editor), 1);
         assert_ne!(editor.reopen_read_only(key), 0);
         assert_eq!(apply(editor), 1);
 
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), key)?;
         let persisted = with_session_result(reopened.session(), |vault| {
             let entry = vault.db.entry(id)?;
             Some((
@@ -3133,12 +3135,20 @@ mod tests {
             ))
         });
         assert_eq!(persisted, Some((vec![text.to_owned()], Some(false), -1)));
-        let old = Vault::open(&fs::read(prior_path).unwrap(), key).unwrap();
-        assert!(old.db.entry(id).unwrap().tags.is_empty());
+        let old = Vault::open(&fs::read(prior_path)?, key).map_err(|error| {
+            std::io::Error::other(format!("Open prior classification fixture: {error:?}"))
+        })?;
+        assert!(old
+            .db
+            .entry(id)
+            .ok_or_else(|| std::io::Error::other("Locate entry in prior classification fixture"))?
+            .tags
+            .is_empty());
+        Ok(())
     }
 
     #[test]
-    fn app_owned_group_hierarchy_persists_and_rejects_stale_publication() {
+    fn app_owned_group_hierarchy_persists_and_rejects_stale_publication() -> std::io::Result<()> {
         use crate::created_model::groups::GroupEdit;
 
         let key = "Synthetic application hierarchy";
@@ -3151,11 +3161,13 @@ mod tests {
                 vault.db.iter_all_entries().next()?.id().uuid().into_bytes(),
             ))
         })
-        .unwrap();
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let prior_path = test.path.join(prior.name.to_str().unwrap());
-        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        .ok_or_else(|| std::io::Error::other("Find fixture root and entry"))?;
+        editor.save()?;
+        let prior = editor.workspace.load()?;
+        let prior_path = test
+            .path
+            .join(prior.name.to_str().map_err(std::io::Error::other)?);
+        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key)?;
 
         let group = uuid::Uuid::new_v4().into_bytes();
         let name = "Synthetic group";
@@ -3181,11 +3193,11 @@ mod tests {
         };
         assert_eq!(apply(editor, &changes), 0);
         assert_eq!(apply(&stale, &changes[..1]), 0);
-        editor.save().unwrap();
-        let saved = editor.workspace.load().unwrap();
+        editor.save()?;
+        let saved = editor.workspace.load()?;
         assert!(stale.save().is_err());
-        assert_eq!(editor.workspace.load().unwrap(), saved);
-        assert_eq!(fs::read(&prior_path).unwrap(), prior.snapshot.bytes);
+        assert_eq!(editor.workspace.load()?, saved);
+        assert_eq!(fs::read(&prior_path)?, prior.snapshot.bytes);
 
         type Node = (u32, [u8; 16], Option<[u8; 16]>, Option<[u8; 16]>);
         extern "C" fn collect(
@@ -3224,7 +3236,7 @@ mod tests {
         assert_eq!(apply(editor, &changes), 1);
         assert!(nodes.is_empty());
 
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), key)?;
         assert_eq!(visit(&reopened, &mut nodes), 0);
         assert_eq!(
             nodes,
@@ -3234,7 +3246,8 @@ mod tests {
                 (2, entry, Some(group), Some(root)),
             ]
         );
-        assert_eq!(fs::read(prior_path).unwrap(), prior.snapshot.bytes);
+        assert_eq!(fs::read(prior_path)?, prior.snapshot.bytes);
+        Ok(())
     }
 
     #[test]

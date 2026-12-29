@@ -1,3 +1,4 @@
+use super::super::spreadsheet_import::tests::FixtureResult;
 use super::*;
 use keepass::db::fields;
 use std::{fs, path::PathBuf};
@@ -19,7 +20,7 @@ fn workspace() -> (CreatedVault, Scratch) {
 }
 
 #[test]
-fn checkup_groups_exact_logins_and_reports_only_advisory_ids() {
+fn checkup_groups_exact_logins_and_reports_only_advisory_ids() -> std::io::Result<()> {
     let (mut editor, _cleanup) = workspace();
     let ids = with_session_result(editor.session(), |vault| {
         let mut root = vault.db.root_mut();
@@ -63,43 +64,54 @@ fn checkup_groups_exact_logins_and_reports_only_advisory_ids() {
         })
         .collect::<Option<Vec<_>>>()
     })
-    .unwrap();
-    assert_eq!(editor.delete(ids[9]), 0);
-    editor.save().unwrap();
-    let bound = Scope::bind(&editor).unwrap();
+    .fixture("Build Checkup advisory fixture")?;
+    let [alice, duplicate, lowercase, _, _, _, at_sign, spaced, no_url, recycled, _, differing, second_pair_a, second_pair_b] =
+        ids.as_slice()
+    else {
+        return Err(std::io::Error::other(
+            "Expected fourteen Checkup fixture entries",
+        ));
+    };
+    assert_eq!(editor.delete(*recycled), 0);
+    editor.save().fixture("Save advisory fixture")?;
+    let bound = Scope::bind(&editor).fixture("Bind advisory fixture")?;
     let findings = bound
         .run(&editor, 100, MAX_EXPIRY_WINDOW, || false)
-        .unwrap();
+        .fixture("Scan committed advisory fixture")?;
     let mut expected = vec![
-        group(vec![ids[0].uuid(), ids[1].uuid(), ids[11].uuid()]),
-        group(vec![ids[12].uuid(), ids[13].uuid()]),
+        group(vec![alice.uuid(), duplicate.uuid(), differing.uuid()]),
+        group(vec![second_pair_a.uuid(), second_pair_b.uuid()]),
     ];
     expected.sort_unstable();
     assert_eq!(findings.duplicates, expected);
     assert_eq!(
         findings.reuse,
-        [group(vec![ids[0].uuid(), ids[1].uuid(), ids[2].uuid()])]
+        [group(vec![
+            alice.uuid(),
+            duplicate.uuid(),
+            lowercase.uuid()
+        ])]
     );
-    assert_eq!(findings.expired, [ids[1].uuid()]);
+    assert_eq!(findings.expired, [duplicate.uuid()]);
     assert!(bound
         .run(&editor, 99, MAX_EXPIRY_WINDOW, || false)
-        .unwrap()
+        .fixture("Scan at earlier clock time")?
         .expired
         .is_empty());
     assert_eq!(findings.missing.len(), 3);
-    for index in [6, 7] {
+    for id in [at_sign, spaced] {
         let item = findings
             .missing
             .iter()
-            .find(|item| item.entry == ids[index].uuid())
-            .unwrap();
+            .find(|item| item.entry == id.uuid())
+            .fixture("Find ambiguous identity report")?;
         assert!(item.ambiguous_identity && !item.url && !item.username);
     }
     let missing = findings
         .missing
         .iter()
-        .find(|item| item.entry == ids[8].uuid())
-        .unwrap();
+        .find(|item| item.entry == no_url.uuid())
+        .fixture("Find missing identity report")?;
     assert!(missing.url && missing.password && !missing.ambiguous_identity);
 
     let debug = format!("{findings:?}");
@@ -109,30 +121,41 @@ fn checkup_groups_exact_logins_and_reports_only_advisory_ids() {
     assert!(
         bound
             .run(&editor, 100, MAX_EXPIRY_WINDOW, || false)
-            .unwrap()
+            .fixture("Repeat committed scan")?
             == findings
     );
-    assert!(editor.workspace.load().unwrap() == bound.base);
+    assert!(
+        editor
+            .workspace
+            .load()
+            .fixture("Verify advisory source head")?
+            == bound.base
+    );
     assert!(
         fs::read(
-            editor
-                .workspace
-                .path()
-                .join(bound.base.name.to_str().unwrap())
+            editor.workspace.path().join(
+                bound
+                    .base
+                    .name
+                    .to_str()
+                    .fixture("Decode advisory source name")?
+            )
         )
-        .unwrap()
+        .fixture("Read advisory source bytes")?
             == bound.base.snapshot.bytes
     );
+    Ok(())
 }
 
 #[test]
-fn checkup_refuses_wrong_workspace_lock_read_only_uncommitted_and_stale_sessions() {
+fn checkup_refuses_wrong_workspace_lock_read_only_uncommitted_and_stale_sessions(
+) -> std::io::Result<()> {
     let (mut editor, _cleanup) = workspace();
     assert!(Scope::bind(&editor).is_none());
-    editor.save().unwrap();
+    editor.save().fixture("Save Checkup source fixture")?;
     let (mut other, _other) = workspace();
-    other.save().unwrap();
-    let scope = Scope::bind(&editor).unwrap();
+    other.save().fixture("Save other fixture")?;
+    let scope = Scope::bind(&editor).fixture("Bind committed scope")?;
     assert!(scope.run(&other, 0, MAX_EXPIRY_WINDOW, || false).is_none());
     assert!(scope.run(&editor, 0, MAX_EXPIRY_WINDOW, || true).is_none());
     assert_eq!(editor.add("Synthetic draft"), 0);
@@ -144,25 +167,29 @@ fn checkup_refuses_wrong_workspace_lock_read_only_uncommitted_and_stale_sessions
     editor.lock();
     assert_ne!(editor.resume_editing(KEY), 0);
     assert!(scope.run(&editor, 0, MAX_EXPIRY_WINDOW, || false).is_none());
-    let fresh = Scope::bind(&editor).unwrap();
+    let fresh = Scope::bind(&editor).fixture("Bind fresh scope")?;
     assert!(fresh.run(&editor, 0, MAX_EXPIRY_WINDOW, || false).is_some());
-    let mut competing = CreatedVault::open_owned(editor.workspace.id(), KEY).unwrap();
+    let mut competing = CreatedVault::open_owned(editor.workspace.id(), KEY)
+        .fixture("Open competing fixture editor")?;
     assert_eq!(competing.add("Synthetic committed change"), 0);
-    competing.save().unwrap();
+    competing.save().fixture("Save competing fixture change")?;
     assert!(fresh.run(&editor, 0, MAX_EXPIRY_WINDOW, || false).is_none());
+    Ok(())
 }
 
 #[test]
-fn checkup_refuses_over_budget_and_distinguishes_account_forms() {
-    let mut vault = crate::created_model::create(KEY).unwrap();
+fn checkup_refuses_over_budget_and_distinguishes_account_forms() -> std::io::Result<()> {
+    let mut vault = crate::created_model::create(KEY).fixture("Create Checkup budget fixture")?;
     for _ in 0..MAX_ENTRIES {
         vault.db.root_mut().add_entry();
     }
     assert!(scan(&vault, 0, MAX_EXPIRY_WINDOW, || false).is_some());
     vault.db.root_mut().add_entry();
     assert!(scan(&vault, 0, MAX_EXPIRY_WINDOW, || false).is_none());
-    let a = Account::qualify("https://example.invalid", "Owner").unwrap();
-    let b = Account::qualify("https://EXAMPLE.invalid:443/", "Owner").unwrap();
+    let a = Account::qualify("https://example.invalid", "Owner")
+        .fixture("Qualify first account fixture")?;
+    let b = Account::qualify("https://EXAMPLE.invalid:443/", "Owner")
+        .fixture("Qualify equivalent account fixture")?;
     assert!(a == b);
     for (url, login) in [
         ("http://example.invalid", "Owner"),
@@ -170,7 +197,7 @@ fn checkup_refuses_over_budget_and_distinguishes_account_forms() {
         ("https://example.invalid/Path", "Owner"),
         ("https://example.invalid", "owner"),
     ] {
-        assert!(a != Account::qualify(url, login).unwrap());
+        assert!(a != Account::qualify(url, login).fixture("Qualify distinct account fixture")?);
     }
     for url in [
         "https://example.invalid:99999",
@@ -180,6 +207,7 @@ fn checkup_refuses_over_budget_and_distinguishes_account_forms() {
     ] {
         assert!(Account::qualify(url, "Owner").is_none());
     }
+    Ok(())
 }
 
 #[test]

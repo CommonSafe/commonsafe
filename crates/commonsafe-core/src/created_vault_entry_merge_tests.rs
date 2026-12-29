@@ -1,3 +1,4 @@
+use super::super::spreadsheet_import::tests::FixtureResult;
 use super::*;
 use crate::created_model::entry_merge::tests::{choices, seed};
 use keepass::db::fields;
@@ -21,26 +22,53 @@ fn workspace(count: usize) -> (CreatedVault, Scratch, Vec<EntryId>) {
 }
 
 #[test]
-fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() {
+fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() -> std::io::Result<()> {
     let (editor, _scratch, ids) = workspace(3);
-    let base = editor.workspace.load().unwrap();
-    let source = Vault::open(&base.snapshot.bytes, PASSWORD).unwrap();
-    let planned = MergeReview::bind(&editor, &ids, ids[0]).unwrap();
+    let (entries, _) = ids
+        .split_first_chunk::<2>()
+        .fixture("Expected two merge fixture entries")?;
+    let [survivor_id, donor_id] = *entries;
+    let base = editor.workspace.load().fixture("Read merge source head")?;
+    let source =
+        Vault::open(&base.snapshot.bytes, PASSWORD).fixture("Open original merge fixture")?;
+    let planned =
+        MergeReview::bind(&editor, &ids, survivor_id).fixture("Bind selected merge fixtures")?;
     assert!(planned.stage(&editor, choices(&ids), || false).is_some());
-    let (record, offset) = editor.workspace.read_recovery(&base).unwrap();
-    let saved = &record.bytes[offset..];
+    let (record, offset) = editor
+        .workspace
+        .read_recovery(&base)
+        .fixture("Read staged merge recovery")?;
+    let saved = record
+        .bytes
+        .get(offset..)
+        .fixture("Locate merged payload")?;
     assert!(Vault::open(saved, "Fictional wrong merge password").is_err());
-    let candidate = Vault::open(saved, PASSWORD).unwrap();
+    let candidate = Vault::open(saved, PASSWORD).fixture("Open merged candidate")?;
     assert!(candidate.write_key().is_none() && candidate.db.config == source.db.config);
-    let survivor = candidate.db.entry(ids[0]).unwrap();
+    let survivor = candidate
+        .db
+        .entry(survivor_id)
+        .fixture("Find survivor entry")?;
     assert_eq!(survivor.get_username(), Some("fictional username B"));
     assert_eq!(survivor.get_password(), Some("fictional password B"));
     assert_eq!(
         survivor.get_raw_otp_value(),
-        source.db.entry(ids[1]).unwrap().get_raw_otp_value()
+        source
+            .db
+            .entry(donor_id)
+            .fixture("Find original selected donor")?
+            .get_raw_otp_value()
     );
-    assert!(survivor.fields["Reference"].is_protected());
-    assert!(survivor.fields[fields::NOTES].is_protected());
+    assert!(survivor
+        .fields
+        .get("Reference")
+        .fixture("Find protected survivor field")?
+        .is_protected());
+    assert!(survivor
+        .fields
+        .get(fields::NOTES)
+        .fixture("Find protected survivor field")?
+        .is_protected());
     assert_eq!(survivor.get(fields::NOTES), choices(&ids).notes);
     assert_eq!(survivor.get("Other field"), Some("plain metadata"));
     assert!(survivor.tags.contains(&"Favorite".to_owned()));
@@ -50,24 +78,42 @@ fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() {
         ("receipt.txt (2)", &[4, 4][..], false),
         ("receipt.txt (3)", &[5, 0, 2][..], false),
     ] {
-        let data = &survivor.attachment_by_name(name).unwrap().data;
+        let data = &survivor
+            .attachment_by_name(name)
+            .fixture("Find retained attachment")?
+            .data;
         assert!(data.get().as_slice() == bytes && data.is_protected() == protected);
     }
     assert_eq!(
-        survivor.historical(0).unwrap().get_password(),
+        survivor
+            .historical(0)
+            .fixture("Find survivor history")?
+            .get_password(),
         Some("fictional password A")
     );
-    for id in &ids[1..] {
-        let old = source.db.entry(*id).unwrap();
-        let recycled = candidate.db.entry(*id).unwrap();
+    for id in ids.iter().skip(1) {
+        let old = source.db.entry(*id).fixture("Find original donor")?;
+        let recycled = candidate.db.entry(*id).fixture("Find recycled donor")?;
         assert!(!crate::group_is_live(&candidate.db, recycled.parent_id()));
         assert_eq!(recycled.previous_parent_id(), Some(old.parent_id()));
         assert!(old.fields == recycled.fields);
     }
     assert!(candidate.db.validate_kdbx4_attachment_graph().is_some());
-    assert!(editor.workspace.load().unwrap() == base);
     assert!(
-        fs::read(editor.workspace.path().join(base.name.to_str().unwrap())).unwrap()
+        editor
+            .workspace
+            .load()
+            .fixture("Verify original merge head")?
+            == base
+    );
+    assert!(
+        fs::read(
+            editor
+                .workspace
+                .path()
+                .join(base.name.to_str().fixture("Read source generation name")?)
+        )
+        .fixture("Read source generation bytes")?
             == base.snapshot.bytes
     );
 
@@ -82,25 +128,33 @@ fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() {
             .arg(script)
             .stdin(Stdio::piped())
             .spawn()
-            .unwrap();
-        let mut input = child.stdin.take().unwrap();
+            .fixture("Start independent merge reader")?;
+        let mut input = child.stdin.take().fixture("Open merge reader stdin")?;
         for bytes in [base.snapshot.bytes.as_slice(), saved] {
             input
-                .write_all(&u32::try_from(bytes.len()).unwrap().to_le_bytes())
-                .unwrap();
-            input.write_all(bytes).unwrap();
+                .write_all(
+                    &u32::try_from(bytes.len())
+                        .fixture("Measure merge frame length")?
+                        .to_le_bytes(),
+                )
+                .fixture("Send merge frame length")?;
+            input.write_all(bytes).fixture("Send merge frame bytes")?;
         }
         drop(input);
-        assert!(child.wait().unwrap().success());
+        assert!(child.wait().fixture("Wait for merge reader")?.success());
     }
+    Ok(())
 }
 
 #[test]
-fn merge_candidate_refuses_stale_locked_cross_workspace_and_cancelled_reviews() {
+fn merge_candidate_refuses_stale_locked_cross_workspace_and_cancelled_reviews(
+) -> std::io::Result<()> {
     let (mut editor, _scratch, ids) = workspace(2);
     let (other, _other, _) = workspace(2);
-    let base = editor.workspace.load().unwrap();
-    let review = MergeReview::bind(&editor, &ids, ids[0]).unwrap();
+    let survivor = *ids.first().fixture("Missing merge fixture survivor")?;
+    let base = editor.workspace.load().fixture("Read merge fixture head")?;
+    let review =
+        MergeReview::bind(&editor, &ids, survivor).fixture("Bind original merge review")?;
     assert!(review.stage(&other, choices(&ids), || false).is_none());
     assert!(review.stage(&editor, choices(&ids), || true).is_none());
     assert!(review
@@ -112,39 +166,72 @@ fn merge_candidate_refuses_stale_locked_cross_workspace_and_cancelled_reviews() 
     editor.lock();
     assert!(review.stage(&editor, choices(&ids), || false).is_none());
     assert_ne!(editor.reopen_read_only(PASSWORD), 0);
-    assert!(MergeReview::bind(&editor, &ids, ids[0]).is_none());
+    assert!(MergeReview::bind(&editor, &ids, survivor).is_none());
     editor.lock();
     assert_ne!(editor.resume_editing(PASSWORD), 0);
     assert!(review.stage(&editor, choices(&ids), || false).is_none());
-    let stale = MergeReview::bind(&editor, &ids, ids[0]).unwrap();
-    let mut competitor = CreatedVault::open_owned(editor.workspace.id(), PASSWORD).unwrap();
+    let stale =
+        MergeReview::bind(&editor, &ids, survivor).fixture("Bind review before competing save")?;
+    let mut competitor = CreatedVault::open_owned(editor.workspace.id(), PASSWORD)
+        .fixture("Open competing fixture editor")?;
     assert_eq!(competitor.add("Competing committed entry"), 0);
-    competitor.save().unwrap();
+    competitor.save().fixture("Save competing fixture edit")?;
     assert!(stale.stage(&editor, choices(&ids), || false).is_none());
     assert!(
-        fs::read(editor.workspace.path().join(base.name.to_str().unwrap())).unwrap()
+        fs::read(
+            editor.workspace.path().join(
+                base.name
+                    .to_str()
+                    .fixture("Read original fixture generation name")?
+            )
+        )
+        .fixture("Read original fixture bytes")?
             == base.snapshot.bytes
     );
     assert!(competitor
         .workspace
-        .read_recovery(competitor.latest.as_ref().unwrap())
+        .read_recovery(
+            competitor
+                .latest
+                .as_ref()
+                .fixture("Resolve competing fixture generation")?
+        )
         .is_err());
+    Ok(())
 }
 
 #[test]
-fn merge_candidate_seals_two_and_eight_explicit_entries() {
+fn merge_candidate_seals_two_and_eight_explicit_entries() -> std::io::Result<()> {
     for count in [2, 8] {
         let (editor, _scratch, ids) = workspace(count);
-        let base = editor.workspace.load().unwrap();
-        let review = MergeReview::bind(&editor, &ids, ids[0]).unwrap();
+        let survivor = *ids.first().fixture("Missing merge fixture survivor")?;
+        let base = editor.workspace.load().fixture("Read fixture head")?;
+        let review = MergeReview::bind(&editor, &ids, survivor).fixture("Bind fixture review")?;
         assert!(review.stage(&editor, choices(&ids), || false).is_some());
-        let (record, offset) = editor.workspace.read_recovery(&base).unwrap();
-        let reopened = Vault::open(&record.bytes[offset..], PASSWORD).unwrap();
+        let (record, offset) = editor
+            .workspace
+            .read_recovery(&base)
+            .fixture("Read staged recovery")?;
+        let reopened = Vault::open(
+            record
+                .bytes
+                .get(offset..)
+                .fixture("Locate merged fixture payload")?,
+            PASSWORD,
+        )
+        .fixture("Open staged fixture")?;
         let live: Vec<_> = reopened.entries().map(|(id, _)| id).collect();
-        assert_eq!(live, [ids[0]]);
+        assert_eq!(live, [survivor]);
         assert_eq!(reopened.db.iter_all_entries().count(), count);
-        assert!(editor.workspace.load().unwrap() == base);
+        assert!(
+            editor
+                .workspace
+                .load()
+                .fixture("Verify source fixture head")?
+                == base
+        );
     }
+    Ok(())
 }
 
 #[test]

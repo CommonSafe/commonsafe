@@ -293,7 +293,7 @@ fn quoted_and_unquoted_fields_preserve_multibyte_boundaries_at_the_byte_limit(
     Ok(())
 }
 
-pub(super) trait FixtureResult<T> {
+pub(in crate::created_vault) trait FixtureResult<T> {
     fn fixture(self, context: &'static str) -> std::io::Result<T>;
 }
 
