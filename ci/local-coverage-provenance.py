@@ -6,6 +6,19 @@ import re
 import sys
 
 
+def unique_object(pairs):
+    fields = {}
+    for name, value in pairs:
+        if name in fields:
+            raise ValueError("Duplicate JSON object field.")
+        fields[name] = value
+    return fields
+
+
+def reject_nonstandard_number(_value):
+    raise ValueError("Nonstandard JSON number.")
+
+
 def required_text(value, field):
     if not isinstance(value, str) or not value.strip() or not value.isprintable():
         raise ValueError(f"{field} must be nonempty, single-line text.")
@@ -95,7 +108,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
     try:
-        record = record_provenance(json.load(sys.stdin))
+        document = json.load(
+            sys.stdin,
+            object_pairs_hook=unique_object,
+            parse_constant=reject_nonstandard_number,
+        )
+        record = record_provenance(document)
     except ValueError as error:
         parser.exit(1, f"Coverage provenance: {error}\n")
     print(json.dumps(record, indent=2, sort_keys=True))

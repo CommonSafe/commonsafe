@@ -38,7 +38,10 @@ whole-report totals equal the sum of distinct file rows. A declared path
 without a report row has `null` line counts and contributes to the separate
 unreported file count. A reported zero stays zero. The recorder rejects
 malformed evidence, duplicate paths, and inconsistent totals without printing
-a provenance record.
+a provenance record. It also rejects repeated object fields and nonstandard
+JSON numbers such as `NaN` in the input it receives. If a tool parses the
+original report before assembly, it may discard repeated fields before the
+recorder can detect them. Keep the original stock report alongside the record.
 
 The result describes the supplied test selection and report only. It is
 advisory and does not replace [the required checks](code-quality.md).

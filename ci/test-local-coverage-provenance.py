@@ -91,6 +91,37 @@ class CoverageProvenanceTest(unittest.TestCase):
         del data["test_selection"]
         self.assert_refused(json.dumps(data), "Test selection must be")
 
+    def test_rejects_duplicate_json_fields_in_metadata_and_report(self):
+        payload = json.dumps(document())
+        duplicate_commit = payload.replace(
+            '"commit":', '"commit": "earlier revision", "commit":', 1
+        )
+        duplicate_count = payload.replace('"count": 6', '"count": 7, "count": 6', 1)
+        for ambiguous in (duplicate_commit, duplicate_count):
+            with self.subTest(payload=ambiguous):
+                self.assert_refused(ambiguous, "Duplicate JSON object field")
+
+    def test_rejects_nonstandard_json_numbers_even_outside_line_totals(self):
+        data = document()
+        data["report"]["data"][0]["totals"]["lines"]["percent"] = float("nan")
+        self.assert_refused(json.dumps(data), "Nonstandard JSON number")
+
+    def test_keeps_different_path_spellings_separate(self):
+        data = document()
+        data["scope"] = ["./src/example.rs"]
+        result = run_cli(json.dumps(data))
+        self.assertEqual(result.returncode, 0)
+        recorded = json.loads(result.stdout)
+        self.assertEqual(recorded["unreported_declared_count"], 1)
+        rows = {row["path"]: row for row in recorded["files"]}
+        self.assertEqual(rows["./src/example.rs"], {
+            "path": "./src/example.rs", "declared": True, "covered": None, "measured": None,
+        })
+        self.assertEqual(rows["src/example.rs"], {
+            "path": "src/example.rs", "declared": False, "covered": 1, "measured": 2,
+        })
+        self.assertEqual(recorded["reported_lines"], {"covered": 4, "measured": 6})
+
     def test_rejects_duplicate_declared_or_reported_paths(self):
         data = document()
         data["scope"].append(data["scope"][0])
