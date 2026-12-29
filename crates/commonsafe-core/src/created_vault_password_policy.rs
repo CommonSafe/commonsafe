@@ -193,18 +193,27 @@ pub unsafe extern "C" fn commonsafe_synthetic_password_policy_apply(
 mod tests {
     use super::*;
 
+    fn required<T>(value: Option<T>, context: &'static str) -> std::io::Result<T> {
+        value.ok_or_else(|| std::io::Error::other(context))
+    }
+
     #[test]
-    fn password_policy_rejection_is_uniform_across_every_supported_alphabet() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn password_policy_rejection_is_uniform_across_every_supported_alphabet() -> std::io::Result<()>
+    {
         for flags in 1..=31 {
             if flags == OMIT_AMBIGUOUS {
                 continue;
             }
-            let policy = Policy::new(16, flags, None).unwrap();
+            let policy = required(
+                Policy::new(16, flags, None),
+                "Supported fixture policy rejected",
+            )?;
             let len = policy.alphabet.len();
             let mut counts = vec![0; len];
             for byte in 0..=255 {
                 if let Some(index) = unbiased_index(byte, len) {
-                    counts[index] += 1;
+                    *required(counts.get_mut(index), "Fixture alphabet index out of range")? += 1;
                 }
             }
             assert!(counts.iter().all(|&count| count == 256 / len));
@@ -215,28 +224,34 @@ mod tests {
                 .collect();
             assert_eq!(distinct.len(), len);
         }
+        Ok(())
     }
 
     #[test]
-    fn password_policy_all_flags_and_length_boundaries_using_os_entropy() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn password_policy_all_flags_and_length_boundaries_using_os_entropy() -> std::io::Result<()> {
         for flags in 1..=31 {
             if flags == OMIT_AMBIGUOUS {
                 continue;
             }
             for length in [16, 32, 128] {
-                let policy = Policy::new(length, flags, None).unwrap();
-                let output = policy
-                    .generate(|dst| getrandom::fill(dst).ok(), || false)
-                    .unwrap();
+                let policy = required(
+                    Policy::new(length, flags, None),
+                    "Fixture flag/length combination rejected",
+                )?;
+                let output = required(
+                    policy.generate(|dst| getrandom::fill(dst).ok(), || false),
+                    "Fixture entropy generation failed",
+                )?;
                 let mut seen = 0;
-                for byte in &output[..length] {
+                for byte in required(output.get(..length), "Fixture length not produced")? {
                     let class = policy
                         .alphabet
                         .iter()
                         .find(|&&(ch, _)| ch == *byte)
                         .map(|(_, bit)| bit);
                     assert!(class.is_some());
-                    seen |= class.unwrap();
+                    seen |= required(class, "Fixture character has no class")?;
                     assert!(flags & OMIT_AMBIGUOUS == 0 || !AMBIGUOUS.contains(byte));
                 }
                 assert_eq!(seen, flags & CLASS_MASK);
@@ -248,19 +263,24 @@ mod tests {
         for flags in [0, OMIT_AMBIGUOUS, 32, u32::MAX] {
             assert!(Policy::new(16, flags, None).is_none());
         }
+        Ok(())
     }
 
     #[test]
-    fn password_policy_whole_candidates_are_rejected_and_work_is_bounded() {
-        let policy = Policy::new(16, 5, None).unwrap();
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn password_policy_whole_candidates_are_rejected_and_work_is_bounded() -> std::io::Result<()> {
+        let policy = required(
+            Policy::new(16, 5, None),
+            "Fixture candidate policy rejected",
+        )?;
         let mut fills = 0;
         let output = policy.generate(
             |bytes| {
                 fills += 1;
                 bytes.fill(0);
                 if fills == 2 {
-                    bytes[0] = 255; // Byte outside the equally partitioned range.
-                    bytes[1] = 26; // First digit in the selected alphabet.
+                    *bytes.first_mut()? = 255; // Byte outside the equally partitioned range.
+                    *bytes.get_mut(1)? = 26; // First digit in the selected alphabet.
                 }
                 Some(())
             },
@@ -295,37 +315,54 @@ mod tests {
         assert!(policy
             .generate(|_| panic!("cancelled before entropy request"), || true)
             .is_none());
+        Ok(())
     }
 
     #[test]
-    fn password_policy_restricts_symbols_without_changing_the_default() {
-        let all = Policy::new(16, SYMBOL_CLASS, None).unwrap();
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn password_policy_restricts_symbols_without_changing_the_default() -> std::io::Result<()> {
+        let all = required(
+            Policy::new(16, SYMBOL_CLASS, None),
+            "Fixture symbol defaults rejected",
+        )?;
         assert!(all
             .alphabet
             .iter()
             .map(|pair| pair.0)
             .eq(SYMBOLS.iter().copied()));
-        let mixed = Policy::new(16, SYMBOL_CLASS | 4, Some(b"!@#$")).unwrap();
+        let mixed = required(
+            Policy::new(16, SYMBOL_CLASS | 4, Some(b"!@#$")),
+            "Fixture mixed symbols rejected",
+        )?;
         let mut seen = [0; 14];
         for byte in 0..=255 {
             if let Some(index) = unbiased_index(byte, mixed.alphabet.len()) {
-                seen[index] += 1;
+                *required(seen.get_mut(index), "Fixture symbol index out of range")? += 1;
             }
         }
         assert_eq!(seen, [18; 14]);
         assert!(Policy::new(16, SYMBOL_CLASS, Some(b"!")).is_none());
-        let restricted = Policy::new(16, SYMBOL_CLASS | 4, Some(b"!")).unwrap();
-        let password = restricted
-            .generate(
+        let restricted = required(
+            Policy::new(16, SYMBOL_CLASS | 4, Some(b"!")),
+            "Fixture restricted symbols rejected",
+        )?;
+        let password = required(
+            restricted.generate(
                 |bytes| {
                     bytes.fill(0);
-                    bytes[0] = 10;
+                    *bytes.first_mut()? = 10;
                     Some(())
                 },
                 || false,
-            )
-            .unwrap();
-        assert!(password[0] == b'!' && password[1..16].iter().all(|&byte| byte == b'0'));
+            ),
+            "Fixture restricted generation failed",
+        )?;
+        assert!(
+            password.first() == Some(&b'!')
+                && required(password.get(1..16), "Fixture expected range missing")?
+                    .iter()
+                    .all(|&byte| byte == b'0')
+        );
         for symbols in [
             b"".as_slice(),
             b"!!",
@@ -339,6 +376,7 @@ mod tests {
         }
         assert!(Policy::new(16, 4, Some(b"!")).is_none());
         assert!(Policy::new(15, SYMBOL_CLASS, Some(b"!")).is_none());
+        Ok(())
     }
 
     #[test]
