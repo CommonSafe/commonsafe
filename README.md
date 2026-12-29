@@ -11,6 +11,7 @@ CommonSafe is an experimental cross-platform password vault project built around
 - Windows client: see [Windows README](windows/README.md).
 - Verification: the [code quality policy](docs/code-quality.md) and GitHub Actions workflows define the current automated checks.
 - Compatibility: see [KDBX compatibility](docs/kdbx-compatibility.md).
+- Distribution: see the [release readiness checklist](docs/release-readiness.md).
 
 ## Security
 
