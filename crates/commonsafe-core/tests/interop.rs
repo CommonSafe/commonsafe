@@ -6,13 +6,14 @@ use commonsafe_core::{
 use keepass::{db::fields, Database, DatabaseKey};
 use std::{ffi::c_void, ptr, slice, str};
 const MASTER: &str = "commonsafe-test";
-fn read(bytes: &[u8]) -> Database {
-    Database::parse(bytes, DatabaseKey::new().with_password(MASTER)).unwrap()
+fn read(bytes: &[u8]) -> std::io::Result<Database> {
+    Database::parse(bytes, DatabaseKey::new().with_password(MASTER))
+        .map_err(|error| std::io::Error::other(format!("read fictional fixture: {error:?}")))
 }
 
 #[test]
 fn one_edit_preserves_database() -> std::io::Result<()> {
-    let mut expected = read(FIXTURE);
+    let mut expected = read(FIXTURE)?;
     let mut vault = Vault::open(FIXTURE, MASTER)
         .map_err(|error| std::io::Error::other(format!("open fixture: {error:?}")))?;
     let (id, title) = vault
@@ -30,7 +31,7 @@ fn one_edit_preserves_database() -> std::io::Result<()> {
     let output = vault
         .serialize(MASTER)
         .map_err(|error| std::io::Error::other(format!("serialize fixture: {error:?}")))?;
-    assert!(read(&output) == expected, "database contents changed");
+    assert!(read(&output)? == expected, "database contents changed");
     let mut reopened = Vault::open(&output, MASTER)
         .map_err(|error| std::io::Error::other(format!("reopen fixture: {error:?}")))?;
     assert_eq!(reopened.change_password(id, "again"), Err(Error::ReadOnly));
@@ -342,7 +343,7 @@ fn duplicate_titles_resolve_current_fields_by_stored_uuid() -> std::io::Result<(
     };
     assert_ne!(first.0, second.0);
 
-    let db = read(DUPLICATES_FIXTURE);
+    let db = read(DUPLICATES_FIXTURE)?;
     for (username, url, password) in [
         ("first-user", "https://first.example", "synthetic-first"),
         ("second-user", "https://second.example", "synthetic-second"),
@@ -514,7 +515,7 @@ fn generate(session: u64, length: usize) -> (i32, Vec<Vec<u8>>) {
 #[test]
 fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() -> std::io::Result<()> {
     let session = open_for_visit(DUPLICATES_FIXTURE);
-    let original_db = read(DUPLICATES_FIXTURE);
+    let original_db = read(DUPLICATES_FIXTURE)?;
     let original = original_db
         .iter_all_entries()
         .find(|entry| entry.get_username() == Some("second-user"))
@@ -545,7 +546,7 @@ fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() -> std::io::Re
         .first()
         .ok_or_else(|| std::io::Error::other("fixture save returned no snapshot"))?;
 
-    let saved_db = read(bytes);
+    let saved_db = read(bytes)?;
     let entry = saved_db
         .entry(id)
         .ok_or_else(|| std::io::Error::other("saved fixture entry missing"))?;
@@ -610,9 +611,13 @@ fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() -> std::io::Re
 }
 
 #[test]
-fn abi_rejects_invalid_edits_without_mutating_the_entry() {
+fn abi_rejects_invalid_edits_without_mutating_the_entry() -> std::io::Result<()> {
     let session = open_for_visit(FIXTURE);
-    let id = visit_entries(session, b"").1[0].0;
+    let id = visit_entries(session, b"")
+        .1
+        .first()
+        .ok_or_else(|| std::io::Error::other("fictional fixture row missing"))?
+        .0;
     for (field, value) in [
         (EntryField::Title, &b" \t"[..]),
         (EntryField::Username, b"bad\0value"),
@@ -645,35 +650,44 @@ fn abi_rejects_invalid_edits_without_mutating_the_entry() {
     assert_eq!(commonsafe_save(session, ptr::null_mut(), None), 1);
     let (status, bytes) = save(session);
     assert_eq!((status, bytes.len()), (0, 1));
-    assert!(read(&bytes[0]) == read(FIXTURE));
+    let snapshot = bytes
+        .first()
+        .ok_or_else(|| std::io::Error::other("fictional fixture snapshot missing"))?;
+    assert!(read(snapshot)? == read(FIXTURE)?);
     commonsafe_lock(session);
+    Ok(())
 }
 
 #[test]
-fn abi_does_not_authorize_reencoded_fixtures_or_modified_metadata() {
-    let mut db = read(FIXTURE);
+fn abi_does_not_authorize_reencoded_fixtures_or_modified_metadata() -> std::io::Result<()> {
+    let mut db = read(FIXTURE)?;
     for modified in [false, true] {
         if modified {
             db.meta
                 .custom_data
                 .get_mut("org.example.unknown")
-                .unwrap()
+                .ok_or_else(|| std::io::Error::other("fictional fixture metadata missing"))?
                 .value = Some(keepass::db::CustomDataValue::String(
                 "different opaque metadata".into(),
             ));
         }
         let mut bytes = Vec::new();
         db.save(&mut bytes, DatabaseKey::new().with_password(MASTER))
-            .unwrap();
+            .map_err(|error| std::io::Error::other(format!("save fictional fixture: {error:?}")))?;
         assert_ne!(bytes, FIXTURE);
         let session = open_for_visit(&bytes);
         assert_eq!(commonsafe_can_edit(session), 0);
-        let id = visit_entries(session, b"").1[0].0;
+        let id = visit_entries(session, b"")
+            .1
+            .first()
+            .ok_or_else(|| std::io::Error::other("fictional fixture row missing"))?
+            .0;
         assert_eq!(edit(session, &id, EntryField::Password, b"new"), 1);
         assert_eq!(save(session), (1, vec![]));
         assert_eq!(generate(session, 24), (1, vec![]));
         commonsafe_lock(session);
     }
+    Ok(())
 }
 
 #[test]
