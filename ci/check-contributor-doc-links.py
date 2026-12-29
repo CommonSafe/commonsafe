@@ -6,7 +6,6 @@ a relative file path are skipped. This check does not validate anchor names.
 
 from pathlib import Path, PurePosixPath
 import posixpath
-import re
 import subprocess
 import sys
 from urllib.parse import unquote, urlsplit
@@ -19,8 +18,6 @@ DOCS = (
     "docs/code-quality.md",
     "docs/local-candidate-review.md",
 )
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-LINK = re.compile(r'\[[^\[\]]*\]\((?:<([^<>]+)>|([^\s()<>]+))(?:[ \t]+"[^"]*")?\)')
 
 
 def indexed_paths(files):
@@ -30,23 +27,87 @@ def indexed_paths(files):
     return files | directories | {f"{directory}/" for directory in directories}
 
 
-def relative_links(doc, text):
-    fence = None
+def fence_marker(line):
+    content = line.lstrip(" ")
+    if len(line) - len(content) > 3 or not content.startswith(("`", "~")):
+        return ""
+    marker = content[0]
+    width = len(content) - len(content.lstrip(marker))
+    return marker * width if width >= 3 else ""
+
+
+def unfenced_lines(text):
+    fence = ""
     for number, line in enumerate(text.splitlines(), start=1):
-        match = FENCE.match(line)
+        marker = fence_marker(line)
         if fence:
-            if match and match[1].startswith(fence) and not match[2].strip():
-                fence = None
+            if marker.startswith(fence) and line.strip() == marker:
+                fence = ""
+        elif marker:
+            fence = marker
+        else:
+            yield number, line
+
+
+def destination_end(line, offset):
+    if line.startswith(")", offset):
+        return offset + 1
+
+    # An optional double-quoted title must follow horizontal whitespace.
+    title = offset
+    while title < len(line) and line[title] in " \t":
+        title += 1
+    if title == offset or not line.startswith('"', title):
+        return None
+    close_quote = line.find('"', title + 1)
+    if close_quote >= 0 and line.startswith(")", close_quote + 1):
+        return close_quote + 2
+    return None
+
+
+def link_destination(line, start):
+    if line.startswith("<", start):
+        close_angle = line.find(">", start + 1)
+        if close_angle <= start + 1:
+            return None
+        href = line[start + 1:close_angle]
+        if "<" in href:
+            return None
+        offset = close_angle + 1
+    else:
+        offset = start
+        while offset < len(line) and not line[offset].isspace() and line[offset] not in "()<>":
+            offset += 1
+        href = line[start:offset]
+    end = destination_end(line, offset)
+    if href and end is not None:
+        return href, end
+    return None
+
+
+def inline_destinations(line):
+    cursor = 0
+    while (boundary := line.find("](", cursor)) != -1:
+        opening = line.rfind("[", cursor, boundary)
+        has_label = opening != -1 and line.find("]", opening + 1, boundary) == -1
+        cursor = boundary + 2
+        if not has_label:
             continue
-        if match:
-            fence = match[1]
-            continue
-        for angle_path, plain_path in LINK.findall(line):
-            url = urlsplit(angle_path or plain_path)
+        link = link_destination(line, cursor)
+        if link is not None:
+            href, cursor = link
+            yield href
+
+
+def relative_links(doc, text):
+    directory = posixpath.dirname(doc)
+    for number, line in unfenced_lines(text):
+        for href in inline_destinations(line):
+            url = urlsplit(href)
             if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
                 continue
             path = unquote(url.path)
-            target = posixpath.normpath(posixpath.join(posixpath.dirname(doc), path))
+            target = posixpath.normpath(posixpath.join(directory, path))
             yield number, f"{target}/" if path.endswith("/") else target
 
 

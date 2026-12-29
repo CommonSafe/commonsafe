@@ -41,6 +41,15 @@ class ContributorDocLinksTest(unittest.TestCase):
             "docs/guide.md:2: missing tracked link target docs/examples/notes.md/",
         ])
 
+    def test_preserves_link_order_after_titles_and_incomplete_syntax(self):
+        links = '[First](one.md "See [example](illustration.md)") [Unfinished]( [Next](two.md)'
+        count, missing = CHECK["check_document"]("docs/guide.md", links, set())
+        self.assertEqual(count, 2)
+        self.assertEqual(missing, [
+            "docs/guide.md:1: missing tracked link target docs/one.md",
+            "docs/guide.md:1: missing tracked link target docs/two.md",
+        ])
+
     def test_skips_urls_anchor_only_links_and_fenced_examples(self):
         links = "\n".join((
             "[External](https://example.com/fictional)",
