@@ -53,9 +53,11 @@ jobs:
           export "$runner_var=$GITHUB_WORKSPACE/ci/run-coverage-harness.sh"
           cargo +1.100.0 test --target "$host" --release --locked --all-targets --all-features --message-format=json |
             tee "$coverage_dir/cargo.log"
+          git ls-files -z > "$coverage_dir/tracked-files"
           python3 ci/measure-rust-coverage.py --source-root "$GITHUB_WORKSPACE" \
             --target-dir "$CARGO_TARGET_DIR" --raw-dir "$coverage_dir/raw" \
-            --cargo-log "$coverage_dir/cargo.log" --llvm-bin "$sysroot/lib/rustlib/$host/bin" |
+            --cargo-log "$coverage_dir/cargo.log" --llvm-bin "$sysroot/lib/rustlib/$host/bin" \
+            --tracked-files "$coverage_dir/tracked-files" |
             tee "$coverage_dir/summary.json"
           {
             printf '## Mac Rust coverage (advisory)\n\n'

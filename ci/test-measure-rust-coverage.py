@@ -99,6 +99,18 @@ class CoverageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.helper['read_harness_runs'](root, [harness])
 
+    def test_tracked_manifest_is_nul_terminated_and_checkout_relative(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'tracked-files'
+            path.write_bytes(b'crates/demo/src/lib.rs\0README.md\0')
+            self.assertEqual(self.helper['read_tracked_manifest'](path),
+                             {'crates/demo/src/lib.rs', 'README.md'})
+            for invalid in [b'', b'crates/demo/src/lib.rs', b'../outside.rs\0',
+                            b'/absolute.rs\0', b'crates//demo.rs\0', b'./README.md\0']:
+                path.write_bytes(invalid)
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    self.helper['read_tracked_manifest'](path)
+
     def test_profile_selection_is_exact_and_requires_matches(self):
         raw = [Path('123_0-12.profraw'), Path('123_0-45.profraw'),
                Path('1234_0-12.profraw'), Path('7_0-12.profraw')]

@@ -9,7 +9,7 @@ import argparse
 from collections import defaultdict
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import tempfile
 
@@ -123,12 +123,26 @@ def read_harness_runs(raw_dir, harnesses):
     return selected
 
 
-def measure(root, target, raw_dir, cargo_log, llvm):
+def read_tracked_manifest(path):
+    """Read checkout-relative file names as data, without launching Git."""
+    data = path.read_bytes()
+    if not data or not data.endswith(b'\0'):
+        raise ValueError('Expected a nonempty NUL-terminated tracked-file manifest')
+    result = set()
+    for name in data[:-1].decode('utf-8').split('\0'):
+        relative = PurePosixPath(name)
+        if (not name or relative.is_absolute() or '..' in relative.parts
+                or relative.as_posix() != name or name == '.'):
+            raise ValueError('Invalid checkout-relative tracked path')
+        result.add(name)
+    return result
+
+
+def measure(root, target, raw_dir, cargo_log, llvm, tracked_manifest):
     harnesses = find_harnesses(cargo_log, target)
     passed = validate_test_results(cargo_log.read_text(encoding='utf-8').splitlines(), len(harnesses))
     runs = read_harness_runs(raw_dir, harnesses)
-    tracked = set(subprocess.check_output(
-        ['git', '-C', str(root), 'ls-files', '-z'], text=True).split('\0'))
+    tracked = read_tracked_manifest(tracked_manifest)
     reports = []
     with tempfile.TemporaryDirectory(prefix='commonsafe-coverage-') as temp:
         scratch = Path(temp)
@@ -159,8 +173,10 @@ def main():
     parser.add_argument('--raw-dir', type=Path, required=True)
     parser.add_argument('--cargo-log', type=Path, required=True)
     parser.add_argument('--llvm-bin', type=Path, required=True)
+    parser.add_argument('--tracked-files', type=Path, required=True)
     args = parser.parse_args()
-    result = measure(args.source_root, args.target_dir, args.raw_dir, args.cargo_log, args.llvm_bin)
+    result = measure(args.source_root, args.target_dir, args.raw_dir, args.cargo_log, args.llvm_bin,
+                     args.tracked_files)
     print(json.dumps(result, indent=2))
 
 
