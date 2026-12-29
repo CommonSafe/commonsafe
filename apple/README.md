@@ -5,9 +5,8 @@ Open `Commonsafe.xcodeproj` in Xcode. Choose `CommonsafeMac` for macOS or `Commo
 Install Xcode, its iOS platform and a simulator runtime, and rustup. On Apple silicon, prepare the SDK targets and fetch locked dependencies from the repository root:
 
 ```sh
-cd apple
-rustup target add aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
-rustup run 1.100.0 cargo fetch --locked --manifest-path ../Cargo.toml
+rustup target add --toolchain 1.100.0 aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
+rustup run 1.100.0 cargo fetch --locked
 ```
 
 For a universal Mac release, also install `x86_64-apple-darwin`. For an Intel simulator build, install `x86_64-apple-ios`. Xcode keeps the Cargo build products in DerivedData.

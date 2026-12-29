@@ -17,6 +17,8 @@ jobs:
           fetch-depth: 2
       - name: Test lint suppression guard
         run: python3 ci/test-no-new-lint-suppressions.py
+      - name: Test local Clippy audit comparison helper
+        run: python3 ci/test-compare-local-clippy.py
       - name: Reject added lint suppressions and weakened Cargo rules
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
