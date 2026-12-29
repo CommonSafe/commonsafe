@@ -1624,7 +1624,9 @@ mod tests {
     }
 
     #[test]
-    fn app_owned_credential_edit_captures_rich_history_and_preserves_acknowledged_ciphertext() {
+    fn app_owned_credential_edit_captures_rich_history_and_preserves_acknowledged_ciphertext(
+    ) -> io::Result<()> {
+        use super::spreadsheet_import::tests::FixtureResult;
         use crate::commonsafe_edit_entry;
         use keepass::db::{Times, Value};
 
@@ -1656,11 +1658,19 @@ mod tests {
                 .then_some(())?;
             Some(entry.id())
         })
-        .unwrap();
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let prior_path = test.path.join(prior.name.to_str().unwrap());
-        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        .fixture("Complete synthetic fixture operation")?;
+        editor.save()?;
+        let prior = editor
+            .workspace
+            .load()
+            .fixture("Read saved fixture generation")?;
+        let prior_path = test.path.join(
+            prior
+                .name
+                .to_str()
+                .fixture("Decode prior fixture generation name")?,
+        );
+        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key)?;
 
         // SAFETY: The temporary entry UUID has 16 initialized bytes through the call and the
         // value string is a live immutable slice.
@@ -1677,12 +1687,22 @@ mod tests {
         assert_eq!(edit(editor.session(), 4, "bad\rline"), 1);
         assert_eq!(edit(editor.session(), 4, "Synthetic new password"), 0);
         assert_eq!(edit(stale.session(), 4, "Synthetic stale password"), 0);
-        editor.save().unwrap();
-        let saved = editor.workspace.load().unwrap();
+        editor.save()?;
+        let saved = editor
+            .workspace
+            .load()
+            .fixture("Read saved fixture generation")?;
         assert!(stale.save().is_err());
-        assert_eq!(editor.workspace.load().unwrap(), saved);
-        assert_eq!(fs::read(&prior_path).unwrap(), prior.snapshot.bytes);
-        let previous = Vault::open(&prior.snapshot.bytes, key).unwrap();
+        assert_eq!(
+            editor
+                .workspace
+                .load()
+                .fixture("Read saved fixture generation")?,
+            saved
+        );
+        assert_eq!(fs::read(&prior_path)?, prior.snapshot.bytes);
+        let previous =
+            Vault::open(&prior.snapshot.bytes, key).fixture("Open original history fixture")?;
 
         let handle = editor.session();
         editor.lock();
@@ -1691,7 +1711,7 @@ mod tests {
         assert_ne!(viewer, 0);
         assert_eq!(edit(viewer, 4, "Synthetic read-only password"), 1);
 
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), key)?;
         with_session_result(reopened.session(), |vault| {
             let before = previous.db.entry(id)?;
             let after = vault.db.entry(id)?;
@@ -1717,7 +1737,8 @@ mod tests {
             assert_eq!(recent.custom_icon()?.entries(true).count(), 3);
             Some(())
         })
-        .unwrap();
+        .fixture("Complete synthetic fixture operation")?;
+        Ok(())
     }
 
     #[test]
@@ -2361,7 +2382,8 @@ mod tests {
     }
 
     #[test]
-    fn app_owned_strongbox_fields_preserve_history_and_prior_ciphertext() {
+    fn app_owned_strongbox_fields_preserve_history_and_prior_ciphertext() -> io::Result<()> {
+        use super::spreadsheet_import::tests::FixtureResult;
         use crate::created_model::entry_fields::{apply, inspect, EmailEdit, EntryFields};
         use keepass::db::Value;
         use std::io::Write;
@@ -2389,13 +2411,21 @@ mod tests {
             other.tags.push("Favorite".into());
             Some((selected, other.id()))
         })
-        .unwrap();
+        .fixture("Complete synthetic fixture operation")?;
 
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let prior_path = test.path.join(prior.name.to_str().unwrap());
-        let mut stale = CreatedVault::open_owned(editor.workspace.id(), password).unwrap();
-        let state = inspect(session, selected).unwrap();
+        editor.save()?;
+        let prior = editor
+            .workspace
+            .load()
+            .fixture("Read saved fixture generation")?;
+        let prior_path = test.path.join(
+            prior
+                .name
+                .to_str()
+                .fixture("Decode prior fixture generation name")?,
+        );
+        let mut stale = CreatedVault::open_owned(editor.workspace.id(), password)?;
+        let state = inspect(session, selected).fixture("Read synthetic field metadata")?;
         assert_eq!(
             state,
             EntryFields {
@@ -2405,7 +2435,11 @@ mod tests {
                 email_protected: Some(true),
             },
         );
-        assert!(inspect(session, other).unwrap().favorite);
+        assert!(
+            inspect(session, other)
+                .fixture("Read synthetic field metadata")?
+                .favorite
+        );
         assert_eq!(
             apply(
                 session,
@@ -2444,16 +2478,30 @@ mod tests {
             ),
             Some(())
         );
-        assert_eq!(inspect(session, selected).unwrap().revision, 1);
-        editor.save().unwrap();
-        let candidate = editor.workspace.load().unwrap();
+        assert_eq!(
+            inspect(session, selected)
+                .fixture("Read synthetic field metadata")?
+                .revision,
+            1
+        );
+        editor.save()?;
+        let candidate = editor
+            .workspace
+            .load()
+            .fixture("Read saved fixture generation")?;
         assert_eq!(
             apply(stale.session(), selected, 0, None, EmailEdit::Remove, None),
             Some(())
         );
         assert!(stale.save().is_err());
-        assert_eq!(editor.workspace.load().unwrap(), candidate);
-        assert_eq!(fs::read(&prior_path).unwrap(), prior.snapshot.bytes);
+        assert_eq!(
+            editor
+                .workspace
+                .load()
+                .fixture("Read saved fixture generation")?,
+            candidate
+        );
+        assert_eq!(fs::read(&prior_path)?, prior.snapshot.bytes);
         editor.lock();
         assert!(inspect(session, selected).is_none());
         assert_eq!(
@@ -2461,19 +2509,23 @@ mod tests {
             None
         );
 
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), password).unwrap();
-        assert!(inspect(reopened.session(), selected).unwrap().favorite);
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), password)?;
+        assert!(
+            inspect(reopened.session(), selected)
+                .fixture("Read synthetic field metadata")?
+                .favorite
+        );
         with_session_result(reopened.session(), |vault| {
             let entry = vault.db.entry(selected)?;
             assert_eq!(entry.tags, ["favorite", "Household", "Favorite"]);
             assert_eq!(entry.get("Email"), Some("mail+test@example.invalid"));
-            assert!(entry.fields["Email"].is_protected());
+            assert!(entry.fields.get("Email")?.is_protected());
             assert_eq!(entry.get("email"), Some("literal-other@example.invalid"));
             assert_eq!(entry.get("Unrelated"), Some("synthetic protected marker"));
             let current_binary = entry.attachment_by_name("sample.bin")?;
             let previous = entry.historical(0)?;
             assert_eq!(previous.get("Email"), Some("old@example.invalid"));
-            assert!(previous.fields["Email"].is_protected());
+            assert!(previous.fields.get("Email")?.is_protected());
             assert_eq!(previous.get("Notes"), Some("live synthetic notes"));
             assert_eq!(previous.tags, ["favorite", "Household"]);
             assert_eq!(
@@ -2490,9 +2542,10 @@ mod tests {
             );
             Some(())
         })
-        .unwrap();
-        let ordinary = Vault::open(&candidate.snapshot.bytes, password).unwrap();
-        let viewer = register_session(ordinary).unwrap();
+        .fixture("Complete synthetic fixture operation")?;
+        let ordinary =
+            Vault::open(&candidate.snapshot.bytes, password).fixture("Reopen field fixture")?;
+        let viewer = register_session(ordinary).fixture("Register field fixture session")?;
         assert!(inspect(viewer, selected).is_none());
         assert_eq!(
             apply(viewer, selected, 0, Some(false), EmailEdit::Remove, None),
@@ -2504,12 +2557,11 @@ mod tests {
                 ("strongbox-fields-original.kdbx", prior.snapshot),
                 ("strongbox-fields-candidate.kdbx", candidate.snapshot),
             ] {
-                fs::File::create_new(std::path::Path::new(&output).join(name))
-                    .unwrap()
-                    .write_all(&snapshot.bytes)
-                    .unwrap();
+                fs::File::create_new(std::path::Path::new(&output).join(name))?
+                    .write_all(&snapshot.bytes)?;
             }
         }
+        Ok(())
     }
 
     #[test]
