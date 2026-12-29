@@ -11,21 +11,31 @@ fn read(bytes: &[u8]) -> Database {
 }
 
 #[test]
-fn one_edit_preserves_database() {
+fn one_edit_preserves_database() -> std::io::Result<()> {
     let mut expected = read(FIXTURE);
-    let mut vault = Vault::open(FIXTURE, MASTER).unwrap();
-    let (id, title) = vault.entries().next().unwrap();
+    let mut vault = Vault::open(FIXTURE, MASTER)
+        .map_err(|error| std::io::Error::other(format!("open fixture: {error:?}")))?;
+    let (id, title) = vault
+        .entries()
+        .next()
+        .ok_or_else(|| std::io::Error::other("fictional fixture has no entries"))?;
     assert_eq!(title, "Interop");
     expected
         .entry_mut(id)
-        .unwrap()
+        .ok_or_else(|| std::io::Error::other("expected fixture entry is absent"))?
         .set_protected(fields::PASSWORD, "synthetic-after");
-    vault.change_password(id, "synthetic-after").unwrap();
-    let output = vault.serialize(MASTER).unwrap();
+    vault
+        .change_password(id, "synthetic-after")
+        .map_err(|error| std::io::Error::other(format!("edit fixture: {error:?}")))?;
+    let output = vault
+        .serialize(MASTER)
+        .map_err(|error| std::io::Error::other(format!("serialize fixture: {error:?}")))?;
     assert!(read(&output) == expected, "database contents changed");
-    let mut reopened = Vault::open(&output, MASTER).unwrap();
+    let mut reopened = Vault::open(&output, MASTER)
+        .map_err(|error| std::io::Error::other(format!("reopen fixture: {error:?}")))?;
     assert_eq!(reopened.change_password(id, "again"), Err(Error::ReadOnly));
     assert_eq!(reopened.serialize(MASTER), Err(Error::ReadOnly));
+    Ok(())
 }
 
 #[test]
