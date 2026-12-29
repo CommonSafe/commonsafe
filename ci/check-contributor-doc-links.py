@@ -1,4 +1,4 @@
-"""Check inline relative links in the public contributor guides using Git's index.
+"""Check simple inline relative links in the public contributor guides using Git's index.
 
 Run with python3 ci/check-contributor-doc-links.py. Code fences and links without
 a relative file path are skipped. This check does not validate anchor names.
@@ -20,12 +20,14 @@ DOCS = (
     "docs/local-candidate-review.md",
 )
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-LINK = re.compile(r'\]\(([^\s()<>]+)(?:[ \t]+"[^"]*")?\)')
+LINK = re.compile(r'\[[^\[\]]*\]\((?:<([^<>]+)>|([^\s()<>]+))(?:[ \t]+"[^"]*")?\)')
 
 
 def indexed_paths(files):
     """Include directories implied by tracked files, without walking the checkout."""
-    return set(files) | {str(parent) for file in files for parent in PurePosixPath(file).parents}
+    files = set(files)
+    directories = {str(parent) for file in files for parent in PurePosixPath(file).parents}
+    return files | directories | {f"{directory}/" for directory in directories}
 
 
 def relative_links(doc, text):
@@ -39,11 +41,13 @@ def relative_links(doc, text):
         if match:
             fence = match[1]
             continue
-        for href in LINK.findall(line):
-            url = urlsplit(href)
+        for angle_path, plain_path in LINK.findall(line):
+            url = urlsplit(angle_path or plain_path)
             if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
                 continue
-            yield number, posixpath.normpath(posixpath.join(posixpath.dirname(doc), unquote(url.path)))
+            path = unquote(url.path)
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(doc), path))
+            yield number, f"{target}/" if path.endswith("/") else target
 
 
 def check_document(doc, text, targets):

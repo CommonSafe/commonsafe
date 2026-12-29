@@ -19,6 +19,28 @@ class ContributorDocLinksTest(unittest.TestCase):
         self.assertEqual(count, 3)
         self.assertEqual(missing, ["docs/guide.md:3: missing tracked link target examples/missing.txt"])
 
+    def test_nested_guide_checks_empty_labels_and_angle_destinations(self):
+        paths = CHECK["indexed_paths"]({"docs/examples/notes (draft).md", "docs/guide.md"})
+        links = "\n".join((
+            "Empty label: [](../guide.md)",
+            "Angle destination: [Notes](<notes (draft).md>)",
+            "Ordinary text with a closing bracket: ](not-a-link.md)",
+        ))
+        count, missing = CHECK["check_document"]("docs/examples/index.md", links, paths)
+        self.assertEqual((count, missing), (2, []))
+
+    def test_reports_missing_paths_in_document_order(self):
+        paths = CHECK["indexed_paths"]({"docs/examples/notes.md"})
+        links = "[Folder](examples/) [File](examples/notes.md) [Z](z.md) [A](a.md)"
+        links += "\n[File with trailing slash](examples/notes.md/)"
+        count, missing = CHECK["check_document"]("docs/guide.md", links, paths)
+        self.assertEqual(count, 5)
+        self.assertEqual(missing, [
+            "docs/guide.md:1: missing tracked link target docs/z.md",
+            "docs/guide.md:1: missing tracked link target docs/a.md",
+            "docs/guide.md:2: missing tracked link target docs/examples/notes.md/",
+        ])
+
     def test_skips_urls_anchor_only_links_and_fenced_examples(self):
         links = "\n".join((
             "[External](https://example.com/fictional)",
