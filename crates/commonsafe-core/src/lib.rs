@@ -827,7 +827,7 @@ pub unsafe extern "C" fn commonsafe_edit_entry(
 }
 
 /// Provides a complete encrypted snapshot through a synchronous callback.
-/// # Safety
+/// # Callback contract
 /// The callback must obey the lifetime and reentrancy rules of commonsafe_visit.
 #[no_mangle]
 pub extern "C" fn commonsafe_save(
@@ -847,7 +847,7 @@ const PASSWORD_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// Generates a password of 16 to 128 ASCII characters using the operating system.
-/// # Safety
+/// # Callback contract
 /// The callback must obey the lifetime and reentrancy rules of commonsafe_visit.
 #[no_mangle]
 pub extern "C" fn commonsafe_generate_password(
