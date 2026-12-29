@@ -1,0 +1,62 @@
+name: Rust coverage (advisory)
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/rust-coverage.yml
+      - ci/measure-rust-coverage.py
+      - ci/test-measure-rust-coverage.py
+permissions:
+  contents: read
+jobs:
+  rust-macos-coverage:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust coverage tools
+        run: rustup toolchain install 1.100.0 --profile minimal --component llvm-tools
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+      - name: Verify coverage report helpers
+        run: python3 ci/test-measure-rust-coverage.py
+      - name: Measure all-feature Rust test harness coverage on macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_env="$(mktemp -d "$RUNNER_TEMP/commonsafe-fixture-python.XXXXXX")"
+          python -m venv "$fixture_env"
+          fixture_python="$fixture_env/bin/python"
+          test "$("$fixture_python" --version)" = 'Python 3.13.9'
+          "$fixture_python" -m pip --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --require-hashes --only-binary=:all: \
+            --timeout 30 --retries 2 -r ci/requirements-macos-fixtures.txt
+          "$fixture_python" -m pip check
+          unset PYTHONPATH
+          export PYTHONDONTWRITEBYTECODE=1
+          for kind in AUTH_MIGRATION BROWSER MERGE IMPORT XLSX ROTATION; do
+            export "COMMONSAFE_${kind}_FIXTURE_PYTHON=$fixture_python"
+          done
+          coverage_dir="$(mktemp -d "$RUNNER_TEMP/commonsafe-coverage.XXXXXX")"
+          mkdir "$coverage_dir/raw"
+          export CARGO_TARGET_DIR="$coverage_dir/target"
+          export RUSTFLAGS='-C instrument-coverage'
+          export LLVM_PROFILE_FILE="$coverage_dir/raw/%m-%p.profraw"
+          sysroot="$(rustup run 1.100.0 rustc --print sysroot)"
+          host="$(rustup run 1.100.0 rustc -vV | sed -n 's/^host: //p')"
+          cargo +1.100.0 test --release --locked --all-targets --all-features --message-format=json |
+            tee "$coverage_dir/cargo.log"
+          python3 ci/measure-rust-coverage.py --source-root "$GITHUB_WORKSPACE" \
+            --target-dir "$CARGO_TARGET_DIR" --raw-dir "$coverage_dir/raw" \
+            --cargo-log "$coverage_dir/cargo.log" --llvm-bin "$sysroot/lib/rustlib/$host/bin" |
+            tee "$coverage_dir/summary.json"
+          {
+            printf '## Mac Rust coverage (advisory)\n\n'
+            printf 'Only instrumented first-party test harness lines; core source includes inline tests. No platform-wide claim.\n\n'
+            printf '\x60\x60\x60json\n'
+            cat "$coverage_dir/summary.json"
+            printf '\x60\x60\x60\n'
+          } >> "$GITHUB_STEP_SUMMARY"
