@@ -1,0 +1,26 @@
+name: Rust unit coverage advisory
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-coverage:
+    name: Rust library unit line coverage
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+      - name: Install pinned Rust and LLVM tools
+        run: rustup toolchain install 1.100.0 --profile minimal --component llvm-tools
+      - name: Test the report helper
+        run: python3 ci/test-rust-unit-coverage.py
+      - name: Measure unit line coverage
+        run: bash ci/run-rust-unit-coverage.sh

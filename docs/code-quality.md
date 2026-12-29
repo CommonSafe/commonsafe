@@ -25,3 +25,16 @@ The Apple application targets require complete Swift strict-concurrency checking
 Code from any worker, including an alternate coding model, is an untrusted proposal until an independent review and local gates pass. Use an isolated branch; do not give an experimental worker credentials, live data, publication or production access. For high-risk changes, require focused test-first negative cases, the full regression suite, an independent source review, and platform-specific checks. Apply the lint rules uniformly to all contributors. No worker may add unreviewed dependencies, broad suppressions, weakened tests or altered release gates to obtain a green result. The remaining safety-comment, SwiftLint, static analysis and fuzz/sanitizer work stays an explicit acceptance backlog.
 
 Use the [local candidate review workflow](local-candidate-review.md) for third-party assistant proposals and exact optional-audit comparisons.
+
+## Advisory unit line coverage
+
+The [Rust unit coverage advisory](../.github/workflows/rust-unit-coverage.yml) runs on manual dispatch. It reports aggregate covered and total instrumented lines for the `commonsafe-core` library unit harness in release mode with all features. The scope is tracked Rust source under `crates/commonsafe-core/src/` and `crates/commonsafe-core/tests/corpus/`, which the unit harness includes. The total can include test code. Files without coverage mappings do not contribute. Integration test binaries, examples, doctests, native clients and the independent Python fixture-reader environment are outside this metric. The required Rust quality workflow still runs the full regression suite.
+
+The script uses fresh build and run profile directories, selects the one library unit executable from Cargo metadata, and runs the tests through Cargo. An empty profile set, ambiguous artifact or LLVM diagnostic fails the advisory run. The job summary has no coverage threshold. Compare percentages only across like-for-like toolchains, scopes and test environments.
+
+Run locally with the pinned Rust 1.100.0 `llvm-tools` component and Python 3.13.9 available:
+
+```sh
+python3 ci/test-rust-unit-coverage.py
+bash ci/run-rust-unit-coverage.sh
+```
