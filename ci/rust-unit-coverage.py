@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -33,14 +34,39 @@ def unit_artifact(messages, root, target_dir):
         raise ValueError("expected one successful Cargo build-finished message")
     if len(artifacts) != 1:
         raise ValueError("expected exactly one commonsafe-core library unit test artifact")
-    executable = artifacts[0]
-    if (
-        not executable.is_absolute()
-        or not executable.resolve().is_relative_to(target_dir)
-        or not executable.is_file()
-    ):
-        raise ValueError("unit test executable is missing or outside the fresh target directory")
-    return executable
+    return verified_build_artifact(artifacts[0], target_dir)
+
+
+def verified_build_artifact(reported, target_dir):
+    target_dir = target_dir.absolute()
+    canonical_target = target_dir.resolve()
+    error = "unit test executable is missing or outside the fresh target directory"
+    for root in (target_dir, canonical_target):
+        if reported.is_relative_to(root):
+            relative = reported.relative_to(root)
+            break
+    else:
+        raise ValueError(error)
+    if relative.parts[:1] != ("release",) or len(relative.parts) < 2 or ".." in relative.parts:
+        raise ValueError(error)
+
+    # Inspect the trusted build tree one directory at a time. The reported
+    # components select matching entries; they are never opened as paths.
+    directory = canonical_target
+    for name in relative.parent.parts:
+        with os.scandir(directory) as entries:
+            match = next(
+                (entry for entry in entries if entry.name == name and entry.is_dir(follow_symlinks=False)),
+                None,
+            )
+        if match is None:
+            raise ValueError(error)
+        directory = Path(match.path)
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if entry.name == relative.name and entry.is_file(follow_symlinks=False):
+                return Path(entry.path)
+    raise ValueError(error)
 
 
 def line_counts(summary, label):
@@ -57,7 +83,9 @@ def line_summary(report, sources):
     if report["type"] != "llvm.coverage.json.export" or len(report["data"]) != 1:
         raise ValueError("expected one LLVM coverage export")
     data = report["data"][0]
-    filenames = [Path(record["filename"]).resolve() for record in data["files"]]
+    filenames = [record["filename"] for record in data["files"]]
+    if any(not isinstance(filename, str) or not filename for filename in filenames):
+        raise ValueError("coverage export has invalid source path names")
     if not filenames or len(filenames) != len(set(filenames)) or not set(filenames) <= sources:
         raise ValueError("coverage export has missing, duplicate or out-of-scope source paths")
     count, covered = line_counts(data.get("totals"), "line totals")
@@ -86,13 +114,13 @@ def main():
     artifact = commands.add_parser("artifact", description="Read Cargo JSON lines from standard input.")
     artifact.add_argument("target", type=Path)
     summary = commands.add_parser("summary", description="Read an LLVM coverage export from standard input.")
-    summary.add_argument("sources", nargs="+", type=Path)
+    summary.add_argument("sources", nargs="+")
     args = parser.parse_args()
     try:
         if args.command == "artifact":
-            print(unit_artifact(sys.stdin, Path.cwd(), args.target.resolve()))
+            print(unit_artifact(sys.stdin, Path.cwd(), args.target))
         else:
-            print(line_summary(json.load(sys.stdin), {source.resolve() for source in args.sources}))
+            print(line_summary(json.load(sys.stdin), set(args.sources)))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         parser.exit(1, f"Unit coverage: {error}\n")
 

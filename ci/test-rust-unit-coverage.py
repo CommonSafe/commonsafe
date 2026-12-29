@@ -37,8 +37,9 @@ class UnitArtifactTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.target_dir = self.root / "target"
-        self.target_dir.mkdir()
-        self.executable = self.target_dir / "example-unit"
+        self.build_dir = self.target_dir / "release" / "deps"
+        self.build_dir.mkdir(parents=True)
+        self.executable = self.build_dir / "example-unit"
         self.executable.touch()
         crate = self.root / "crates/commonsafe-core"
         self.artifact = {
@@ -75,12 +76,40 @@ class UnitArtifactTests(unittest.TestCase):
             with self.subTest(messages=messages), self.assertRaisesRegex(ValueError, "build-finished"):
                 self.select(self.artifact, *messages)
 
+    def test_accepts_cargos_nested_release_build_output(self):
+        directory = self.target_dir / "release" / "build" / "commonsafe-core" / "example-build" / "out"
+        directory.mkdir(parents=True)
+        executable = directory / "example-unit"
+        executable.touch()
+        artifact = self.artifact | {"executable": str(executable)}
+        self.assertEqual(self.select(artifact, self.finished), executable)
+
+    def test_artifact_outside_native_release_directory_does_not_enumerate_files(self):
+        other_artifact = self.target_dir / "example-unit"
+        with patch.object(coverage.os, "scandir") as entries:
+            with self.assertRaisesRegex(ValueError, "outside"):
+                self.select(self.artifact | {"executable": str(other_artifact)}, self.finished)
+        entries.assert_not_called()
+
+    def test_refuses_a_relative_artifact_path(self):
+        relative = self.executable.relative_to(self.target_dir)
+        artifact = self.artifact | {"executable": str(relative)}
+        with self.assertRaisesRegex(ValueError, "outside"):
+            self.select(artifact, self.finished)
+
+    def test_refuses_directory_where_artifact_should_be(self):
+        directory = self.build_dir / "different-unit"
+        directory.mkdir()
+        artifact = self.artifact | {"executable": str(directory)}
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.select(artifact, self.finished)
+
     def test_refuses_missing_or_outside_executable(self):
         outside = self.root / "unrelated"
         outside.touch()
-        link = self.target_dir / "link"
+        link = self.build_dir / "link"
         link.symlink_to(outside)
-        for executable in [outside, link, self.target_dir / "missing"]:
+        for executable in [outside, link, self.build_dir / "missing"]:
             with self.subTest(executable=executable), self.assertRaisesRegex(ValueError, "outside"):
                 self.select(self.artifact | {"executable": str(executable)}, self.finished)
 
@@ -96,7 +125,7 @@ class LineSummaryTests(unittest.TestCase):
             ],
             "totals": {"lines": {"count": 200, "covered": 149}},
         }
-        self.sources = {self.source, self.other_source}
+        self.sources = {str(self.source), str(self.other_source)}
         self.report = {"type": "llvm.coverage.json.export", "data": [self.data]}
 
     def test_uses_aggregate_line_totals(self):
@@ -114,6 +143,15 @@ class LineSummaryTests(unittest.TestCase):
             "LLVM reported 2 of 2 selected source files (0 unreported).\n",
             "",
         ))
+
+    def test_cli_compares_report_paths_without_filesystem_lookups(self):
+        args = ["summary", *sorted(self.sources)]
+        with patch.object(Path, "resolve") as resolve, patch.object(coverage.os, "scandir") as entries:
+            result = run_cli(args, json.dumps(self.report))
+        self.assertEqual(result[0], 0)
+        self.assertIn("LLVM reported 2 of 2 selected source files", result[1])
+        resolve.assert_not_called()
+        entries.assert_not_called()
 
     def test_cli_refuses_malformed_stdin_without_output(self):
         args = ["summary", *sorted(map(str, self.sources))]

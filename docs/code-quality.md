@@ -30,7 +30,11 @@ Use the [local candidate review workflow](local-candidate-review.md) for third-p
 
 The [Rust unit coverage advisory](../.github/workflows/rust-unit-coverage.yml) runs on manual dispatch. It reports aggregate covered and total instrumented lines for the `commonsafe-core` library unit harness in release mode with all features. The scope is tracked Rust source under `crates/commonsafe-core/src/` and `crates/commonsafe-core/tests/corpus/`, which the unit harness includes. The total can include test code. The summary also reports how many selected source files have a row in the LLVM export. An unreported file has unknown coverage and adds no lines to the denominator. A file reported with zero instrumented lines remains in the reported file count. Integration test binaries, examples, doctests, native clients and the independent Python fixture-reader environment are outside this metric. The required Rust quality workflow still runs the full regression suite.
 
-The script uses fresh build and run profile directories, selects the one library unit executable from Cargo metadata, and runs the tests through Cargo. An empty profile set, ambiguous artifact or LLVM diagnostic fails the advisory run. The job summary has no coverage threshold. Compare percentages only across like-for-like toolchains, scopes and test environments.
+The script uses fresh build and run profile directories, selects the one library unit executable from Cargo metadata, and runs the tests through Cargo. The artifact must be a regular file inside the fresh native target's
+`release` tree. Artifact verification matches local directory entries and does
+not follow links within that tree. The summary compares LLVM filenames directly with
+the selected Git source paths and does not resolve paths from the report.
+An empty profile set, ambiguous artifact or LLVM diagnostic fails the advisory run. The job summary has no coverage threshold. Compare percentages only across like-for-like toolchains, scopes and test environments.
 
 Run locally with the pinned Rust 1.100.0 `llvm-tools` component and Python 3.13.9 available:
 
