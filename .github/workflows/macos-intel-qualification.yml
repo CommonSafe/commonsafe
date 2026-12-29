@@ -1,12 +1,12 @@
-# Independent, supplementary qualification; required arm64 gate remains unchanged.
-name: Intel macOS qualification
+# Supplemental architecture qualification; existing required jobs are unchanged.
+name: Portable and Intel CI qualification
 on:
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  rust-macos-intel:
+  rust-macos-intel-lint:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -28,27 +28,6 @@ jobs:
         run: cargo +1.100.0 clippy --locked --target aarch64-apple-ios-sim --lib --no-default-features --features mobile-created-vault -- -D warnings
       - name: Require shared workspace lint inheritance
         run: python3 ci/check-rust-lint-inheritance.py
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13.9'
-      - name: Run release Rust regressions with independent fixture readers
-        shell: bash
-        run: |
-          set -euo pipefail
-          fixture_env="$(mktemp -d "$RUNNER_TEMP/commonsafe-fixture-python.XXXXXX")"
-          python -m venv "$fixture_env"
-          fixture_python="$fixture_env/bin/python"
-          test "$("$fixture_python" --version)" = 'Python 3.13.9'
-          "$fixture_python" -m pip --disable-pip-version-check install \
-            --index-url https://pypi.org/simple --require-hashes --only-binary=:all: \
-            --timeout 30 --retries 2 -r ci/requirements-macos-fixtures.txt
-          "$fixture_python" -m pip check
-          unset PYTHONPATH
-          export PYTHONDONTWRITEBYTECODE=1
-          for kind in AUTH_MIGRATION BROWSER MERGE IMPORT XLSX ROTATION; do
-            export "COMMONSAFE_${kind}_FIXTURE_PYTHON=$fixture_python"
-          done
-          cargo +1.100.0 test --release --locked --all-targets --all-features
       - name: Require the established Swift style gates
         shell: bash
         run: |
@@ -63,3 +42,40 @@ jobs:
           chmod 0755 "$tools_dir/swiftlint"
           test "$("$tools_dir/swiftlint" version)" = '0.61.0'
           PATH="$tools_dir:$PATH" ./ci/check-swift-style.sh
+  rust-linux-regression:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust formatting and lint tools
+        run: rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+      - name: Require Rust formatting
+        run: cargo +1.100.0 fmt --all -- --check
+      - name: Require warning-free Rust across all targets and features
+        run: cargo +1.100.0 clippy --locked --all-targets --all-features -- -D warnings
+      - name: Require one explicit unsafe operation per production block
+        run: cargo +1.100.0 clippy --locked --all-features --lib --bins -- -D clippy::multiple_unsafe_ops_per_block -D warnings
+      - name: Require shared workspace lint inheritance
+        run: python3 ci/check-rust-lint-inheritance.py
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+      - name: Run release Rust regressions with independent fixture readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_env="$(mktemp -d "$RUNNER_TEMP/commonsafe-fixture-python.XXXXXX")"
+          python -m venv "$fixture_env"
+          fixture_python="$fixture_env/bin/python"
+          test "$("$fixture_python" --version)" = 'Python 3.13.9'
+          "$fixture_python" -m pip --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --require-hashes --only-binary=:all: \
+            --timeout 30 --retries 2 -r ci/requirements-linux-fixtures.txt
+          "$fixture_python" -m pip check
+          unset PYTHONPATH
+          export PYTHONDONTWRITEBYTECODE=1
+          for kind in AUTH_MIGRATION BROWSER MERGE IMPORT XLSX ROTATION; do
+            export "COMMONSAFE_${kind}_FIXTURE_PYTHON=$fixture_python"
+          done
+          cargo +1.100.0 test --release --locked --all-targets --all-features
