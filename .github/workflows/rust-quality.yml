@@ -28,6 +28,27 @@ jobs:
         run: cargo +1.100.0 clippy --locked --target aarch64-apple-ios-sim --lib --no-default-features --features mobile-created-vault -- -D warnings
       - name: Require shared workspace lint inheritance
         run: python3 ci/check-rust-lint-inheritance.py
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+      - name: Run release Rust regressions with independent fixture readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_env="$(mktemp -d "$RUNNER_TEMP/commonsafe-fixture-python.XXXXXX")"
+          python -m venv "$fixture_env"
+          fixture_python="$fixture_env/bin/python"
+          test "$("$fixture_python" --version)" = 'Python 3.13.9'
+          "$fixture_python" -m pip --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --require-hashes --only-binary=:all: \
+            --timeout 30 --retries 2 -r ci/requirements-macos-fixtures.txt
+          "$fixture_python" -m pip check
+          unset PYTHONPATH
+          export PYTHONDONTWRITEBYTECODE=1
+          for kind in AUTH_MIGRATION BROWSER MERGE IMPORT XLSX ROTATION; do
+            export "COMMONSAFE_${kind}_FIXTURE_PYTHON=$fixture_python"
+          done
+          cargo +1.100.0 test --release --locked --all-targets --all-features
       - name: Require the established Swift style gates
         shell: bash
         run: |
