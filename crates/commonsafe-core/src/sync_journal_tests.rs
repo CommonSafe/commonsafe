@@ -127,26 +127,31 @@ fn restart_child() {
 }
 
 #[test]
-fn partial_stage_recovers_on_retry_only_for_the_same_base() {
+fn partial_stage_recovers_on_retry_only_for_the_same_base() -> std::io::Result<()> {
     let scratch = Scratch::create();
     let journal = Journal::new(&scratch.0);
-    std::fs::write(scratch.1.join("sync-recovery.kdbx"), &pending().base.bytes).unwrap();
+    std::fs::write(scratch.1.join("sync-recovery.kdbx"), &pending().base.bytes)?;
     assert_eq!(
-        journal.load(binding()).err().unwrap().kind(),
+        journal
+            .load(binding())
+            .err()
+            .ok_or_else(|| io::Error::other("Expected incomplete fictional journal"))?
+            .kind(),
         io::ErrorKind::NotFound
     );
     let mut wrong = pending();
-    wrong.base = Snapshot::new(id(1), None, b"different recovery".to_vec()).unwrap();
+    wrong.base = Snapshot::new(id(1), None, b"different recovery".to_vec())?;
     assert!(journal.stage(&wrong).is_err());
-    journal.stage(&pending()).unwrap();
-    assert_eq!(journal.load(binding()).unwrap().pending, pending());
+    journal.stage(&pending())?;
+    assert_eq!(journal.load(binding())?.pending, pending());
+    Ok(())
 }
 
 #[test]
-fn journal_refuses_binding_mismatch_overwrite_and_corruption() {
+fn journal_refuses_binding_mismatch_overwrite_and_corruption() -> std::io::Result<()> {
     let scratch = Scratch::create();
     let journal = Journal::new(&scratch.0);
-    journal.stage(&pending()).unwrap();
+    journal.stage(&pending())?;
     assert!(journal
         .load(Binding {
             account: id(6),
@@ -156,46 +161,45 @@ fn journal_refuses_binding_mismatch_overwrite_and_corruption() {
     let mut different = pending();
     different.operation = id(7);
     assert!(journal.stage(&different).is_err());
-    assert_eq!(journal.load(binding()).unwrap().pending, pending());
-    std::fs::write(scratch.1.join("sync-recovery.kdbx"), b"corrupted").unwrap();
+    assert_eq!(journal.load(binding())?.pending, pending());
+    std::fs::write(scratch.1.join("sync-recovery.kdbx"), b"corrupted")?;
     assert!(journal.load(binding()).is_err());
+    Ok(())
 }
 
 #[test]
-fn journal_refuses_conflict_update_that_would_erase_an_existing_branch() {
+fn journal_refuses_conflict_update_that_would_erase_an_existing_branch() -> std::io::Result<()> {
     let scratch = Scratch::create();
     let journal = Journal::new(&scratch.0);
-    journal.stage(&pending()).unwrap();
-    let first = Snapshot::new(id(11), Some(id(1)), b"first".to_vec()).unwrap();
-    let second = Snapshot::new(id(12), Some(id(1)), b"second".to_vec()).unwrap();
-    journal
-        .keep_conflicts(&pending(), std::slice::from_ref(&first))
-        .unwrap();
+    journal.stage(&pending())?;
+    let first = Snapshot::new(id(11), Some(id(1)), b"first".to_vec())?;
+    let second = Snapshot::new(id(12), Some(id(1)), b"second".to_vec())?;
+    journal.keep_conflicts(&pending(), std::slice::from_ref(&first))?;
     assert!(journal
         .keep_conflicts(&pending(), std::slice::from_ref(&second))
         .is_err());
-    journal
-        .keep_conflicts(&pending(), &[first.clone(), second.clone()])
-        .unwrap();
-    assert_eq!(journal.load(binding()).unwrap().peers, [first, second]);
+    journal.keep_conflicts(&pending(), &[first.clone(), second.clone()])?;
+    assert_eq!(journal.load(binding())?.peers, [first, second]);
+    Ok(())
 }
 
 #[test]
-fn failed_commit_never_replaces_the_previous_journal_record() {
+fn failed_commit_never_replaces_the_previous_journal_record() -> std::io::Result<()> {
     let scratch = Scratch::create();
     let journal = Journal::new(&scratch.0);
-    journal.stage(&pending()).unwrap();
+    journal.stage(&pending())?;
     assert!(scratch
         .0
         .write_sync_record(c"sync-pending.bin", b"wrong", || Err(io::Error::other(
             "injected disk failure"
         )))
         .is_err());
-    assert_eq!(journal.load(binding()).unwrap().pending, pending());
+    assert_eq!(journal.load(binding())?.pending, pending());
     assert_eq!(
-        std::fs::read(scratch.1.join("sync-recovery.kdbx")).unwrap(),
+        std::fs::read(scratch.1.join("sync-recovery.kdbx"))?,
         b"fixture base"
     );
+    Ok(())
 }
 
 #[test]
