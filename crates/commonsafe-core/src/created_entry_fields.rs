@@ -343,11 +343,23 @@ pub(crate) fn exercise_native_fields<T>(
 
 #[cfg(test)]
 mod tests {
+    #![deny(clippy::unwrap_used, clippy::indexing_slicing)]
+
     use super::*;
+    use std::io;
+
+    struct FixtureSession(u64);
+
+    impl Drop for FixtureSession {
+        fn drop(&mut self) {
+            crate::commonsafe_lock(self.0);
+        }
+    }
 
     #[test]
-    fn entry_fields_distinguish_absence_and_empty_and_refuse_ambiguous_insertions() {
-        let mut vault = super::super::create("Synthetic metadata").unwrap();
+    fn entry_fields_distinguish_absence_and_empty_and_refuse_ambiguous_insertions() -> io::Result<()>
+    {
+        let mut vault = super::super::create("Synthetic metadata")?;
         let mut root = vault.db.root_mut();
         let mut available = root.add_entry();
         available.tags = (0..super::super::classification::MAX_TAGS)
@@ -360,13 +372,20 @@ mod tests {
         let mut empty = root.add_entry();
         empty.set_unprotected(EMAIL, "");
         let empty = empty.id();
-        let handle = crate::register_session(vault).unwrap();
+        let session = FixtureSession(
+            crate::register_session(vault)
+                .ok_or_else(|| io::Error::other("Synthetic metadata session unavailable"))?,
+        );
+        let handle = session.0;
+        let inspect_metadata = |id| {
+            inspect(handle, id).ok_or_else(|| io::Error::other("Synthetic entry metadata missing"))
+        };
 
-        assert_eq!(inspect(handle, available).unwrap().email_protected, None);
-        assert_eq!(inspect(handle, empty).unwrap().email_protected, Some(false));
+        assert_eq!(inspect_metadata(available)?.email_protected, None);
+        assert_eq!(inspect_metadata(empty)?.email_protected, Some(false));
         let value = EmailEdit::Set("new@example.invalid");
         assert_eq!(apply(handle, available, 0, Some(true), value, None), None);
-        assert_eq!(inspect(handle, available).unwrap().email_protected, None);
+        assert_eq!(inspect_metadata(available)?.email_protected, None);
         assert_eq!(
             apply(
                 handle,
@@ -378,13 +397,13 @@ mod tests {
             ),
             None
         );
-        assert!(!inspect(handle, collision).unwrap().favorite);
+        assert!(!inspect_metadata(collision)?.favorite);
 
         assert_eq!(
             apply(handle, empty, 0, None, EmailEdit::Remove, None),
             Some(())
         );
-        assert_eq!(inspect(handle, empty).unwrap().email_protected, None);
+        assert_eq!(inspect_metadata(empty)?.email_protected, None);
         assert_eq!(
             apply(
                 handle,
@@ -396,15 +415,12 @@ mod tests {
             ),
             Some(())
         );
-        assert_eq!(
-            inspect(handle, available).unwrap().email_protected,
-            Some(false)
-        );
+        assert_eq!(inspect_metadata(available)?.email_protected, Some(false));
         assert_eq!(
             apply(handle, available, 2, Some(false), EmailEdit::Keep, None),
             Some(())
         );
-        assert_eq!(inspect(handle, available).unwrap().revision, 2);
+        assert_eq!(inspect_metadata(available)?.revision, 2);
 
         extern "C" fn collect(context: *mut std::ffi::c_void, bytes: *const u8, len: usize) {
             // SAFETY: The caller lends its unique Vec for the duration of this callback.
@@ -432,12 +448,13 @@ mod tests {
             apply(handle, empty, 2, Some(true), EmailEdit::Keep, None),
             Some(())
         );
-        assert!(inspect(handle, empty).unwrap().favorite);
+        assert!(inspect_metadata(empty)?.favorite);
         assert_eq!(
             apply(handle, empty, 3, Some(false), EmailEdit::Keep, None),
             Some(())
         );
-        assert!(!inspect(handle, empty).unwrap().favorite);
-        crate::commonsafe_lock(handle);
+        assert!(!inspect_metadata(empty)?.favorite);
+        drop(session);
+        Ok(())
     }
 }
