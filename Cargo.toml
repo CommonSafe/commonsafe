@@ -1,0 +1,45 @@
+[workspace]
+members = ["crates/commonsafe-core"]
+exclude = ["vendor/keepass"]
+resolver = "2"
+
+[patch.crates-io]
+keepass = { path = "vendor/keepass" }
+
+
+# Shared policy: every first-party workspace crate must inherit these lints.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# Safety contracts are required on every target.
+missing_safety_doc = "deny"
+undocumented_unsafe_blocks = "deny"
+unnecessary_safety_comment = "deny"
+mem_forget = "deny"
+
+# Silent failures and unfinished implementation tripwires.
+let_underscore_future = "deny"
+unused_result_ok = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+
+# Lock lifetime and concurrency correctness.
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+if_let_mutex = "deny"
+large_futures = "deny"
+rc_mutex = "deny"
+
+# Numeric/time behavior and API invariants.
+cast_precision_loss = "deny"
+float_cmp = "deny"
+float_cmp_const = "deny"
+lossy_float_literal = "deny"
+invalid_upcast_comparisons = "deny"
+unchecked_time_subtraction = "deny"
+debug_assert_with_mut_call = "deny"
+expl_impl_clone_on_copy = "deny"
+infallible_try_from = "deny"
+iter_not_returning_iterator = "deny"

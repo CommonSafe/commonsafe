@@ -1,0 +1,538 @@
+#![deny(clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc)]
+
+use super::*;
+use data_encoding::BASE64;
+use std::{fs, path::PathBuf};
+
+const PASSWORD: &str = "Fictional Authenticator fixture password only";
+const PART_0: &str = include_str!("../../../fixtures/authenticator-migration/batch-0.txt");
+const PART_1: &str = include_str!("../../../fixtures/authenticator-migration/batch-1.txt");
+const COMMON_LABEL: &str = "Fictional Café: 0008/a?b";
+
+fn put(bytes: &mut Vec<u8>, mut number: u64) {
+    while number >= 128 {
+        bytes.push(number as u8 | 0x80);
+        number >>= 7;
+    }
+    bytes.push(number as u8);
+}
+
+fn number(bytes: &mut Vec<u8>, field: u64, value: u64) {
+    put(bytes, field << 3);
+    put(bytes, value);
+}
+
+fn data(bytes: &mut Vec<u8>, field: u64, value: &[u8]) {
+    put(bytes, field << 3 | 2);
+    put(bytes, value.len() as u64);
+    bytes.extend_from_slice(value);
+}
+
+fn sample(seed: &[u8], label: &[u8], algorithm: u64, digits: u64, kind: u64) -> Vec<u8> {
+    let mut row = Vec::new();
+    data(&mut row, 1, seed);
+    data(&mut row, 2, label);
+    number(&mut row, 4, algorithm);
+    number(&mut row, 5, digits);
+    number(&mut row, 6, kind);
+    row
+}
+
+fn payload(rows: &[&[u8]], version: u64, count: u64, index: u64, id: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for row in rows {
+        data(&mut bytes, 1, row);
+    }
+    number(&mut bytes, 2, version);
+    number(&mut bytes, 3, count);
+    number(&mut bytes, 4, index);
+    number(&mut bytes, 5, id);
+    bytes
+}
+
+fn uri(bytes: &[u8]) -> String {
+    format!("otpauth-migration://offline?data={}", BASE64.encode(bytes))
+}
+
+#[test]
+fn auth_migration_wire_rejects_malformed_unsupported_and_oversized_data() {
+    let valid = sample(b"public fictional bytes", b"Fictional", 1, 1, 2);
+    for (input, expected) in [
+        ("otpauth-migration://elsewhere?data=YQ==", Error::Wire),
+        ("otpauth-migration://offline?data=%GG", Error::Wire),
+        ("otpauth-migration://offline?data=YQ%2", Error::Wire),
+        ("otpauth-migration://offline?data=YQ==&extra=1", Error::Wire),
+        ("otpauth-migration://offline?data=YQ==#frag", Error::Wire),
+        ("otpauth-migration://offline?data=YQ=!", Error::Wire),
+        ("otpauth-migration://offline?data=YR==", Error::Wire),
+    ] {
+        assert_eq!(Batch::default().receive(input), Err(expected));
+    }
+    assert_eq!(
+        Batch::default().receive(&"x".repeat(25 * 1024)),
+        Err(Error::Limit)
+    );
+    let caps = [
+        (payload(&[&valid], 2, 1, 0, 0), Error::Unsupported),
+        (payload(&[&valid], 1, 9, 0, 1), Error::Limit),
+        (payload(&[&valid], 1, 2, 2, 1), Error::Wire),
+        (payload(&[&valid], 1, 2, 0, 0), Error::Wire),
+        (
+            payload(&[&valid], 1, 1, 0, u64::from(u32::MAX)),
+            Error::Wire,
+        ),
+        (payload(&[valid.as_slice(); 17], 1, 1, 0, 0), Error::Limit),
+        (vec![0; 6145], Error::Limit),
+        (vec![10, 200], Error::Wire),
+        (vec![0x90, 0, 1], Error::Wire),
+        (vec![0xff; 12], Error::Wire),
+    ];
+    for (raw, expected) in caps {
+        assert_eq!(Batch::default().receive(&uri(&raw)), Err(expected));
+    }
+    for (row, expected) in [
+        (
+            sample(b"fixture", b"Fictional", 1, 1, 1),
+            Error::Unsupported,
+        ),
+        (
+            sample(b"fixture", b"Fictional", 4, 1, 2),
+            Error::Unsupported,
+        ),
+        (
+            sample(b"fixture", b"Fictional", 0, 1, 2),
+            Error::Unsupported,
+        ),
+        (
+            sample(b"fixture", b"Fictional", 1, 3, 2),
+            Error::Unsupported,
+        ),
+        (sample(b"", b"Fictional", 1, 1, 2), Error::Limit),
+        (sample(&[0; 129], b"Fictional", 1, 1, 2), Error::Limit),
+        (sample(b"fixture", &[0xff], 1, 1, 2), Error::Wire),
+        (sample(b"fixture", b"Fictional\n", 1, 1, 2), Error::Wire),
+        (sample(b"fixture", &[b'a'; 129], 1, 1, 2), Error::Limit),
+    ] {
+        assert_eq!(
+            Batch::default().receive(&uri(&payload(&[&row], 1, 1, 0, 0))),
+            Err(expected)
+        );
+    }
+    let mut repeated = payload(&[&valid], 1, 1, 0, 0);
+    number(&mut repeated, 2, 1);
+    assert_eq!(Batch::default().receive(&uri(&repeated)), Err(Error::Wire));
+    let mut extra = valid.clone();
+    number(&mut extra, 7, 8);
+    assert_eq!(
+        Batch::default().receive(&uri(&payload(&[&extra], 1, 1, 0, 0))),
+        Err(Error::Unsupported)
+    );
+    let mut signed = Batch::default();
+    signed
+        .receive(&uri(&payload(&[&valid], 1, 1, 0, u64::MAX)))
+        .unwrap();
+    assert_eq!(signed.complete().unwrap().len(), 1);
+}
+
+#[test]
+fn auth_migration_batch_deduplicates_parts_and_rejects_conflicts_and_gaps() {
+    let mut batch = Batch::default();
+    batch.receive(PART_1.trim_end()).unwrap();
+    assert!(matches!(batch.complete(), Err(Error::Incomplete)));
+    batch.receive(PART_1.trim_end()).unwrap();
+    let other = sample(b"other fictional bytes", b"Other", 1, 1, 2);
+    for (count, index, id) in [(2, 0, 8), (3, 0, 69021), (2, 1, 69021)] {
+        assert_eq!(
+            batch.receive(&uri(&payload(&[&other], 1, count, index, id))),
+            Err(Error::ConflictingBatch)
+        );
+    }
+    batch.receive(PART_0.trim_end()).unwrap();
+    let records = batch.complete().unwrap();
+    assert_eq!(records.len(), 4);
+    assert!(records[0].name.as_str() == COMMON_LABEL && records[2].name == records[0].name);
+    assert!(records[0].seed == records[3].seed && records[0].seed != records[2].seed);
+
+    let mut duplicate = Batch::default();
+    assert_eq!(
+        duplicate.receive(&uri(&payload(&[&other, &other], 1, 1, 0, 1))),
+        Err(Error::DuplicateRecord)
+    );
+    duplicate
+        .receive(&uri(&payload(&[&other], 1, 2, 0, 1)))
+        .unwrap();
+    assert_eq!(
+        duplicate.receive(&uri(&payload(&[&other], 1, 2, 1, 1))),
+        Err(Error::DuplicateRecord)
+    );
+    assert!(matches!(duplicate.complete(), Err(Error::Incomplete)));
+    let mut bounded = Batch::default();
+    for part in 0..5u64 {
+        let rows: Vec<_> = (0..16)
+            .map(|row| {
+                sample(
+                    b"bounded fictional seed",
+                    format!("Fixture {part}/{row}").as_bytes(),
+                    1,
+                    1,
+                    2,
+                )
+            })
+            .collect();
+        let slices: Vec<_> = rows.iter().map(Vec::as_slice).collect();
+        let result = bounded.receive(&uri(&payload(&slices, 1, 5, part, 7)));
+        if part < 4 {
+            assert_eq!(result, Ok(()));
+        } else {
+            assert_eq!(result, Err(Error::Limit));
+        }
+    }
+    assert!(matches!(bounded.complete(), Err(Error::Incomplete)));
+}
+
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fixture() -> (CreatedVault, Arc<CreatedLibrary>, Cleanup, GroupId) {
+    let library = Arc::new(CreatedLibrary::new_test().unwrap());
+    let cleanup = Cleanup(PathBuf::from(format!(
+        "/private/tmp/commonsafe-library-test.{}",
+        library.test_id().unwrap()
+    )));
+    let mut editor = CreatedVault::new_with(
+        || CreatedStore::initialize_in_library(library.clone(), "Fictional Authenticator fixture"),
+        PASSWORD,
+    )
+    .unwrap();
+    let group = with_session_result(editor.session(), |vault| {
+        let mut root = vault.db.root_mut();
+        let mut group = root.add_group();
+        group.name = "Fictional OTP destination".to_owned();
+        let mut entry = group.add_entry();
+        entry.set_unprotected(fields::TITLE, "Fictional existing password");
+        entry.set_unprotected(fields::USERNAME, " 0008/a?b");
+        entry.set_protected(fields::PASSWORD, "Fictional original remains exact");
+        entry.set_protected(fields::OTP, "otpauth://totp/Fictional?secret=MY");
+        Some(group.id())
+    })
+    .unwrap();
+    editor.save().unwrap();
+    (editor, library, cleanup, group)
+}
+
+fn complete(editor: &CreatedVault, group: GroupId) -> Intake {
+    let mut intake = Intake::bind(editor, editor.session(), group).unwrap();
+    intake.receive(editor, PART_1.trim_end()).unwrap();
+    intake.receive(editor, PART_0.trim_end()).unwrap();
+    intake
+}
+
+const ADD: Decision = Decision::Import {
+    reviewed_separate: false,
+};
+const ACK: Decision = Decision::Import {
+    reviewed_separate: true,
+};
+const APPROVED: [Decision; 4] = [ACK, ADD, ACK, ACK];
+
+#[test]
+fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries() {
+    let (editor, library, _cleanup, group) = fixture();
+    let mut intake = complete(&editor, group);
+    let findings = intake.preview(&editor).unwrap();
+    assert_eq!(
+        findings
+            .iter()
+            .map(Finding::requires_separate_review)
+            .collect::<Vec<_>>(),
+        [true, false, true, true]
+    );
+    assert!(
+        findings[0].possible_existing_link
+            && findings[0].repeated_label
+            && findings[0].repeated_seed
+    );
+    assert!(findings[2].repeated_label && !findings[2].repeated_seed);
+    assert!(!format!("{findings:?}").contains(COMMON_LABEL));
+
+    let base = editor.workspace.load().unwrap();
+    assert_eq!(
+        intake.stage(&editor, &APPROVED, true, || false, || {}),
+        Ok(4)
+    );
+    let (recovery, offset) = editor.workspace.read_recovery(&base).unwrap();
+    let candidate = &recovery.bytes[offset..];
+    let old = Vault::open(&base.snapshot.bytes, PASSWORD).unwrap();
+    let reopened = Vault::open(candidate, PASSWORD).unwrap();
+    assert!(Vault::open(candidate, "Incorrect fictional password").is_err());
+    assert!(reopened.write_key().is_none());
+    let original = old.db.iter_all_entries().next().unwrap();
+    assert!(reopened.db.entry(original.id()).as_deref() == Some(&*original));
+    let reopened_group = reopened.db.group(group).unwrap();
+    let imported = reopened_group
+        .entries()
+        .filter(|entry| entry.id() != original.id())
+        .collect::<Vec<_>>();
+    assert_eq!(imported.len(), 4);
+    for (entry, (label, issuer, code)) in imported.iter().zip([
+        (COMMON_LABEL, "Fictional Café", "94287082"),
+        ("Fictional 2", "Co & Co", "46119246"),
+        (COMMON_LABEL, "Fictional Café", "90693936"),
+        ("Fictional alternate name", "", "287082"),
+    ]) {
+        assert!(entry.get_password().is_none());
+        assert!(entry.fields[fields::OTP].is_protected());
+        assert!(entry.get_title() == Some(label));
+        let raw = entry.get_raw_otp_value().unwrap();
+        let (path, query) = raw
+            .strip_prefix("otpauth://totp/")
+            .unwrap()
+            .split_once('?')
+            .unwrap();
+        assert!(
+            percent_encoding::percent_decode_str(path)
+                .decode_utf8()
+                .unwrap()
+                == label
+        );
+        let escaped_issuer = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("issuer="))
+            .unwrap();
+        assert!(
+            percent_encoding::percent_decode_str(escaped_issuer)
+                .decode_utf8()
+                .unwrap()
+                == issuer
+        );
+        assert!(crate::totp::generate(entry, 59).unwrap().0.as_str() == code);
+    }
+    let mut second = CreatedVault::open_store(
+        CreatedStore::in_library(library, editor.workspace.id()).unwrap(),
+        PASSWORD,
+    )
+    .unwrap();
+    second.lock();
+    // SAFETY: The fixture editor is live and exclusively borrowed, and the fictional password
+    // literal is readable for its exact length through recovery open.
+    let handle = unsafe {
+        super::super::recovery::commonsafe_created_vault_open_recovery(
+            &mut second,
+            PASSWORD.as_ptr(),
+            PASSWORD.len(),
+        )
+    };
+    assert_ne!(handle, 0);
+    assert!(matches!(second.access, Access::Viewing(current) if current == handle));
+    assert_eq!(
+        complete(&editor, group).stage(&editor, &APPROVED, true, || false, || {}),
+        Err(Error::Storage)
+    );
+    assert!(editor.workspace.read_recovery(&base).unwrap().0.bytes == recovery.bytes);
+    let path = editor.workspace.path().join(base.name.to_str().unwrap());
+    assert!(fs::read(path).unwrap() == base.snapshot.bytes);
+    assert!(editor.workspace.load().unwrap() == base);
+    check_with_pykeepass(&base.snapshot.bytes, candidate);
+}
+
+#[test]
+fn auth_migration_aborts_stale_locked_unreviewed_and_interrupted_stages() {
+    use std::sync::atomic::AtomicBool;
+    let (mut editor, _library, _cleanup, group) = fixture();
+    let (other, _other_library, _other_cleanup, _) = fixture();
+    let base = editor.workspace.load().unwrap();
+    assert!(matches!(
+        Intake::bind(&editor, other.session(), group),
+        Err(Error::Destination)
+    ));
+    assert!(matches!(
+        Intake::bind(
+            &editor,
+            editor.session(),
+            GroupId::from_uuid(Uuid::new_v4())
+        ),
+        Err(Error::Destination)
+    ));
+    let mut partial = Intake::bind(&editor, editor.session(), group).unwrap();
+    partial.receive(&editor, PART_1.trim_end()).unwrap();
+    assert_eq!(
+        partial.stage(&editor, &APPROVED, true, || false, || {}),
+        Err(Error::Incomplete)
+    );
+    let mut failed = complete(&editor, group);
+    assert_eq!(
+        failed.receive(&editor, "otpauth-migration://offline?data=%4"),
+        Err(Error::Wire)
+    );
+    assert!(matches!(failed.preview(&editor), Err(Error::Cancelled)));
+    assert_eq!(
+        complete(&editor, group).stage(&other, &APPROVED, true, || false, || {}),
+        Err(Error::Destination)
+    );
+    assert_eq!(
+        complete(&editor, group).stage(&editor, &APPROVED, false, || false, || {}),
+        Err(Error::Review)
+    );
+    assert_eq!(
+        complete(&editor, group).stage(&editor, &[ADD; 4], true, || false, || {}),
+        Err(Error::Review)
+    );
+    assert_eq!(
+        complete(&editor, group).stage(&editor, &[Decision::Skip; 4], true, || false, || {}),
+        Err(Error::Review)
+    );
+    let cancelled = AtomicBool::new(false);
+    assert_eq!(
+        complete(&editor, group).stage(
+            &editor,
+            &APPROVED,
+            true,
+            || cancelled.load(Ordering::Acquire),
+            || cancelled.store(true, Ordering::Release),
+        ),
+        Err(Error::Cancelled)
+    );
+    assert!(cancelled.load(Ordering::Acquire));
+    assert!(editor.workspace.read_recovery(&base).is_err());
+    let mut intake = complete(&editor, group);
+    intake.cancel();
+    assert!(matches!(intake.preview(&editor), Err(Error::Cancelled)));
+    let mut old_session = complete(&editor, group);
+    editor.lock();
+    assert!(matches!(
+        old_session.preview(&editor),
+        Err(Error::Destination)
+    ));
+    assert!(old_session.pending.is_none());
+    assert_ne!(editor.reopen_read_only(PASSWORD), 0);
+    assert!(matches!(
+        Intake::bind(&editor, editor.session(), group),
+        Err(Error::Destination)
+    ));
+    editor.lock();
+    assert_ne!(editor.resume_editing(PASSWORD), 0);
+    let dirty = complete(&editor, group);
+    assert_eq!(editor.add("Fictional unsaved change"), 0);
+    assert_eq!(
+        dirty.stage(&editor, &APPROVED, true, || false, || {}),
+        Err(Error::Destination)
+    );
+    let stale = complete(&editor, group);
+    editor.save().unwrap();
+    assert_eq!(
+        stale.stage(&editor, &APPROVED, true, || false, || {}),
+        Err(Error::Destination)
+    );
+    assert!(
+        fs::read(editor.workspace.path().join(base.name.to_str().unwrap())).unwrap()
+            == base.snapshot.bytes
+    );
+}
+
+fn check_with_pykeepass(original: &[u8], candidate: &[u8]) {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let Some(python) = std::env::var_os("COMMONSAFE_AUTH_MIGRATION_FIXTURE_PYTHON") else {
+        return;
+    };
+    let mut child = Command::new(python)
+        .arg(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/authenticator-migration/check_staging.py"),
+        )
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    for bytes in [original, candidate] {
+        pipe.write_all(&(bytes.len() as u32).to_le_bytes()).unwrap();
+        pipe.write_all(bytes).unwrap();
+    }
+    drop(pipe);
+    assert!(child.wait().unwrap().success());
+}
+
+const INTERRUPT_CHILD: &str =
+    "created_vault::authenticator_migration::tests::auth_migration_interruption_child";
+const INTERRUPT_LIBRARY: &str = "COMMONSAFE_AUTH_MIGRATION_FIXTURE_LIBRARY";
+const INTERRUPT_VAULT: &str = "COMMONSAFE_AUTH_MIGRATION_FIXTURE_VAULT";
+const INTERRUPT_GROUP: &str = "COMMONSAFE_AUTH_MIGRATION_FIXTURE_GROUP";
+
+#[test]
+#[ignore = "run only as the synthetic Authenticator interruption subprocess"]
+fn auth_migration_interruption_child() {
+    let Ok(test_id) = std::env::var(INTERRUPT_LIBRARY) else {
+        return;
+    };
+    let library = Arc::new(CreatedLibrary::open_test(Uuid::parse_str(&test_id).unwrap()).unwrap());
+    let vault = Uuid::parse_str(&std::env::var(INTERRUPT_VAULT).unwrap()).unwrap();
+    let group =
+        GroupId::from_uuid(Uuid::parse_str(&std::env::var(INTERRUPT_GROUP).unwrap()).unwrap());
+    let editor =
+        CreatedVault::open_store(CreatedStore::in_library(library, vault).unwrap(), PASSWORD)
+            .unwrap();
+    let _ = complete(&editor, group).stage(
+        &editor,
+        &APPROVED,
+        true,
+        || false,
+        || {
+            // SAFETY: The synthetic subprocess interrupts only itself, using its own PID and a
+            // valid signal. Neither syscall touches user-owned memory.
+            assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
+            loop {
+                std::thread::park();
+            }
+        },
+    );
+    panic!("interruption checkpoint was not reached");
+}
+
+#[test]
+fn auth_migration_process_interruption_preserves_the_committed_vault() {
+    use crate::created_vault::crash_tests::ChildGuard;
+    use std::{
+        os::unix::process::ExitStatusExt,
+        process::{Command, Stdio},
+    };
+    let (editor, library, _cleanup, group) = fixture();
+    let base = editor.workspace.load().unwrap();
+    let mut child = ChildGuard(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", INTERRUPT_CHILD])
+            .env(INTERRUPT_LIBRARY, library.test_id().unwrap().to_string())
+            .env(INTERRUPT_VAULT, editor.workspace.id().to_string())
+            .env(INTERRUPT_GROUP, group.uuid().to_string())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    assert_eq!(child.wait_bounded().signal(), Some(libc::SIGKILL));
+    assert!(editor.workspace.load().unwrap() == base);
+    assert!(editor.workspace.read_recovery(&base).is_err());
+    let path = editor.workspace.path().join(base.name.to_str().unwrap());
+    assert!(fs::read(path).unwrap() == base.snapshot.bytes);
+    let fresh = CreatedVault::open_store(
+        CreatedStore::in_library(library, editor.workspace.id()).unwrap(),
+        PASSWORD,
+    )
+    .unwrap();
+    assert_eq!(
+        complete(&fresh, group).stage(
+            &fresh,
+            &[Decision::Skip, ADD, Decision::Skip, Decision::Skip],
+            true,
+            || false,
+            || {}
+        ),
+        Ok(1)
+    );
+    assert!(fresh.workspace.read_recovery(&base).is_ok());
+}

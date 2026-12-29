@@ -1,0 +1,115 @@
+name: Commonsafe
+options:
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "17.0"
+settings:
+  base:
+    GENERATE_INFOPLIST_FILE: YES
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: 1
+settingGroups:
+  createdVaultOptIn:
+    configs:
+      Debug:
+        COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY: NO
+        COMMONSAFE_LIBRARY_FLAG_YES: COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(COMMONSAFE_LIBRARY_FLAG_$(COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY))"
+targetTemplates:
+  application:
+    type: application
+    productName: Commonsafe
+    sources:
+      - App
+      - path: ../fixtures/interop.kdbx
+        buildPhase: resources
+      - path: ../fixtures/duplicates.kdbx
+        buildPhase: resources
+      - path: ../fixtures/totp.kdbx
+        buildPhase: resources
+    preBuildScripts:
+      - name: Build Rust vault core
+        script: '"$SRCROOT/scripts/build-core.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        SWIFT_STRICT_CONCURRENCY: complete
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+        PRODUCT_BUNDLE_IDENTIFIER: org.commonsafe.app
+        SWIFT_OBJC_BRIDGING_HEADER: ../include/commonsafe.h
+        OTHER_LDFLAGS: '$(inherited) "$(DERIVED_FILE_DIR)/libcommonsafe_core.a" -framework Security'
+  smoke:
+    type: bundle.ui-testing
+    sources:
+      - path: Tests
+        excludes:
+          - "*Headless.swift"
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.commonsafe.smoke
+targets:
+  CommonsafeMac:
+    templates: [application]
+    platform: macOS
+    settings:
+      groups: [createdVaultOptIn]
+      configs:
+        Debug:
+          COMMONSAFE_LIBRARY_HEADER_NO: ../include/commonsafe.h
+          COMMONSAFE_LIBRARY_HEADER_YES: ../include/commonsafe_synthetic.h
+          SWIFT_OBJC_BRIDGING_HEADER: "$(COMMONSAFE_LIBRARY_HEADER_$(COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY))"
+        Release:
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+          ENABLE_HARDENED_RUNTIME: YES
+    scheme:
+      testTargets: [MacSmoke]
+  CommonsafeSyntheticEditor:
+    templates: [application]
+    platform: macOS
+    productName: CommonsafeSyntheticEditor
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.commonsafe.synthetic-editor
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) COMMONSAFE_SYNTHETIC_EDITOR"
+        SWIFT_OBJC_BRIDGING_HEADER: ../include/commonsafe_synthetic.h
+        COMMONSAFE_SYNTHETIC_EDITOR: YES
+      configs:
+        Release:
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+          ENABLE_HARDENED_RUNTIME: YES
+    scheme: {}
+  CommonsafeMobile:
+    templates: [application]
+    platform: iOS
+    settings:
+      groups: [createdVaultOptIn]
+      configs:
+        Debug:
+          COMMONSAFE_LIBRARY_HEADER_NO: ../include/commonsafe.h
+          COMMONSAFE_LIBRARY_HEADER_YES: ../include/commonsafe_created.h
+          SWIFT_OBJC_BRIDGING_HEADER: "$(COMMONSAFE_LIBRARY_HEADER_$(COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY))"
+          COMMONSAFE_LIBRARY_BUNDLE_NO: org.commonsafe.app
+          COMMONSAFE_LIBRARY_BUNDLE_YES: org.commonsafe.experimental-mobile
+          PRODUCT_BUNDLE_IDENTIFIER: "$(COMMONSAFE_LIBRARY_BUNDLE_$(COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY))"
+      base:
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+    scheme:
+      testTargets: [MobileSmoke]
+  MacSmoke:
+    templates: [smoke]
+    platform: macOS
+    dependencies:
+      - target: CommonsafeMac
+  MobileSmoke:
+    templates: [smoke]
+    platform: iOS
+    settings:
+      groups: [createdVaultOptIn]
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.commonsafe.smoke
+    dependencies:
+      - target: CommonsafeMobile

@@ -1,0 +1,4 @@
+"url","username","password","httpRealm","formActionOrigin","guid","timeCreated","timeLastUsed","timePasswordChanged"
+"https://realm.example.invalid/","fictional realm","0015","Fictional private realm","","{0f1f1234-0000-4000-8000-000000000001}","1700000000123","0",""
+"https://forms.example.invalid/","fictional form","0020","","https://submit.example.invalid","{0f1f1234-0000-4000-8000-000000000002}","0000","1700000000456","1700000000100"
+"https://firefox.example.invalid/","fictional malformed","0020","Fictional realm","https://form.example.invalid","{0f1f1234-0000-4000-8000-000000000002}","0","",""

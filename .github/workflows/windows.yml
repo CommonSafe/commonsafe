@@ -1,0 +1,45 @@
+name: Windows client
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust toolchain
+        run: rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
+      - name: Audit locked Rust dependencies
+        shell: pwsh
+        run: |
+          cargo +1.100.0 install cargo-audit --version 0.22.1 --locked
+          ./ci/audit-lockfile.ps1
+      - name: Configure x64 release
+        run: cmake -S windows -B build/windows -G "Visual Studio 17 2022" -A x64
+      - name: Build native executable
+        run: cmake --build build/windows --config Release
+      - name: Verify fixture unlock and relock
+        run: ctest --test-dir build/windows -C Release --output-on-failure
+      - name: Launch and close the main window
+        run: ./windows/check-launch.ps1 ./build/windows/Release/Commonsafe.exe
+      - name: Hash Windows CI artifacts
+        shell: pwsh
+        run: |
+          Push-Location build/windows/Release
+          Get-FileHash -Algorithm SHA256 -Path Commonsafe.exe,commonsafe_core.dll |
+            ForEach-Object { "$($_.Hash)  $(Split-Path -Leaf $_.Path)" } |
+            Set-Content -Encoding ascii SHA256SUMS.txt
+          Pop-Location
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Commonsafe-windows-x64
+          path: |
+            build/windows/Release/Commonsafe.exe
+            build/windows/Release/commonsafe_core.dll
+            build/windows/Release/SHA256SUMS.txt
+          if-no-files-found: error

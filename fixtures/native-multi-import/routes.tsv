@@ -1,0 +1,7 @@
+Account	URL	User	Password	Notes	Group suggestion	Vault suggestion	Recovery
+Fictional Mail	https://mail.fixture.invalid	0001	000009	"line one
+line two"	Mail	Family	0007
+Fictional Mail duplicate	https://mail.fixture.invalid	0001	different	duplicate	Mail	Family	
+Fictional blocked	https://block.fixture.invalid			blocked	Mail	Family	
+Fictional School	https://school.fixture.invalid	student	 =literal-fixture	café	School	Ryland	0008
+Fictional Router	https://router.fixture.invalid	tester	fictional-router	equipment	Devices	Homelab	0009

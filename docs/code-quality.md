@@ -1,0 +1,23 @@
+# Code quality gates
+
+CommonSafe-owned Rust is checked with the pinned compiler (currently 1.100.0), including tests and examples on macOS:
+
+```sh
+rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+cargo +1.100.0 fmt --all -- --check
+cargo +1.100.0 clippy --locked --all-targets --all-features -- -D warnings
+```
+
+Use `--offline` for Clippy if locked dependencies have already been cached. These commands are required for changes to the Rust core. CI uses both macOS and Windows Rust lint jobs because target-specific code and feature resolution differ; a green macOS job does not imply Windows or iOS-specific code was compiled. Native platform lint gates must be qualified separately.
+
+The core denies implicit unsafe operations in unsafe functions (each operation must be within an explicit unsafe block) and missing safety documentation for public unsafe functions. Document the ownership, pointer validity, lengths, lifetimes and concurrency preconditions of unsafe boundary operations. The ordinary ABI's unsafe functions, their private pointer helpers and core unit tests also deny undocumented unsafe blocks. The audited custom-field, attachment, entry-field and icon modules enforce the same rule across their implementation and tests. Extend this gate as the experimental adapters and remaining tests are individually reviewed; do not silence findings with a broad allow or a fabricated generic safety justification.
+
+Do not lower the warning threshold to land ordinary changes. Fix the source. Any genuinely necessary exception must be narrowly scoped, documented with its rationale and independently reviewed. Lint success is not a security certification: test cancellation, boundaries, lifecycle and error handling, and review new unsafe or secret-handling changes independently. The Windows CMake build enables MSVC `/W4 /WX` for all C++ targets without changing normal exception handling. Resource compiler and third-party Rust code are not subject to these C++ flags. Native Debug and Release tests and separate static analysis remain required.
+
+The Apple application targets require complete Swift strict-concurrency checking and treat compiler warnings as errors. These flags apply to ordinary and experimental app builds; UI test targets require separate qualification. SwiftLint 0.61.0 is currently being hardened in stages. Run `./ci/check-swift-style.sh` to require the currently clean rules listed in the script, including exact notification observer detachment and the test file-length gate. Also run the complete unfiltered audit using `cd apple && swiftlint lint --strict App Tests`. The full audit is not yet clean, and the targeted gate is not a substitute for it. Keep remaining warnings visible and eliminate them through focused refactors; don't rebaseline or disable broad rules.
+
+## Assisted development acceptance
+
+Code from any worker, including an alternate coding model, is an untrusted proposal until an independent review and local gates pass. Use an isolated branch; do not give an experimental worker credentials, live data, publication or production access. For high-risk changes, require focused test-first negative cases, the full regression suite, an independent source review, and platform-specific checks. Apply the lint rules uniformly to all contributors. No worker may add unreviewed dependencies, broad suppressions, weakened tests or altered release gates to obtain a green result. The remaining safety-comment, SwiftLint, static analysis and fuzz/sanitizer work stays an explicit acceptance backlog.
+
+Use the [local candidate review workflow](local-candidate-review.md) for third-party assistant proposals and exact optional-audit comparisons.

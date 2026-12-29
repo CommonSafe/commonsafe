@@ -1,0 +1,376 @@
+use super::*;
+
+use std::{
+    fs,
+    os::unix::{
+        fs::{symlink, PermissionsExt},
+        process::ExitStatusExt,
+    },
+    process::Command,
+    sync::mpsc,
+    thread,
+};
+
+fn edited_fixture(password: &str) -> io::Result<Vec<u8>> {
+    let mut vault = Vault::open(FIXTURE, MASTER).unwrap();
+    let id = vault
+        .entries()
+        .find(|(_, title)| title == "Interop")
+        .unwrap()
+        .0;
+    vault.change_password(id, password).unwrap();
+    Ok(vault.serialize(MASTER).unwrap())
+}
+
+struct TestWorkspace(Workspace);
+
+impl TestWorkspace {
+    fn new() -> Self {
+        Self(Workspace::new().unwrap())
+    }
+}
+
+impl Drop for TestWorkspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.0.path());
+    }
+}
+
+fn filenames(path: &Path, prefix: &str) -> Vec<PathBuf> {
+    fs::read_dir(path)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with(prefix))
+        .collect()
+}
+
+#[test]
+fn saves_and_restores_the_encrypted_backup() {
+    let test = TestWorkspace::new();
+    let workspace = &test.0;
+    let source = workspace.snapshot().unwrap();
+    let candidate = edited_fixture("synthetic-after").unwrap();
+    let backup = workspace.save(&source, &candidate, |_| Ok(())).unwrap();
+    let edited = workspace.snapshot().unwrap();
+    let recovery = workspace.read(&backup).unwrap();
+    assert_eq!(edited.bytes, candidate);
+    assert_eq!(recovery.bytes, FIXTURE);
+    assert_ne!(edited.version.inode, source.version.inode);
+    assert_eq!(
+        fs::metadata(workspace.path()).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    for name in [VAULT, LOCK, &backup] {
+        let metadata = workspace.open_regular(name).unwrap().metadata().unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        assert_eq!(metadata.dev(), source.version.device);
+    }
+
+    let edited_backup = workspace
+        .save(&edited, &recovery.bytes, |_| Ok(()))
+        .unwrap();
+    let restored = workspace.snapshot().unwrap();
+    assert_eq!(restored.bytes, FIXTURE);
+    Vault::open(&restored.bytes, MASTER).unwrap();
+    assert_eq!(workspace.read(&edited_backup).unwrap().bytes, candidate);
+    assert_eq!(workspace.read(&backup).unwrap().bytes, FIXTURE);
+    assert!(filenames(workspace.path(), "pending-").is_empty());
+}
+
+#[test]
+fn rejects_unreadable_stage_before_replacement() {
+    let test = TestWorkspace::new();
+    let workspace = &test.0;
+    let source = workspace.snapshot().unwrap();
+    let mut candidate = edited_fixture("synthetic-after").unwrap();
+    candidate.pop();
+    let failure = workspace.save(&source, &candidate, |_| Ok(())).unwrap_err();
+    assert_eq!(failure.phase, Phase::BeforeReplace);
+    assert_eq!(failure.cause.kind(), io::ErrorKind::InvalidData);
+    assert!(failure.pending.is_none() && failure.backup.is_none());
+    assert_eq!(workspace.snapshot().unwrap(), source);
+    assert!(filenames(workspace.path(), "pending-").is_empty());
+}
+
+#[test]
+fn write_backup_and_rename_failures_keep_the_original() {
+    for (point, errno) in [
+        (Checkpoint::DuringStageWrite, libc::ENOSPC),
+        (Checkpoint::DuringStageWrite, libc::EIO),
+        (Checkpoint::DuringBackupWrite, libc::ENOSPC),
+        (Checkpoint::Rename, libc::EACCES),
+    ] {
+        let test = TestWorkspace::new();
+        let workspace = &test.0;
+        let source = workspace.snapshot().unwrap();
+        let candidate = edited_fixture("synthetic-after").unwrap();
+        let failure = workspace
+            .save(&source, &candidate, |step| {
+                if step == point {
+                    return Err(io::Error::from_raw_os_error(errno));
+                }
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(failure.phase, Phase::BeforeReplace);
+        assert_eq!(failure.cause.raw_os_error(), Some(errno));
+        assert_eq!(workspace.snapshot().unwrap(), source);
+        match failure.pending {
+            Some(name) => assert_eq!(workspace.read(&name).unwrap().bytes, candidate),
+            None => assert!(filenames(workspace.path(), "pending-").is_empty()),
+        }
+        match failure.backup {
+            Some(name) => assert_eq!(workspace.read(&name).unwrap().bytes, FIXTURE),
+            None => assert!(filenames(workspace.path(), "backup-").is_empty()),
+        }
+        assert_eq!(
+            filenames(workspace.path(), "pending-").len(),
+            usize::from(point != Checkpoint::DuringStageWrite)
+        );
+        assert_eq!(
+            filenames(workspace.path(), "backup-").len(),
+            usize::from(point == Checkpoint::Rename)
+        );
+    }
+}
+
+#[test]
+fn final_sync_failure_reports_that_replacement_already_happened() {
+    let test = TestWorkspace::new();
+    let workspace = &test.0;
+    let source = workspace.snapshot().unwrap();
+    let candidate = edited_fixture("synthetic-after").unwrap();
+    let failure = workspace
+        .save(&source, &candidate, |step| {
+            if step == Checkpoint::BeforeFinalSync {
+                return Err(io::Error::from_raw_os_error(libc::EIO));
+            }
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(failure.phase, Phase::AfterReplace);
+    assert!(failure.pending.is_none());
+    assert_eq!(workspace.snapshot().unwrap().bytes, candidate);
+    assert_eq!(
+        workspace.read(&failure.backup.unwrap()).unwrap().bytes,
+        FIXTURE
+    );
+}
+
+#[test]
+fn external_write_after_backup_leaves_both_edits_readable() {
+    let test = TestWorkspace::new();
+    let workspace = &test.0;
+    let source = workspace.snapshot().unwrap();
+    let candidate = edited_fixture("synthetic-after").unwrap();
+    let external = edited_fixture("external-edit").unwrap();
+    let failure = workspace
+        .save(&source, &candidate, |step| {
+            if step == Checkpoint::BeforeReplace {
+                fs::write(workspace.path().join("vault.kdbx"), &external)?;
+            }
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(failure.phase, Phase::Conflict);
+    let disk = workspace.snapshot().unwrap();
+    assert_eq!(disk.bytes, external);
+    assert_eq!(disk.version.inode, source.version.inode);
+    assert_eq!(
+        workspace.read(&failure.pending.unwrap()).unwrap().bytes,
+        candidate
+    );
+    assert_eq!(
+        workspace.read(&failure.backup.unwrap()).unwrap().bytes,
+        FIXTURE
+    );
+    Vault::open(&disk.bytes, MASTER).unwrap();
+}
+
+#[test]
+fn identical_bytes_at_a_new_inode_are_a_conflict() {
+    let test = TestWorkspace::new();
+    let workspace = &test.0;
+    let source = workspace.snapshot().unwrap();
+    let candidate = edited_fixture("synthetic-after").unwrap();
+    workspace
+        .create_checked(c"external.kdbx", FIXTURE, || Ok(()))
+        .unwrap();
+    workspace.replace(c"external.kdbx", VAULT).unwrap();
+    let failure = workspace.save(&source, &candidate, |_| Ok(())).unwrap_err();
+    assert_eq!(failure.phase, Phase::Conflict);
+    let disk = workspace.snapshot().unwrap();
+    assert_eq!(disk.bytes, source.bytes);
+    assert_ne!(disk.version.inode, source.version.inode);
+    assert_eq!(
+        workspace.read(&failure.pending.unwrap()).unwrap().bytes,
+        candidate
+    );
+}
+
+#[test]
+fn cooperating_concurrent_saves_cannot_commit_the_same_snapshot() {
+    let test = TestWorkspace::new();
+    let workspace = &test.0;
+    let source = workspace.snapshot().unwrap();
+    let first = edited_fixture("first-edit").unwrap();
+    let second = edited_fixture("second-edit").unwrap();
+
+    thread::scope(|threads| {
+        let (holding, held) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let first_save = threads.spawn(|| {
+            workspace.save(&source, &first, {
+                move |step| {
+                    if step == Checkpoint::Locked {
+                        holding.send(()).unwrap();
+                        resume.recv().unwrap();
+                    }
+                    Ok(())
+                }
+            })
+        });
+        held.recv().unwrap();
+        let contender = workspace.open_regular(LOCK).unwrap();
+        let lock_attempt =
+            // SAFETY: contender owns a live separate lock fd during this nonblocking probe; libc
+            // does not assume ownership.
+            check(unsafe { libc::flock(contender.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) });
+        drop(contender);
+        let second_save = threads.spawn(|| workspace.save(&source, &second, |_| Ok(())));
+        release.send(()).unwrap();
+
+        assert_eq!(lock_attempt.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert!(first_save.join().unwrap().is_ok());
+        let failure = second_save.join().unwrap().unwrap_err();
+        assert_eq!(failure.phase, Phase::Conflict);
+        assert_eq!(workspace.snapshot().unwrap().bytes, first);
+        assert_eq!(
+            workspace.read(&failure.pending.unwrap()).unwrap().bytes,
+            second
+        );
+    });
+}
+
+#[test]
+fn rejects_traversal_symlinks_and_hard_links() {
+    let test = TestWorkspace::new();
+    let workspace = &test.0;
+    assert_eq!(
+        workspace.create(c"../escape.kdbx").unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        workspace.create(c"/escape.kdbx").unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+
+    let path = workspace.path();
+    let original = path.join("vault.kdbx");
+    let other = path.join("moved.kdbx");
+    let source = workspace.snapshot().unwrap();
+    fs::rename(&original, &other).unwrap();
+    symlink(&other, &original).unwrap();
+
+    // Exclusive creation must not overwrite or remove the symlink or its target.
+    assert!(workspace.create_checked(VAULT, FIXTURE, || Ok(())).is_err());
+    let candidate = edited_fixture("synthetic-after").unwrap();
+    let failure = workspace.save(&source, &candidate, |_| Ok(())).unwrap_err();
+    assert_eq!(failure.phase, Phase::Conflict);
+    assert!(fs::symlink_metadata(&original).unwrap().is_symlink());
+    assert_eq!(fs::read(&other).unwrap(), FIXTURE);
+    assert_eq!(
+        workspace.read(&failure.pending.unwrap()).unwrap().bytes,
+        candidate
+    );
+
+    fs::remove_file(&original).unwrap();
+    fs::hard_link(&other, &original).unwrap();
+    assert!(workspace.snapshot().is_err());
+    assert_eq!(fs::read(&other).unwrap(), FIXTURE);
+}
+
+#[test]
+fn process_exits_before_replace_with_source_backup_and_pending_edit() {
+    const CHILD: &str = "COMMONSAFE_SYNTHETIC_INTERRUPT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let test = TestWorkspace::new();
+        let workspace = &test.0;
+        let source = workspace.snapshot().unwrap();
+        let candidate = edited_fixture("crash-edit").unwrap();
+        let _ = workspace.save(&source, &candidate, |step| {
+            if step == Checkpoint::BeforeReplace {
+                println!("WORKSPACE={}", workspace.path().display());
+                io::stdout().flush().unwrap();
+                // Kill the child before any Rust or libc cleanup can run.
+                // SAFETY: The test-only subprocess uses its own process ID and a valid signal
+                // number; these syscalls dereference no user pointers. The parent fixture is
+                // separate.
+                check(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) })?;
+                // Delivery can lag the syscall return. Never proceed to rename.
+                loop {
+                    thread::park();
+                }
+            }
+            Ok(())
+        });
+        panic!("interruption checkpoint was not reached");
+    }
+
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "atomic_save::tests::process_exits_before_replace_with_source_backup_and_pending_edit",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.signal(), Some(libc::SIGKILL), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let path = PathBuf::from(
+        stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("WORKSPACE="))
+            .unwrap(),
+    );
+    let dir = File::open(&path).unwrap();
+    let test = TestWorkspace(Workspace { path, dir });
+    let workspace = &test.0;
+    let source = workspace.snapshot().unwrap();
+    assert_eq!(source.bytes, FIXTURE);
+    let [backup] = filenames(workspace.path(), "backup-").try_into().unwrap();
+    let [pending] = filenames(workspace.path(), "pending-").try_into().unwrap();
+    assert_eq!(fs::read(backup).unwrap(), FIXTURE);
+    let pending_bytes = fs::read(pending).unwrap();
+    assert_ne!(pending_bytes, FIXTURE);
+    Vault::open(&pending_bytes, MASTER).unwrap();
+
+    // The process exit released the advisory lock without any cleanup handler.
+    workspace.save(&source, &pending_bytes, |_| Ok(())).unwrap();
+    assert_eq!(workspace.snapshot().unwrap().bytes, pending_bytes);
+}
+
+#[test]
+fn created_snapshot_publication_refuses_a_collision_and_preserves_previous_bytes() {
+    let workspace = TestWorkspace(Workspace::empty().unwrap());
+    let target = c"previous.kdbx";
+    let previous = edited_fixture("synthetic-previous").unwrap();
+    let candidate = edited_fixture("synthetic-next").unwrap();
+    workspace
+        .0
+        .write_record(
+            &previous,
+            || Ok(()),
+            |staged, _| workspace.0.publish_new(staged, target),
+        )
+        .unwrap();
+    let collision = workspace.0.write_record(
+        &candidate,
+        || Ok(()),
+        |staged, _| workspace.0.publish_new(staged, target),
+    );
+    assert_eq!(collision.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(workspace.0.read(target).unwrap().bytes, previous);
+    assert!(filenames(workspace.0.path(), "sync-stage-").is_empty());
+}

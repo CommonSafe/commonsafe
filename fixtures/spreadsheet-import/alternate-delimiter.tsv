@@ -1,0 +1,5 @@
+Account Name	Website	Login	Secret	Notes	Group	Vault	Recovery Code	Other Info
+Fixture Mail	https://mail.example.invalid	demo@example.invalid	"  fixture,""quoted""👩‍💻  "	"line one
+line two, ""quoted"""	Mail	Family	000018	preserve exact whitespace
+Fixture Bank	https://bank.example.invalid	000123	00043820	numeric-looking text	Finance	Family	009900	all values text
+Fixture Router	https://router.example.invalid:8443	fixture-admin	=literal-password-000	literal formula-like string	Infrastructure	Homelab		never evaluate

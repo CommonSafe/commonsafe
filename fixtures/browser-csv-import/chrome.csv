@@ -1,0 +1,6 @@
+﻿"name","url","username","password","note"
+"Fictional Café","https://chrome.example.invalid/login","0007"," =0007 ","First, line
+第二行 ""quoted"""
+"Fictional Android","android://AbCdEf_12-34==@invalid.example.fixture/"," app fixture ","0091",""
+"Fictional same account","HTTPS://CHROME.EXAMPLE.INVALID:443/other","0007","0019","Separate choice"
+"Fictional unsafe","javascript:example","unused","0000",""

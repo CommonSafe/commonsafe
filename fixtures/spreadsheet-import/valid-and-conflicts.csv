@@ -1,0 +1,13 @@
+﻿Account Name,Website,Login,Secret,Notes,Group,Vault,Recovery Code,Other Info
+Fixture Mail,https://mail.example.invalid,demo@example.invalid,"  fixture,""quoted""👩‍💻  ","line one
+line two, ""quoted""",Mail,Family,000018,preserve exact whitespace
+Fixture Bank,https://bank.example.invalid,000123,00043820,numeric-looking text,Finance,Family,009900,all values text
+Fixture Router,https://router.example.invalid:8443,fixture-admin,=literal-password-000,literal formula-like string,Infrastructure,Homelab,,never evaluate
+Fixture Empty,https://empty.example.invalid,,,,Other,Family,,missing or empty explicit review
+Fixture School,https://school.example.invalid,fixture-child,fake-pass-xyz,Unicode: café 日本語,School,Ryland,010101,emoji 🧪
+Fixture Mail,https://mail.example.invalid,demo@example.invalid,different-fixture-password,conflict not overwrite,Mail,Family,,same host and login
+Fixture Mail,https://mail.example.invalid,demo@example.invalid,"  fixture,""quoted""👩‍💻  ","line one
+line two, ""quoted""",Mail,Family,000018,preserve exact whitespace
+Fixture Mail,https://mail.example.invalid,other@example.invalid,fake-other-login,separate account,Mail,Family,,
+Fixture Router,https://router.example.invalid:443,fixture-admin,fixture-different-port,do not merge by title only,Infrastructure,Homelab,,
+Fixture Cross Vault,https://mail.example.invalid,demo@example.invalid,fake-second-vault,same host/login as another vault does not imply shared access,Mail,Ryland,,

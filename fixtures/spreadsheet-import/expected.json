@@ -1,0 +1,158 @@
+{
+  "fixture_only": true,
+  "source_rows": 10,
+  "mapping": {
+    "Account Name": "title",
+    "Website": "url",
+    "Login": "username",
+    "Secret": "password",
+    "Notes": "notes",
+    "Group": "group",
+    "Vault": "destination_vault",
+    "Recovery Code": "protected_custom:Recovery Code",
+    "Other Info": "unprotected_custom:Other Info"
+  },
+  "records_exact": [
+    [
+      "Fixture Mail",
+      "https://mail.example.invalid",
+      "demo@example.invalid",
+      "  fixture,\"quoted\"👩‍💻  ",
+      "line one\r\nline two, \"quoted\"",
+      "Mail",
+      "Family",
+      "000018",
+      "preserve exact whitespace"
+    ],
+    [
+      "Fixture Bank",
+      "https://bank.example.invalid",
+      "000123",
+      "00043820",
+      "numeric-looking text",
+      "Finance",
+      "Family",
+      "009900",
+      "all values text"
+    ],
+    [
+      "Fixture Router",
+      "https://router.example.invalid:8443",
+      "fixture-admin",
+      "=literal-password-000",
+      "literal formula-like string",
+      "Infrastructure",
+      "Homelab",
+      "",
+      "never evaluate"
+    ],
+    [
+      "Fixture Empty",
+      "https://empty.example.invalid",
+      "",
+      "",
+      "",
+      "Other",
+      "Family",
+      "",
+      "missing or empty explicit review"
+    ],
+    [
+      "Fixture School",
+      "https://school.example.invalid",
+      "fixture-child",
+      "fake-pass-xyz",
+      "Unicode: café 日本語",
+      "School",
+      "Ryland",
+      "010101",
+      "emoji 🧪"
+    ],
+    [
+      "Fixture Mail",
+      "https://mail.example.invalid",
+      "demo@example.invalid",
+      "different-fixture-password",
+      "conflict not overwrite",
+      "Mail",
+      "Family",
+      "",
+      "same host and login"
+    ],
+    [
+      "Fixture Mail",
+      "https://mail.example.invalid",
+      "demo@example.invalid",
+      "  fixture,\"quoted\"👩‍💻  ",
+      "line one\r\nline two, \"quoted\"",
+      "Mail",
+      "Family",
+      "000018",
+      "preserve exact whitespace"
+    ],
+    [
+      "Fixture Mail",
+      "https://mail.example.invalid",
+      "other@example.invalid",
+      "fake-other-login",
+      "separate account",
+      "Mail",
+      "Family",
+      "",
+      ""
+    ],
+    [
+      "Fixture Router",
+      "https://router.example.invalid:443",
+      "fixture-admin",
+      "fixture-different-port",
+      "do not merge by title only",
+      "Infrastructure",
+      "Homelab",
+      "",
+      ""
+    ],
+    [
+      "Fixture Cross Vault",
+      "https://mail.example.invalid",
+      "demo@example.invalid",
+      "fake-second-vault",
+      "same host/login as another vault does not imply shared access",
+      "Mail",
+      "Ryland",
+      "",
+      ""
+    ]
+  ],
+  "duplicate_groups_one_based": [
+    [
+      1,
+      6,
+      7
+    ]
+  ],
+  "distinct_rows_even_same_host_or_title": [
+    8,
+    9,
+    10
+  ],
+  "review_rows_one_based": [
+    4,
+    6,
+    7
+  ],
+  "xlsx_extra_review": "fixture formula cache vs actual formula; numeric 123 with six-digit display 000123; no execution/coercion",
+  "negative_cases": {
+    "duplicate-headers.csv": "ask disambiguation",
+    "nonrectangular.csv": "record missing cells, do not shift columns; review short row",
+    "malformed-unclosed-quote.csv": "reject before writes"
+  },
+  "hashes": {
+    "alternate-delimiter.tsv": "01ccbad28004a8c55f49de6a29928e2f9cc4e2653de083ba3fab5814933c73d5",
+    "duplicate-headers.csv": "54249e7a6bb3275f080523c477678183384cff4276b807fc8ca0588be0237933",
+    "malformed-unclosed-quote.csv": "b5eb102a2ba8a6c9edb505e01ba6230467ba2e28ba861b7d07103a589c702877",
+    "nonrectangular.csv": "ac16f92e10bbd85b6d30f2e9737a6350043add02348793f5e2eda8fdc095a8f4",
+    "synthetic-multitab.xlsx": "67cd8037108f7daf2e8fbc7907084841491f1b481b0e8debe666548bd0248270",
+    "valid-and-conflicts.csv": "c76e5412c800652e27f9f95f77a71732c470a02436157a6e3f06a1294ec2a55b"
+  }
+}

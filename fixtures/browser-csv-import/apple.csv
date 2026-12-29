@@ -1,0 +1,5 @@
+"Title","Url","Username","Password","Notes","OTPAuth"
+"Fictional Apple","https://apple.example.invalid/","0003","  leading  ","Ligne 1
+行 2","otpauth://totp/Fictional?secret=JBSWY3DPEHPK3PXP"
+"Fictional unsupported","https://apple.example.invalid/","0004","0123","","otpauth://hotp/Fictional?secret=JBSWY3DPEHPK3PXP&counter=1"
+"Fictional no OTP","https://apple.example.invalid/","0005","0009","",""

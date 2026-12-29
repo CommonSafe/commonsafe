@@ -1,0 +1,395 @@
+use super::{
+    sync_adapter::{binding, observe, saved_bytes, stage},
+    *,
+};
+use crate::{
+    sync::{journal::Journal, State},
+    with_session, EntryField, Vault,
+};
+use keepass::db::{EntryId, EntryRef};
+
+type ReviewVisitor = extern "C" fn(*mut c_void, u32, *const u8, usize);
+
+#[repr(u32)]
+enum Change {
+    CurrentOnly = 1,
+    ComparisonOnly,
+    Identical,
+    DifferentEdits,
+    DeletedInCurrent,
+    DeletedInComparison,
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn pair<'a>(
+    current: &'a SyntheticEditor,
+    comparison: &'a SyntheticEditor,
+) -> io::Result<(&'a [u8], &'a [u8])> {
+    if std::ptr::eq(current, comparison)
+        || current.fixture != comparison.fixture
+        || current.session != 0
+        || comparison.session != 0
+    {
+        return Err(invalid("review requires two locked saved copies"));
+    }
+    Ok((saved_bytes(current)?, saved_bytes(comparison)?))
+}
+
+fn entry_changed(left: Option<&EntryRef<'_>>, right: Option<&EntryRef<'_>>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => **left != **right || left.parent().id() != right.parent().id(),
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+fn open(bytes: &[u8]) -> io::Result<Vault> {
+    Vault::open(bytes, MASTER).map_err(|_| invalid("invalid saved copy"))
+}
+
+fn replay_fields(target: &mut Vault, source: &EntryRef<'_>) -> io::Result<()> {
+    for field in [
+        EntryField::Title,
+        EntryField::Username,
+        EntryField::Url,
+        EntryField::Password,
+    ] {
+        let key = field.key();
+        let id = source.id();
+        let old = target
+            .db
+            .entry(id)
+            .ok_or_else(|| invalid("missing base entry"))?;
+        if old.fields.get(key) == source.fields.get(key) {
+            continue;
+        }
+        let value = source
+            .get(key)
+            .ok_or_else(|| invalid("field removal requires review"))?;
+        target
+            .edit_entry(id, field, value)
+            .map_err(|_| invalid("edit is outside the synthetic writer"))?;
+    }
+    Ok(())
+}
+
+fn merge_disjoint(fixture: SyntheticFixture, here: &[u8], other: &[u8]) -> io::Result<Vec<u8>> {
+    let base = open(fixture.bytes())?;
+    let here = open(here)?;
+    let other = open(other)?;
+    let mut merged = open(fixture.bytes())?;
+    let mut replayed_other = open(fixture.bytes())?;
+    let mut other_changes = Vec::new();
+
+    for entry in base.db.iter_all_entries() {
+        let id = entry.id();
+        let here = here
+            .db
+            .entry(id)
+            .ok_or_else(|| invalid("deletion requires review"))?;
+        let other = other
+            .db
+            .entry(id)
+            .ok_or_else(|| invalid("deletion requires review"))?;
+        match (
+            entry_changed(Some(&entry), Some(&here)),
+            entry_changed(Some(&entry), Some(&other)),
+        ) {
+            (true, true) => return Err(invalid("same-entry changes require review")),
+            (true, false) => replay_fields(&mut merged, &here)?,
+            (false, true) => {
+                replay_fields(&mut replayed_other, &other)?;
+                other_changes.push(other);
+            }
+            (false, false) => {}
+        }
+    }
+
+    // A branch must be explainable entirely by replaying the existing editor.
+    // The model comparison includes group layout, metadata, attachments, history
+    // and tombstones. File provenance is separately checked by the caller.
+    if merged.db != here.db || replayed_other.db != other.db {
+        return Err(invalid(
+            "changes outside supported entry fields require review",
+        ));
+    }
+    for change in other_changes {
+        replay_fields(&mut merged, &change)?;
+    }
+    let bytes = merged
+        .save_snapshot()
+        .map_err(|_| invalid("could not serialize merged copy"))?;
+    let reopened = open(&bytes)?;
+    if reopened.db != merged.db || reopened.write_key().is_some() {
+        return Err(invalid(
+            "merged candidate did not reopen with matching contents",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn compare(
+    fixture: SyntheticFixture,
+    current: &[u8],
+    other: &[u8],
+) -> io::Result<Vec<(Change, String)>> {
+    let base = open(fixture.bytes())?;
+    let current = open(current)?;
+    let other = open(other)?;
+    let mut entries = [&base, &current, &other]
+        .into_iter()
+        .flat_map(|vault| vault.db.iter_all_entries().map(|entry| entry.id()))
+        .collect::<Vec<_>>();
+    entries.sort_unstable_by_key(|id| id.uuid());
+    entries.dedup();
+
+    let mut changes = Vec::new();
+    for id in entries {
+        let ancestor = base.db.entry(id);
+        let here = current.db.entry(id);
+        let there = other.db.entry(id);
+        let title = ancestor
+            .as_ref()
+            .or(here.as_ref())
+            .or(there.as_ref())
+            .and_then(|entry| entry.get_title())
+            .unwrap_or("(Untitled)");
+        let current_changed = entry_changed(ancestor.as_ref(), here.as_ref());
+        let other_changed = entry_changed(ancestor.as_ref(), there.as_ref());
+        let change = match (current_changed, other_changed) {
+            (false, false) => continue,
+            (true, false) => Change::CurrentOnly,
+            (false, true) => Change::ComparisonOnly,
+            (true, true) if !entry_changed(here.as_ref(), there.as_ref()) => Change::Identical,
+            (true, true) if here.is_none() => Change::DeletedInCurrent,
+            (true, true) if there.is_none() => Change::DeletedInComparison,
+            (true, true) => Change::DifferentEdits,
+        };
+        changes.push((change, title.to_owned()));
+    }
+    Ok(changes)
+}
+
+#[no_mangle]
+#[deny(clippy::undocumented_unsafe_blocks)]
+/// # Safety
+/// Editor is exclusively borrowed for the full call. The non-null id points to 16 initialized
+/// immutable bytes separate from mutable editor/session state.
+pub unsafe extern "C" fn commonsafe_synthetic_delete_entry(
+    editor: &mut SyntheticEditor,
+    id: *const u8,
+) -> i32 {
+    if id.is_null() || !matches!(editor.contents, Contents::Fixture(_)) {
+        return 1;
+    }
+    // SAFETY: The null check precedes the read; caller supplies 16 initialized UUID bytes
+    // (alignment one).
+    let id = EntryId::from_uuid(uuid::Uuid::from_bytes(unsafe {
+        id.cast::<[u8; 16]>().read()
+    }));
+    with_session(editor.session, |vault| {
+        vault.write_key()?;
+        vault.db.entry_mut(id)?.track_changes().remove();
+        Some(())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn commonsafe_synthetic_sync_compare(
+    current: &SyntheticEditor,
+    comparison: &SyntheticEditor,
+    context: *mut c_void,
+    visit: Option<ReviewVisitor>,
+) -> i32 {
+    let Some(visit) = visit else { return 1 };
+    let Ok((here, other)) = pair(current, comparison) else {
+        return 1;
+    };
+    let result = (|| {
+        let changes = compare(current.fixture, here, other)?;
+        stage(current)?;
+        stage(comparison)?;
+        if observe(current, comparison)? != State::Conflict {
+            return Err(invalid("comparison candidate was not retained"));
+        }
+        Ok(changes)
+    })();
+    let Ok(changes) = result else { return 1 };
+    for (change, title) in changes {
+        visit(context, change as u32, title.as_ptr(), title.len());
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn commonsafe_synthetic_sync_recover(
+    current: &SyntheticEditor,
+    comparison: &SyntheticEditor,
+    choice: u32,
+) -> *mut SyntheticEditor {
+    let result = (|| {
+        let (here, other) = pair(current, comparison)?;
+        let record = Journal::new(&current.workspace).load(binding(current.fixture))?;
+        if record.pending.candidate.bytes != here
+            || !record.peers.iter().any(|peer| peer.bytes == other)
+        {
+            return Err(invalid("reviewed pair is not retained"));
+        }
+        let bytes = match choice {
+            1 => here.to_vec(),
+            2 => other.to_vec(),
+            3 => merge_disjoint(current.fixture, here, other)?,
+            _ => return Err(invalid("a saved copy must be selected")),
+        };
+        let mut recovered = SyntheticEditor::from_fixture(current.fixture)?;
+        let Contents::Fixture(base) = &recovered.contents else {
+            return Err(invalid("recovery fixture unavailable"));
+        };
+        let (backup, name) = recovered
+            .workspace
+            .save_independent(base, &bytes, |_| Ok(()))
+            .map_err(|failure| failure.cause)?;
+        recovered.backup = backup.into_string().ok();
+        recovered.contents = Contents::Saved { bytes, name };
+        Ok(recovered)
+    })();
+    result.map_or(std::ptr::null_mut(), |editor| {
+        Box::into_raw(Box::new(editor))
+    })
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    fn entries(fixture: SyntheticFixture) -> Vec<EntryId> {
+        let vault = open(fixture.bytes()).unwrap();
+        let mut entries: Vec<_> = vault
+            .db
+            .iter_all_entries()
+            .map(|entry| entry.id())
+            .collect();
+        entries.sort_unstable_by_key(|id| id.uuid());
+        entries
+    }
+
+    fn saved(fixture: SyntheticFixture, update: impl FnOnce(&mut Vault)) -> Vec<u8> {
+        let mut source = open(fixture.bytes()).unwrap();
+        update(&mut source);
+        source.save_snapshot().unwrap()
+    }
+
+    #[test]
+    fn merge_refuses_non_editor_changes_even_on_the_other_entry() {
+        let fixture = SyntheticFixture::Duplicates;
+        let ids = entries(fixture);
+        let here = saved(fixture, |vault| {
+            vault.change_password(ids[0], "changed-first").unwrap();
+        });
+
+        let metadata = saved(fixture, |vault| {
+            vault.db.meta.database_name = Some("unexpected change".to_owned());
+            vault.change_password(ids[1], "changed-second").unwrap();
+        });
+        let group = saved(fixture, |vault| {
+            vault.db.root_mut().name = "unexpected group change".to_owned();
+            vault.change_password(ids[1], "changed-second").unwrap();
+        });
+        let history = saved(fixture, |vault| {
+            vault.db.entry_mut(ids[1]).unwrap().edit_tracking(|entry| {
+                entry.set_protected(keepass::db::fields::PASSWORD, "changed-with-history");
+            });
+        });
+        let attachment = saved(fixture, |vault| {
+            vault.db.entry_mut(ids[1]).unwrap().add_attachment(
+                "extra.txt",
+                keepass::db::Value::unprotected(b"synthetic bytes".to_vec()),
+            );
+        });
+        let addition = saved(fixture, |vault| {
+            vault
+                .db
+                .root_mut()
+                .add_entry()
+                .set_unprotected(keepass::db::fields::TITLE, "new entry");
+        });
+        for other in [metadata, group, history, attachment, addition] {
+            assert!(merge_disjoint(fixture, &here, &other).is_err());
+        }
+    }
+
+    #[test]
+    fn merge_reopen_preserves_fixture_history_and_attachment() {
+        let fixture = SyntheticFixture::Interop;
+        let id = entries(fixture)[0];
+        let edited = saved(fixture, |vault| {
+            vault.change_password(id, "combined").unwrap()
+        });
+        let bytes = merge_disjoint(fixture, &edited, fixture.bytes()).unwrap();
+        let merged = open(&bytes).unwrap();
+        assert!(merged.db == open(&edited).unwrap().db);
+        let entry = merged.db.entry(id).unwrap();
+        assert_eq!(entry.get_password(), Some("combined"));
+        let history = entry.history.as_ref().unwrap().get_entries();
+        assert_eq!(history[0].get_password(), Some("synthetic-history"));
+        let (name, attachment) = entry.attachments_named().next().unwrap();
+        assert_eq!(name, "sample.txt");
+        assert_eq!(attachment.data.get().as_slice(), b"Synthetic attachment");
+        assert!(merged.write_key().is_none());
+    }
+
+    #[test]
+    fn causal_opaque_same_entry_changes_require_explicit_copy_selection() {
+        let fixture = SyntheticFixture::Interop;
+        let id = entries(fixture)[0];
+        let key = "KPEX_PASSKEY_FICTIONAL_MARKER";
+        let here = saved(fixture, |vault| {
+            let mut entry = vault.db.entry_mut(id).unwrap();
+            entry.set_protected(key, "fictional opaque marker A");
+        });
+        let other = saved(fixture, |vault| {
+            let mut entry = vault.db.entry_mut(id).unwrap();
+            entry.set_protected(key, "fictional opaque marker B");
+        });
+        for (left, right, marker) in [
+            (&here, &other, "fictional opaque marker A"),
+            (&other, &here, "fictional opaque marker B"),
+        ] {
+            let rows = compare(fixture, left, right).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert!(matches!(rows[0].0, Change::DifferentEdits));
+            assert_eq!(rows[0].1, "Interop");
+            assert!(merge_disjoint(fixture, left, right).is_err());
+            let reopened = open(left).unwrap();
+            let entry = reopened.db.entry(id).unwrap();
+            assert_eq!(entry.get(key), Some(marker));
+            assert!(matches!(
+                entry.fields.get(key),
+                Some(keepass::db::Value::Protected(_))
+            ));
+            assert!(reopened.write_key().is_none());
+        }
+    }
+
+    #[test]
+    fn merge_refuses_same_entry_changes_and_deletion_without_timestamps() {
+        let fixture = SyntheticFixture::Duplicates;
+        let id = entries(fixture)[0];
+        let here = saved(fixture, |vault| {
+            vault.change_password(id, "changed-here").unwrap()
+        });
+        let other = saved(fixture, |vault| {
+            vault
+                .edit_entry(id, EntryField::Username, "changed-other-field")
+                .unwrap();
+        });
+        let deleted = saved(fixture, |vault| {
+            vault.db.entry_mut(id).unwrap().track_changes().remove()
+        });
+        assert!(merge_disjoint(fixture, &here, &other).is_err());
+        assert!(merge_disjoint(fixture, &here, &deleted).is_err());
+    }
+}

@@ -1,0 +1,4 @@
+Account Name,Website,Login,Secret,Notes,Group,Vault,Recovery Code,Other Info
+Fixture Mail,https://mail.example.invalid,demo@example.invalid,"  fixture,""quoted""👩‍💻  ","line one
+line two, ""quoted""",Mail,Family,000018,preserve exact whitespace
+Fixture short,https://short.example.invalid

@@ -1,0 +1,367 @@
+use super::*;
+use crate::created_model::entry_merge::tests::{choices, seed};
+use keepass::db::fields;
+use std::{fs, path::PathBuf};
+
+const PASSWORD: &str = "Synthetic merge foundation test only";
+
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn workspace(count: usize) -> (CreatedVault, Scratch, Vec<EntryId>) {
+    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+    let scratch = Scratch(editor.workspace.path().to_owned());
+    let ids = with_session_result(editor.session(), |vault| Some(seed(vault, count))).unwrap();
+    editor.save().unwrap();
+    (editor, scratch, ids)
+}
+
+#[test]
+fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() {
+    let (editor, _scratch, ids) = workspace(3);
+    let base = editor.workspace.load().unwrap();
+    let source = Vault::open(&base.snapshot.bytes, PASSWORD).unwrap();
+    let planned = MergeReview::bind(&editor, &ids, ids[0]).unwrap();
+    assert!(planned.stage(&editor, choices(&ids), || false).is_some());
+    let (record, offset) = editor.workspace.read_recovery(&base).unwrap();
+    let saved = &record.bytes[offset..];
+    assert!(Vault::open(saved, "Fictional wrong merge password").is_err());
+    let candidate = Vault::open(saved, PASSWORD).unwrap();
+    assert!(candidate.write_key().is_none() && candidate.db.config == source.db.config);
+    let survivor = candidate.db.entry(ids[0]).unwrap();
+    assert_eq!(survivor.get_username(), Some("fictional username B"));
+    assert_eq!(survivor.get_password(), Some("fictional password B"));
+    assert_eq!(
+        survivor.get_raw_otp_value(),
+        source.db.entry(ids[1]).unwrap().get_raw_otp_value()
+    );
+    assert!(survivor.fields["Reference"].is_protected());
+    assert!(survivor.fields[fields::NOTES].is_protected());
+    assert_eq!(survivor.get(fields::NOTES), choices(&ids).notes);
+    assert_eq!(survivor.get("Other field"), Some("plain metadata"));
+    assert!(survivor.tags.contains(&"Favorite".to_owned()));
+    assert_eq!(survivor.tags.len(), 4);
+    for (name, bytes, protected) in [
+        ("receipt.txt", &[5, 0, 1][..], true),
+        ("receipt.txt (2)", &[4, 4][..], false),
+        ("receipt.txt (3)", &[5, 0, 2][..], false),
+    ] {
+        let data = &survivor.attachment_by_name(name).unwrap().data;
+        assert!(data.get().as_slice() == bytes && data.is_protected() == protected);
+    }
+    assert_eq!(
+        survivor.historical(0).unwrap().get_password(),
+        Some("fictional password A")
+    );
+    for id in &ids[1..] {
+        let old = source.db.entry(*id).unwrap();
+        let recycled = candidate.db.entry(*id).unwrap();
+        assert!(!crate::group_is_live(&candidate.db, recycled.parent_id()));
+        assert_eq!(recycled.previous_parent_id(), Some(old.parent_id()));
+        assert!(old.fields == recycled.fields);
+    }
+    assert!(candidate.db.validate_kdbx4_attachment_graph().is_some());
+    assert!(editor.workspace.load().unwrap() == base);
+    assert!(
+        fs::read(editor.workspace.path().join(base.name.to_str().unwrap())).unwrap()
+            == base.snapshot.bytes
+    );
+
+    if let Some(python) = std::env::var_os("COMMONSAFE_MERGE_FIXTURE_PYTHON") {
+        use std::{
+            io::Write,
+            process::{Command, Stdio},
+        };
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/compatibility-rich/check_entry_merge.py");
+        let mut child = Command::new(python)
+            .arg(script)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        for bytes in [base.snapshot.bytes.as_slice(), saved] {
+            input
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_le_bytes())
+                .unwrap();
+            input.write_all(bytes).unwrap();
+        }
+        drop(input);
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn merge_candidate_refuses_stale_locked_cross_workspace_and_cancelled_reviews() {
+    let (mut editor, _scratch, ids) = workspace(2);
+    let (other, _other, _) = workspace(2);
+    let base = editor.workspace.load().unwrap();
+    let review = MergeReview::bind(&editor, &ids, ids[0]).unwrap();
+    assert!(review.stage(&other, choices(&ids), || false).is_none());
+    assert!(review.stage(&editor, choices(&ids), || true).is_none());
+    assert!(review
+        .stage(&editor, Choices::default(), || false)
+        .is_none());
+    assert_eq!(editor.add("Uncommitted fixture change"), 0);
+    assert!(review.stage(&editor, choices(&ids), || false).is_none());
+    assert!(editor.workspace.read_recovery(&base).is_err());
+    editor.lock();
+    assert!(review.stage(&editor, choices(&ids), || false).is_none());
+    assert_ne!(editor.reopen_read_only(PASSWORD), 0);
+    assert!(MergeReview::bind(&editor, &ids, ids[0]).is_none());
+    editor.lock();
+    assert_ne!(editor.resume_editing(PASSWORD), 0);
+    assert!(review.stage(&editor, choices(&ids), || false).is_none());
+    let stale = MergeReview::bind(&editor, &ids, ids[0]).unwrap();
+    let mut competitor = CreatedVault::open_owned(editor.workspace.id(), PASSWORD).unwrap();
+    assert_eq!(competitor.add("Competing committed entry"), 0);
+    competitor.save().unwrap();
+    assert!(stale.stage(&editor, choices(&ids), || false).is_none());
+    assert!(
+        fs::read(editor.workspace.path().join(base.name.to_str().unwrap())).unwrap()
+            == base.snapshot.bytes
+    );
+    assert!(competitor
+        .workspace
+        .read_recovery(competitor.latest.as_ref().unwrap())
+        .is_err());
+}
+
+#[test]
+fn merge_candidate_seals_two_and_eight_explicit_entries() {
+    for count in [2, 8] {
+        let (editor, _scratch, ids) = workspace(count);
+        let base = editor.workspace.load().unwrap();
+        let review = MergeReview::bind(&editor, &ids, ids[0]).unwrap();
+        assert!(review.stage(&editor, choices(&ids), || false).is_some());
+        let (record, offset) = editor.workspace.read_recovery(&base).unwrap();
+        let reopened = Vault::open(&record.bytes[offset..], PASSWORD).unwrap();
+        let live: Vec<_> = reopened.entries().map(|(id, _)| id).collect();
+        assert_eq!(live, [ids[0]]);
+        assert_eq!(reopened.db.iter_all_entries().count(), count);
+        assert!(editor.workspace.load().unwrap() == base);
+    }
+}
+
+#[test]
+fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() {
+    let library = std::sync::Arc::new(CreatedLibrary::new_test().unwrap());
+    let _scratch = Scratch(PathBuf::from(format!(
+        "/private/tmp/commonsafe-library-test.{}",
+        library.test_id().unwrap()
+    )));
+    let mut editor = CreatedVault::new_with(
+        || CreatedStore::initialize_in_library(library.clone(), "Merge ABI fixture"),
+        PASSWORD,
+    )
+    .unwrap();
+    let ids = with_session_result(editor.session(), |vault| Some(seed(vault, 3))).unwrap();
+    editor.save().unwrap();
+    let wire: Vec<_> = ids.iter().map(|id| *id.uuid().as_bytes()).collect();
+    let session = editor.session();
+    // SAFETY: selection and survivor borrow live initialized UUID arrays and the editor is a live
+    // shared reference throughout this synchronous fixture call.
+    let begin = |editor: &CreatedVault, session, selection: &[[u8; 16]]| unsafe {
+        commonsafe_synthetic_merge_begin(
+            editor,
+            session,
+            selection.as_ptr(),
+            selection.len(),
+            &wire[0],
+        )
+    };
+    let (outside, _outside_scratch, _) = workspace(3);
+    assert!(begin(&outside, outside.session(), &wire).is_null());
+    assert!(begin(&editor, session + 1, &wire).is_null());
+    assert!(begin(&editor, session, &[wire[0], wire[0]]).is_null());
+
+    let mut foreign = CreatedVault::new_with(
+        || CreatedStore::initialize_in_library(library.clone(), "Other merge ABI fixture"),
+        PASSWORD,
+    )
+    .unwrap();
+    let foreign_id =
+        with_session_result(foreign.session(), |vault| Some(seed(vault, 1)[0])).unwrap();
+    foreign.save().unwrap();
+    assert!(begin(&editor, session, &[wire[0], *foreign_id.uuid().as_bytes()]).is_null());
+    let review = begin(&editor, session, &wire);
+    assert!(!review.is_null());
+    use super::compare::{
+        commonsafe_synthetic_merge_compare_reveal, commonsafe_synthetic_merge_compare_visit,
+    };
+    use std::ffi::c_void;
+    extern "C" fn check_masking(
+        context: *mut c_void,
+        kind: u32,
+        key: *const u8,
+        key_len: usize,
+        _: *const u8,
+        flags: u32,
+        _: u32,
+        _: usize,
+        _: *const u8,
+        shown: usize,
+    ) {
+        // SAFETY: The merge comparison visitor receives a valid key pointer and length during this
+        // invocation; name is not retained.
+        let name = unsafe { std::slice::from_raw_parts(key, key_len) };
+        if kind == 0 && name == b"Password" && flags & 1 != 0 {
+            // SAFETY: The only invocation passes a unique mutable (usize, bool) on the test stack;
+            // this callback is synchronous and sequential.
+            let seen = unsafe { &mut *context.cast::<(usize, bool)>() };
+            seen.0 += 1;
+            seen.1 &= shown == 0 && flags & 6 == 6;
+        }
+    }
+    let mut seen = (0usize, true);
+    assert_eq!(
+        // SAFETY: review is the live token returned above; seen is a live exclusive stack tuple,
+        // and this visitor does not reenter or retain borrowed pointers.
+        unsafe {
+            commonsafe_synthetic_merge_compare_visit(
+                &editor,
+                review,
+                (&mut seen as *mut (usize, bool)).cast(),
+                Some(check_masking),
+            )
+        },
+        0
+    );
+    assert_eq!(seen, (2, true));
+    extern "C" fn record(context: *mut c_void, bytes: *const u8, length: usize) {
+        // SAFETY: Each call passes an exclusive live bool reference as context; this callback only
+        // uses it synchronously.
+        let ok = unsafe { &mut *context.cast::<bool>() };
+        // SAFETY: The reveal visitor receives a readable span valid for the call, which is compared
+        // in place and not retained.
+        *ok = unsafe { std::slice::from_raw_parts(bytes, length) } == b"fictional password A";
+    }
+    // SAFETY: The editor and review remain live and shared, id and key are borrowed slices of valid
+    // length, and matched is an exclusive live bool context.
+    let reveal = |editor: &CreatedVault, id: &[u8; 16], kind, key: &[u8], matched: &mut bool| unsafe {
+        commonsafe_synthetic_merge_compare_reveal(
+            editor,
+            review,
+            id,
+            kind,
+            key.as_ptr(),
+            key.len(),
+            (matched as *mut bool).cast(),
+            Some(record),
+        )
+    };
+    let mut matched = false;
+    assert_eq!(reveal(&editor, &wire[0], 0, b"Password", &mut matched), 0);
+    assert!(matched);
+    matched = false;
+    assert_eq!(reveal(&editor, &wire[1], 0, b"otp", &mut matched), 1);
+    assert_eq!(
+        reveal(&editor, &wire[0], 1, b"receipt.txt", &mut matched),
+        1
+    );
+    assert_eq!(
+        reveal(
+            &editor,
+            foreign_id.uuid().as_bytes(),
+            0,
+            b"Password",
+            &mut matched
+        ),
+        1
+    );
+    assert_eq!(reveal(&foreign, &wire[0], 0, b"Password", &mut matched), 1);
+    assert!(!matched);
+    let notes = b"Reviewed synthetic notes";
+    // SAFETY: The editor and review token are live and shared; picks and notes are initialized live
+    // slices borrowed only for the synchronous stage.
+    let stage = |editor: &CreatedVault, picks: &[MergeChoice], confirmed| unsafe {
+        commonsafe_synthetic_merge_stage(
+            editor,
+            review,
+            picks.as_ptr(),
+            picks.len(),
+            notes.as_ptr(),
+            notes.len(),
+            confirmed,
+        )
+    };
+    // This fixture has credential and protected custom value conflicts.
+    let mut picks = Vec::<MergeChoice>::new();
+    extern "C" fn capture(
+        ctx: *mut std::ffi::c_void,
+        row: u32,
+        kind: u32,
+        _: *const u8,
+        _: usize,
+        id: *const u8,
+    ) {
+        if kind != 2 && !id.is_null() {
+            // SAFETY: The caller passes its unique live Vec<MergeChoice> as context; no concurrent
+            // access or retention occurs.
+            let choices = unsafe { &mut *ctx.cast::<Vec<MergeChoice>>() };
+            if choices.last().is_none_or(|choice| choice.row != row) {
+                choices.push(MergeChoice {
+                    row,
+                    // SAFETY: A non-null id supplied by merge_visit points to a 16-byte UUID for
+                    // the duration of this invocation; the array is copied.
+                    id: unsafe { *id.cast::<[u8; 16]>() },
+                });
+            }
+        }
+    }
+    assert_eq!(
+        // SAFETY: review is a live token, picks is exclusive live Vec storage, and capture is
+        // synchronous with valid context and no reentry.
+        unsafe {
+            commonsafe_synthetic_merge_visit(
+                &editor,
+                review,
+                (&mut picks as *mut Vec<MergeChoice>).cast(),
+                Some(capture),
+            )
+        },
+        0
+    );
+    assert_eq!(picks.len(), 2);
+    let base = editor.workspace.load().unwrap();
+    assert_eq!(stage(&editor, &picks, 0), 1);
+    assert_eq!(stage(&foreign, &picks, 1), 1);
+    assert_eq!(stage(&editor, &picks[..1], 1), 1);
+    assert_eq!(
+        stage(
+            &editor,
+            &[MergeChoice {
+                row: 0,
+                id: *foreign_id.uuid().as_bytes()
+            }],
+            1
+        ),
+        1
+    );
+    assert!(editor.workspace.read_recovery(&base).is_err());
+    assert_eq!(stage(&editor, &picks, 1), 0);
+    let (first, _) = editor.workspace.read_recovery(&base).unwrap();
+    assert_eq!(stage(&editor, &picks, 1), 1);
+    assert_eq!(
+        editor.workspace.read_recovery(&base).unwrap().0.bytes,
+        first.bytes
+    );
+    assert_eq!(editor.add("Fictional unsaved comparison edit"), 0);
+    assert_eq!(reveal(&editor, &wire[0], 0, b"Password", &mut matched), 1);
+    assert!(!matched);
+    editor.lock();
+    assert_eq!(
+        // SAFETY: The editor remains a live reference after lock and the still-live review token
+        // has not yet been closed.
+        unsafe { commonsafe_synthetic_merge_current(&editor, review) },
+        0
+    );
+    assert_eq!(stage(&editor, &picks, 1), 1);
+    // SAFETY: The test owns the single MergeReview token returned by begin. All previous calls have
+    // returned and no further use follows this close.
+    unsafe { commonsafe_synthetic_merge_close(review) };
+}
