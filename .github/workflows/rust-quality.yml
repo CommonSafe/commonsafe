@@ -1,11 +1,26 @@
 name: Rust quality
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  no-new-lint-suppressions:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Test lint suppression guard
+        run: python3 ci/test-no-new-lint-suppressions.py
+      - name: Reject newly introduced source lint suppressions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 ci/check-no-new-lint-suppressions.py --base "$BASE_SHA" --head "$(git rev-parse HEAD)"
   rust-macos:
     runs-on: macos-15
     steps:
@@ -18,6 +33,8 @@ jobs:
         run: cargo +1.100.0 fmt --all -- --check
       - name: Require warning-free Rust across all targets and features
         run: cargo +1.100.0 clippy --locked --all-targets --all-features -- -D warnings
+      - name: Require one explicit unsafe operation per production block
+        run: cargo +1.100.0 clippy --locked --all-features --lib --bins -- -D clippy::multiple_unsafe_ops_per_block -D warnings
       - name: Prepare pinned iOS device and simulator targets
         run: rustup target add --toolchain 1.100.0 aarch64-apple-ios aarch64-apple-ios-sim
       - name: Require warning-free mobile Rust on device
@@ -26,6 +43,27 @@ jobs:
         run: cargo +1.100.0 clippy --locked --target aarch64-apple-ios-sim --lib --no-default-features --features mobile-created-vault -- -D warnings
       - name: Require shared workspace lint inheritance
         run: python3 ci/check-rust-lint-inheritance.py
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+      - name: Run release Rust regressions with independent fixture readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_env="$(mktemp -d "$RUNNER_TEMP/commonsafe-fixture-python.XXXXXX")"
+          python -m venv "$fixture_env"
+          fixture_python="$fixture_env/bin/python"
+          test "$("$fixture_python" --version)" = 'Python 3.13.9'
+          "$fixture_python" -m pip --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --require-hashes --only-binary=:all: \
+            --timeout 30 --retries 2 -r ci/requirements-macos-fixtures.txt
+          "$fixture_python" -m pip check
+          unset PYTHONPATH
+          export PYTHONDONTWRITEBYTECODE=1
+          for kind in AUTH_MIGRATION BROWSER MERGE IMPORT XLSX ROTATION; do
+            export "COMMONSAFE_${kind}_FIXTURE_PYTHON=$fixture_python"
+          done
+          cargo +1.100.0 test --release --locked --all-targets --all-features
       - name: Require the established Swift style gates
         shell: bash
         run: |
@@ -50,3 +88,5 @@ jobs:
         run: rustup toolchain install 1.100.0 --profile minimal --component clippy
       - name: Require warning-free Rust across all targets and features
         run: cargo +1.100.0 clippy --locked --all-targets --all-features -- -D warnings
+      - name: Require one explicit unsafe operation per production block
+        run: cargo +1.100.0 clippy --locked --all-features --lib --bins -- -D clippy::multiple_unsafe_ops_per_block -D warnings
