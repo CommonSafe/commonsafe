@@ -1,0 +1,130 @@
+# Isolated hosted pilot only; never used as a required merge check.
+# Existing ordinary, CodeQL and Sonar workflows/settings remain unchanged.
+name: CommonSafe isolated ordinary CI pilot
+on:
+  push:
+    branches: [ci/clean-sheet-hosted-pilot-20261229]
+permissions:
+  contents: read
+jobs:
+  portable-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare pinned Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+          printf '%s\n' "$(dirname "$(rustup which --toolchain 1.100.0 cargo-clippy)")" >> "$GITHUB_PATH"
+      - name: Cheap first feedback
+        shell: bash
+        env:
+          BASE_SHA: fa49888f1d926533ad54b5daa1a06508e1c0c9d9
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
+          sh ci/check-fast-feedback.sh quick "$BASE_SHA"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+      - name: Prepare locked dependencies and synthetic readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup run 1.100.0 cargo fetch --locked
+          fixture_env="$(mktemp -d "$RUNNER_TEMP/commonsafe-fixture-python.XXXXXX")"
+          python -m venv "$fixture_env"
+          "$fixture_env/bin/python" -m pip --disable-pip-version-check install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --timeout 30 --retries 2 -r ci/requirements-linux-fixtures.txt
+          "$fixture_env/bin/python" -m pip check
+          printf 'COMMONSAFE_FIXTURE_PYTHON=%s\n' "$fixture_env/bin/python" >> "$GITHUB_ENV"
+      - name: Full portable feedback
+        shell: bash
+        env:
+          BASE_SHA: fa49888f1d926533ad54b5daa1a06508e1c0c9d9
+        run: sh ci/check-fast-feedback.sh portable "$BASE_SHA"
+  apple:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare pinned Rust and both iOS targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+          rustup target add --toolchain 1.100.0 aarch64-apple-ios aarch64-apple-ios-sim
+          cargo +1.100.0 fetch --locked
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+      - name: Prepare hashed Apple synthetic reader dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_env="$(mktemp -d "$RUNNER_TEMP/commonsafe-fixture-python.XXXXXX")"
+          python -m venv "$fixture_env"
+          "$fixture_env/bin/python" -m pip --disable-pip-version-check install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --timeout 30 --retries 2 -r ci/requirements-macos-fixtures.txt
+          "$fixture_env/bin/python" -m pip check
+          printf 'COMMONSAFE_FIXTURE_PYTHON=%s\n' "$fixture_env/bin/python" >> "$GITHUB_ENV"
+      - name: Prepare pinned SwiftLint (existing verified release and checksum)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools_dir="$(mktemp -d "$RUNNER_TEMP/swiftlint.XXXXXX")"
+          curl --fail --silent --show-error --location --proto '=https' --retry 2 --max-time 180 https://github.com/realm/SwiftLint/releases/download/0.61.0/portable_swiftlint.zip -o "$tools_dir/portable_swiftlint.zip"
+          printf '%s  %s\n' '2342f3784307a02117e18f745fcd350c6acc6cab0e521c0c0e01c32a53a3b274' "$tools_dir/portable_swiftlint.zip" | shasum -a 256 -c -
+          unzip -p "$tools_dir/portable_swiftlint.zip" swiftlint > "$tools_dir/swiftlint"
+          chmod 0755 "$tools_dir/swiftlint"
+          test "$("$tools_dir/swiftlint" version)" = '0.61.0'
+          printf '%s\n' "$tools_dir" >> "$GITHUB_PATH"
+      - name: Full Apple qualification
+        shell: bash
+        env:
+          BASE_SHA: fa49888f1d926533ad54b5daa1a06508e1c0c9d9
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
+          sh ci/check-apple-qualification.sh "$BASE_SHA"
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component clippy --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.100.0 fetch --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Existing locked dependency audit (retain until relocation is qualified)
+        shell: pwsh
+        run: |
+          cargo +1.100.0 install cargo-audit --version 0.22.1 --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./ci/audit-lockfile.ps1
+      - name: Ordinary Windows qualification
+        shell: pwsh
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: ./ci/check-windows-qualification.ps1
+      - name: Existing interactive launch and close on hosted runner
+        shell: pwsh
+        run: ./windows/check-launch.ps1 ./build/windows-qualification/Release/Commonsafe.exe
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: Commonsafe-windows-x64-candidate
+          path: |
+            build/windows-qualification/Release/Commonsafe.exe
+            build/windows-qualification/Release/commonsafe_core.dll
+            build/windows-qualification/Release/SHA256SUMS.txt
+          if-no-files-found: error
