@@ -30,6 +30,13 @@ def warning(path=PATH, row=10, rule="indexing_slicing"):
     }
 
 
+def comparison_output(args):
+    output, errors = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+        status = HELPER["main"](args)
+    return status, output.getvalue(), errors.getvalue()
+
+
 class AuditTest(unittest.TestCase):
     def test_deduplicates_sites_and_normalizes_paths(self):
         sites = HELPER["warning_sites"](lines(warning(), warning("src/sibling/../fictional.rs"), COMPLETE))
@@ -113,6 +120,66 @@ class AuditTest(unittest.TestCase):
             self.assertIn(f"{PATH}:13:3", output.getvalue())
             self.assertIn("Independent review required.", output.getvalue())
             self.assertNotIn("fictional diagnostic marker", errors.getvalue())
+
+    def test_cli_counts_distinct_sites_and_orders_reordered_diagnostics(self):
+        existing = [
+            warning("src/other.rs"),
+            warning("src/zeta.rs", row=4, rule="unwrap_used"),
+        ]
+        updated = existing + [
+            warning(row=20),
+            warning(row=3),
+            warning("src/./fictional.rs", row=3),
+            warning(row=3, rule="unwrap_used"),
+            warning("src/untouched.rs", rule="unwrap_used"),
+        ]
+        expected = [
+            "Audit sites: 2 -> 6",
+            "Increased rule: indexing_slicing (1 -> 3)",
+            "Increased rule: unwrap_used (1 -> 3)",
+            f"Review touched-file site: {PATH}:3:3 (indexing_slicing)",
+            f"Review touched-file site: {PATH}:20:3 (indexing_slicing)",
+            f"Review touched-file site: {PATH}:3:3 (unwrap_used)",
+            "Independent review required.",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = Path(directory) / "baseline.jsonl"
+            candidate = Path(directory) / "candidate.jsonl"
+            args = [str(baseline), str(candidate), "--touched", f"./{PATH}"]
+            for reverse in (False, True):
+                with self.subTest(reverse=reverse):
+                    old = reversed(existing) if reverse else existing
+                    new = reversed(updated) if reverse else updated
+                    baseline.write_text("\n".join(lines(*old, COMPLETE)), encoding="utf-8")
+                    candidate.write_text("\n".join(lines(*new, COMPLETE)), encoding="utf-8")
+                    status, output, errors = comparison_output(args)
+                    self.assertEqual(status, 1)
+                    self.assertEqual(output.splitlines(), expected)
+                    self.assertEqual(errors, "")
+
+    def test_cli_rejects_structurally_invalid_records_without_partial_report(self):
+        missing_spans = warning()
+        del missing_spans["message"]["spans"]
+        malformed = {
+            "non-object record": lines(warning(), ["fictional record"], COMPLETE),
+            "incomplete compiler message": lines(warning(), missing_spans, COMPLETE),
+            "non-boolean completion": lines(warning(), {"reason": "build-finished", "success": 1}),
+        }
+        clean = "\n".join(lines(warning(), COMPLETE))
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = Path(directory) / "baseline.jsonl"
+            candidate = Path(directory) / "candidate.jsonl"
+            args = [str(baseline), str(candidate), "--touched", PATH]
+            for label, records in malformed.items():
+                for invalid in (baseline, candidate):
+                    with self.subTest(record=label, input=invalid.name):
+                        baseline.write_text(clean, encoding="utf-8")
+                        candidate.write_text(clean, encoding="utf-8")
+                        invalid.write_text("\n".join(records), encoding="utf-8")
+                        status, output, errors = comparison_output(args)
+                        self.assertEqual(status, 2)
+                        self.assertEqual(output, "")
+                        self.assertEqual(errors, "Invalid or incomplete audit input. Stop for manual review.\n")
 
 
 if __name__ == "__main__":
