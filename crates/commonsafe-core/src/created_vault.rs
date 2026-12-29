@@ -1153,21 +1153,27 @@ mod tests {
     }
 
     #[test]
-    fn new_kdbx_uses_caller_password_and_preserves_saves_across_edits() {
+    fn new_kdbx_uses_caller_password_and_preserves_saves_across_edits() -> io::Result<()> {
+        use super::spreadsheet_import::tests::FixtureResult;
         let password = format!("synthetic-{}", uuid::Uuid::new_v4());
         let mut test = PrivateTestVault::new(&password);
         let editor = &mut test.editor;
         assert!(!test.path.join("vault.kdbx").exists());
         assert_eq!(editor.add(" "), 1);
-        editor.save().unwrap();
-        let blank = editor.latest.as_ref().unwrap();
+        editor.save()?;
+        let blank = editor
+            .latest
+            .as_ref()
+            .fixture("Read fixture save generation")?;
         assert!(Vault::open(&blank.snapshot.bytes, &password)
-            .unwrap()
+            .fixture("Reopen blank fixture")?
             .entries()
             .next()
             .is_none());
         assert!(Vault::open(&blank.snapshot.bytes, "incorrect").is_err());
-        let previous = test.path.join(blank.name.to_str().unwrap());
+        let previous = test
+            .path
+            .join(blank.name.to_str().fixture("Decode blank fixture name")?);
         let blank_bytes = blank.snapshot.bytes.clone();
 
         assert_eq!(editor.add("Synthetic entry"), 0);
@@ -1178,18 +1184,24 @@ mod tests {
             }),
             0
         );
-        editor.save().unwrap();
-        let saved = editor.latest.as_ref().unwrap();
-        let latest = test.path.join(saved.name.to_str().unwrap());
+        editor.save()?;
+        let saved = editor
+            .latest
+            .as_ref()
+            .fixture("Read fixture save generation")?;
+        let latest = test
+            .path
+            .join(saved.name.to_str().fixture("Decode saved fixture name")?);
         assert_ne!(previous, latest);
-        assert_eq!(fs::read(previous).unwrap(), blank_bytes);
-        assert_eq!(
-            fs::metadata(latest).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_eq!(fs::read(previous)?, blank_bytes);
+        assert_eq!(fs::metadata(latest)?.permissions().mode() & 0o777, 0o600);
 
-        let mut reopened = Vault::open(&saved.snapshot.bytes, &password).unwrap();
-        let (entry, title) = reopened.entries().next().unwrap();
+        let mut reopened =
+            Vault::open(&saved.snapshot.bytes, &password).fixture("Reopen saved fixture")?;
+        let (entry, title) = reopened
+            .entries()
+            .next()
+            .fixture("Find saved fixture entry")?;
         assert_eq!(title, "Synthetic entry");
         assert!(matches!(
             reopened.db.config.kdf_config,
@@ -1200,12 +1212,19 @@ mod tests {
                 ..
             }
         ));
-        let reopened_entry = reopened.db.entry(entry).unwrap();
+        let reopened_entry = reopened
+            .db
+            .entry(entry)
+            .fixture("Read saved fixture entry")?;
         assert_eq!(
             reopened_entry.get_password(),
             Some("synthetic-protected-value")
         );
-        assert!(reopened_entry.fields[fields::PASSWORD].is_protected());
+        assert!(reopened_entry
+            .fields
+            .get(fields::PASSWORD)
+            .fixture("Read fixture field")?
+            .is_protected());
         assert_eq!(
             reopened.change_password(entry, "denied"),
             Err(Error::ReadOnly)
@@ -1214,6 +1233,7 @@ mod tests {
             reopened.serialize(&password),
             Err(Error::ReadOnly)
         ));
+        Ok(())
     }
 
     #[test]
