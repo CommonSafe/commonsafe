@@ -1865,7 +1865,8 @@ mod tests {
     }
 
     #[test]
-    fn app_owned_metadata_history_is_atomic_and_preserves_versions_on_disk() {
+    fn app_owned_metadata_history_is_atomic_and_preserves_versions_on_disk() -> io::Result<()> {
+        use super::spreadsheet_import::tests::FixtureResult;
         use crate::created_model::{
             classification::{ClassificationEdit, TagText},
             custom::CustomEdit,
@@ -1893,11 +1894,19 @@ mod tests {
                 .then_some(())?;
             Some(entry.id())
         })
-        .unwrap();
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let prior_path = test.path.join(prior.name.to_str().unwrap());
-        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
+        .fixture("Complete synthetic metadata fixture operation")?;
+        editor.save()?;
+        let prior = editor
+            .workspace
+            .load()
+            .fixture("Read metadata fixture generation")?;
+        let prior_path = test.path.join(
+            prior
+                .name
+                .to_str()
+                .fixture("Decode prior metadata fixture generation name")?,
+        );
+        let mut stale = CreatedVault::open_owned(editor.workspace.id(), key)?;
         let id_bytes = id.uuid().into_bytes();
         let totp = |editor: &CreatedVault, uri: Option<&str>| {
             let (uri, size) = uri.map_or((ptr::null(), 0), |s| (s.as_ptr(), s.len()));
@@ -1988,10 +1997,10 @@ mod tests {
         with_session_result(editor.session(), |vault| {
             let count = vault.db.entry(id)?.history.as_ref()?.get_entries().len();
             assert_eq!(count, 5);
-            vault.db.meta.history_max_items = Some(count as isize);
+            vault.db.meta.history_max_items = Some(isize::try_from(count).ok()?);
             Some(())
         })
-        .unwrap();
+        .fixture("Complete synthetic metadata fixture operation")?;
         assert_eq!(totp(editor, Some(OLD_OTP)), 1);
         assert_eq!(custom(editor, &[change(4, 0, "Private", "")]), 1);
         assert_eq!(classify(editor, &["not applied"], 0, 0), 1);
@@ -2003,18 +2012,27 @@ mod tests {
             vault.db.meta.history_max_size = Some(100);
             Some(())
         })
-        .unwrap();
+        .fixture("Complete synthetic metadata fixture operation")?;
         assert_eq!(totp(editor, Some(OLD_OTP)), 1);
         with_session_result(editor.session(), |vault| {
             vault.db.meta.history_max_size = None;
             Some(())
         })
-        .unwrap();
-        editor.save().unwrap();
-        let saved = editor.workspace.load().unwrap();
+        .fixture("Complete synthetic metadata fixture operation")?;
+        editor.save()?;
+        let saved = editor
+            .workspace
+            .load()
+            .fixture("Read metadata fixture generation")?;
         assert!(stale.save().is_err());
-        assert_eq!(editor.workspace.load().unwrap(), saved);
-        assert_eq!(fs::read(&prior_path).unwrap(), prior.snapshot.bytes);
+        assert_eq!(
+            editor
+                .workspace
+                .load()
+                .fixture("Read metadata fixture generation")?,
+            saved
+        );
+        assert_eq!(fs::read(&prior_path)?, prior.snapshot.bytes);
         editor.lock();
         assert_eq!(totp(editor, Some(OLD_OTP)), 1);
         assert_eq!(custom(editor, &actual), 1);
@@ -2024,25 +2042,26 @@ mod tests {
         assert_eq!(custom(editor, &actual), 1);
         assert_eq!(classify(editor, &["read-only"], 0, 0), 1);
 
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), key).unwrap();
-        let original = Vault::open(&prior.snapshot.bytes, key).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), key)?;
+        let original =
+            Vault::open(&prior.snapshot.bytes, key).fixture("Open prior metadata fixture")?;
         with_session_result(reopened.session(), |vault| {
             let old_live = original.db.entry(id)?;
             let live = vault.db.entry(id)?;
             let version = live.historical(0)?;
             assert_eq!(version.get_raw_otp_value(), Some(NEW_OTP));
-            assert!(version.fields[fields::OTP].is_protected());
+            assert!(version.fields.get(fields::OTP)?.is_protected());
             assert_eq!(version.tags, ["new", "東京"]);
             let version = live.historical(1)?;
             assert_eq!(version.tags, ["previous", "東京"]);
             assert_eq!(version.times.expires, Some(true));
             assert_eq!(version.get("Empty"), Some(""));
-            assert!(version.fields["Empty"].is_protected());
-            assert!(!version.fields["Private"].is_protected());
+            assert!(version.fields.get("Empty")?.is_protected());
+            assert!(!version.fields.get("Private")?.is_protected());
             let version = live.historical(2)?;
             assert_eq!(version.get_raw_otp_value(), Some(NEW_OTP));
             assert_eq!(version.get("Empty"), None);
-            assert!(version.fields["Private"].is_protected());
+            assert!(version.fields.get("Private")?.is_protected());
             let mut expected = (*old_live).clone();
             expected.history = None;
             assert_eq!(&*live.historical(3)?, &expected);
@@ -2050,8 +2069,8 @@ mod tests {
             assert!(live.historical(5).is_none());
             assert_eq!(live.get_raw_otp_value(), None);
             assert_eq!(live.get("Private"), Some("synthetic value"));
-            assert!(!live.fields["Private"].is_protected());
-            assert!(live.fields["Empty"].is_protected());
+            assert!(!live.fields.get("Private")?.is_protected());
+            assert!(live.fields.get("Empty")?.is_protected());
             assert_eq!(live.tags, ["new", "東京"]);
             assert_eq!(live.times.expires, Some(false));
             assert_eq!(live.times.expiry, Times::epoch());
@@ -2067,7 +2086,8 @@ mod tests {
             );
             Some(())
         })
-        .unwrap();
+        .fixture("Complete synthetic metadata fixture operation")?;
+        Ok(())
     }
 
     #[test]
