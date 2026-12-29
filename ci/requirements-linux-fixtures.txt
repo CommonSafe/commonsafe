@@ -1,0 +1,22 @@
+# Test-only Python 3.13 fixture readers: same versions as the macOS lock.
+# Official non-yanked PyPI binary wheel hashes for CPython 3.13 Linux x86_64.
+# Install with --require-hashes --only-binary=:all:.
+argon2-cffi==25.1.0 \
+    --hash=sha256:fdc8b074db390fccb6eb4a3604ae7231f219aa669a2652e0f20e16ba513d5741
+argon2-cffi-bindings==26.2.0 \
+    --hash=sha256:2d475baecbcb506e40ab1cb05a84c9cc913a8950061a4045fd0ec0eb54aa7fa2
+cffi==2.1.1 \
+    --hash=sha256:a931079504ecc49efed7744c476a5c343a92fabf66dec2db95edb1b2fdc770e2
+construct==2.10.70 \
+    --hash=sha256:c80be81ef595a1a821ec69dc16099550ed22197615f4320b57cc9ce2a672cb30
+lxml==6.2.1 \
+    --hash=sha256:81307344fdc473cb0755f9162dde016dee27eb33de29066b87c35a2c4b6cc169 \
+    --hash=sha256:e4f933b8cd9364790f72a2492e67d3b72eb41ec551d2833ba08b3d6473b28f71
+pycparser==3.12 \
+    --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+pycryptodomex==3.24.2 \
+    --hash=sha256:e340408a601003f235b50117cd16f87b2a5b4760765aafe93340eeaadeb0414d
+pykeepass==4.1.1.post1 \
+    --hash=sha256:4cfd54f376cb1f58dd8f11fbe7923282bc7dd97ffdf1bb622004a6e718bfe379
+pyotp==2.12.5 \
+    --hash=sha256:c1048a63b47a22bf59baa322f7799f0cac8fcf509d411fd1ca92dce0b087c827
