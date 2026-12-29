@@ -18,6 +18,8 @@ jobs:
         run: cargo +1.100.0 fmt --all -- --check
       - name: Require warning-free Rust across all targets and features
         run: cargo +1.100.0 clippy --locked --all-targets --all-features -- -D warnings
+      - name: Require one explicit unsafe operation per production block
+        run: cargo +1.100.0 clippy --locked --all-features --lib --bins -- -D clippy::multiple_unsafe_ops_per_block -D warnings
       - name: Prepare pinned iOS device and simulator targets
         run: rustup target add --toolchain 1.100.0 aarch64-apple-ios aarch64-apple-ios-sim
       - name: Require warning-free mobile Rust on device
@@ -50,3 +52,5 @@ jobs:
         run: rustup toolchain install 1.100.0 --profile minimal --component clippy
       - name: Require warning-free Rust across all targets and features
         run: cargo +1.100.0 clippy --locked --all-targets --all-features -- -D warnings
+      - name: Require one explicit unsafe operation per production block
+        run: cargo +1.100.0 clippy --locked --all-features --lib --bins -- -D clippy::multiple_unsafe_ops_per_block -D warnings
