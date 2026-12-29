@@ -95,7 +95,7 @@ struct Row(u32, Option<Uuid>, Option<Uuid>, Option<Uuid>, String);
 #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
 fn hierarchy_batches_reject_root_cycles_missing_parents_and_depth_overflow_atomically(
 ) -> io::Result<()> {
-    let session = Session::new(create("Synthetic hierarchy bounds")?)?;
+    let session = Session::new(create(&Uuid::new_v4().to_string())?)?;
     let root = session.root()?;
     let nil = Uuid::nil();
     assert_eq!(
