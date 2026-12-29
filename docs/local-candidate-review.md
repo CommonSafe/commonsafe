@@ -33,21 +33,11 @@ Require the relevant platform gates as well.
 
 The recorded Mac baseline at `410c543d9e7999d4fb0ac917e59666da1bcf99f0` has 136 sites in library and binary targets and 1,887 sites across all targets for the 15 rules below. These are measured debt counts, and neither is a strict-gate exemption. Refresh both when the exact parent, compiler or scope changes. Compare library/binary to library/binary and all targets to all targets. Keep the compiler, platform, features, flags and scope identical. Reviewers generate their own complete, successful logs on both trees. Candidate-supplied evidence does not satisfy this check.
 
-Use these exact audit commands from each respective tree. Keep stderr, exit status, compiler version, tree identity and command alongside the JSONL. The full optional reports and strict build checks are separate.
+Use the checked-in audit command from each respective tree; the script fixes the compiler, feature scope, and exact 15-rule audit set above. Keep stderr, exit status, compiler version, tree identity and command alongside the JSONL. The full optional reports and strict build checks are separate.
 
 ```sh
-audit_clippy() {
-    cargo +1.100.0 clippy --locked --offline --all-features "$@" --message-format=json -- \
-        -W clippy::allow_attributes -W clippy::allow_attributes_without_reason \
-        -W clippy::arithmetic_side_effects -W clippy::cast_possible_truncation \
-        -W clippy::cast_possible_wrap -W clippy::cast_sign_loss -W clippy::expect_used \
-        -W clippy::indexing_slicing -W clippy::let_underscore_must_use -W clippy::map_err_ignore \
-        -W clippy::multiple_unsafe_ops_per_block -W clippy::string_slice \
-        -W clippy::unnecessary_safety_doc -W clippy::unwrap_in_result -W clippy::unwrap_used
-}
-
-audit_clippy --lib --bins
-audit_clippy --all-targets
+./ci/run-optional-clippy.sh lib
+./ci/run-optional-clippy.sh all
 ```
 
 Require each category to hold or improve. A reduction in one rule cannot offset an increase in another. Require zero new diagnostic sites in touched files, including new files and both paths of a rename. The local helper counts distinct primary rule, relative file, line and column from existing Mac Cargo JSONL. Run the trusted baseline copy of the helper twice with the full changed-file list from independent diff review.
