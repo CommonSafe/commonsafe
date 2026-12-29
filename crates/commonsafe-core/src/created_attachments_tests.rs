@@ -1,13 +1,15 @@
+#![deny(clippy::unwrap_used, clippy::indexing_slicing)]
+
 use super::*;
 use crate::created_model::{create, open_authored, seal};
 use std::io;
 
+fn required<T>(value: Option<T>, context: &'static str) -> io::Result<T> {
+    value.ok_or_else(|| io::Error::other(context))
+}
+
 struct Session(u64);
 impl Session {
-    fn new(vault: Vault) -> Self {
-        Self::try_new(vault).unwrap()
-    }
-
     fn try_new(vault: Vault) -> io::Result<Self> {
         crate::register_session(vault)
             .map(Self)
@@ -84,9 +86,9 @@ fn operation(kind: u32, protected: u32, name: &str, argument: &[u8]) -> Attachme
 }
 
 #[test]
-fn selected_attachment_transactions_preserve_history_and_encrypted_generations() {
+fn selected_attachment_transactions_preserve_history_and_encrypted_generations() -> io::Result<()> {
     let password = "Synthetic attachment model";
-    let mut vault = create(password).unwrap();
+    let mut vault = create(password)?;
     let mut root = vault.db.root_mut();
     let mut first = root.add_entry();
     let id = first.id().uuid().into_bytes();
@@ -99,8 +101,13 @@ fn selected_attachment_transactions_preserve_history_and_encrypted_generations()
     let other = root.add_entry().id().uuid().into_bytes();
     // Model-only synthetic fixture construction. Open the authenticated seed to
     // build reverse history links before the real app-owned editing operations.
-    let seed = vault.save_snapshot().unwrap();
-    let editor = Session::new(open_authored(&seed, password, || false).unwrap());
+    let seed = vault
+        .save_snapshot()
+        .map_err(|error| io::Error::other(format!("Fixture seed snapshot: {error:?}")))?;
+    let editor = Session::try_new(required(
+        open_authored(&seed, password, || false),
+        "Fixture seed could not reopen",
+    )?)?;
 
     assert_eq!(editor.list(&id), (0, vec![("Shared.bin".into(), 3, 1)]));
     assert_eq!(editor.read(&other, "Shared.bin"), (1, None));
@@ -144,24 +151,24 @@ fn selected_attachment_transactions_preserve_history_and_encrypted_generations()
     );
     assert_eq!(editor.read(&id, "Empty.bin"), (1, None));
 
-    let saved = with_session_result(editor.0, |vault| seal(vault, || false)).unwrap();
-    let old = Vault::open(&seed, password).unwrap();
+    let saved = required(
+        with_session_result(editor.0, |vault| seal(vault, || false)),
+        "Fixture attachment snapshot unavailable",
+    )?;
+    let old = Vault::open(&seed, password)
+        .map_err(|error| io::Error::other(format!("Fixture original open: {error:?}")))?;
     let entry_id = EntryId::from_uuid(Uuid::from_bytes(id));
-    let old_entry = old.db.entry(entry_id).unwrap();
-    assert!(old_entry
-        .attachment_by_name("Shared.bin")
-        .unwrap()
-        .data
-        .is_protected());
-    assert_eq!(
-        old_entry
-            .attachment_by_name("Shared.bin")
-            .unwrap()
-            .data
-            .get(),
-        &[0, 7, 255]
-    );
-    let imported = Session::new(Vault::open(&saved, password).unwrap());
+    let old_entry = required(old.db.entry(entry_id), "Fixture original entry missing")?;
+    let old_attachment = required(
+        old_entry.attachment_by_name("Shared.bin"),
+        "Fixture original attachment missing",
+    )?;
+    assert!(old_attachment.data.is_protected());
+    assert_eq!(old_attachment.data.get(), &[0, 7, 255]);
+    let imported = Session::try_new(
+        Vault::open(&saved, password)
+            .map_err(|error| io::Error::other(format!("Fixture read-only open: {error:?}")))?,
+    )?;
     assert_eq!(imported.list(&id), (1, vec![]));
     assert_eq!(imported.read(&id, "shared.BIN"), (1, None));
     assert_eq!(
@@ -169,28 +176,43 @@ fn selected_attachment_transactions_preserve_history_and_encrypted_generations()
         1
     );
 
-    let new = open_authored(&saved, password, || false).unwrap();
-    let live = new.db.entry(entry_id).unwrap();
-    let replacement = live.attachment_by_name("shared.BIN").unwrap();
-    let before_rename = live.historical(0).unwrap();
-    assert!(before_rename
-        .attachment_by_name("Empty.bin")
-        .unwrap()
-        .data
-        .get()
-        .is_empty());
+    let new = required(
+        open_authored(&saved, password, || false),
+        "Fixture saved attachments could not reopen",
+    )?;
+    let live = required(new.db.entry(entry_id), "Fixture saved entry missing")?;
+    let replacement = required(
+        live.attachment_by_name("shared.BIN"),
+        "Fixture renamed attachment missing",
+    )?;
+    let before_rename = required(live.historical(0), "Fixture rename history missing")?;
+    assert!(required(
+        before_rename.attachment_by_name("Empty.bin"),
+        "Fixture empty historical attachment missing"
+    )?
+    .data
+    .get()
+    .is_empty());
     assert_eq!(
-        before_rename.attachment_by_name("Shared.bin").unwrap().id(),
+        required(
+            before_rename.attachment_by_name("Shared.bin"),
+            "Fixture prior name missing"
+        )?
+        .id(),
         replacement.id()
     );
-    let historical = live.historical(1).unwrap();
-    let shared = historical.attachment_by_name("Shared.bin").unwrap();
+    let historical = required(live.historical(1), "Fixture prior history missing")?;
+    let shared = required(
+        historical.attachment_by_name("Shared.bin"),
+        "Fixture prior attachment missing",
+    )?;
     assert_eq!(
-        live.historical(2)
-            .unwrap()
-            .attachment_by_name("Shared.bin")
-            .unwrap()
-            .id(),
+        required(
+            required(live.historical(2), "Fixture oldest history missing")?
+                .attachment_by_name("Shared.bin"),
+            "Fixture oldest attachment missing"
+        )?
+        .id(),
         shared.id()
     );
     assert!(live.historical(3).is_none());
@@ -201,13 +223,14 @@ fn selected_attachment_transactions_preserve_history_and_encrypted_generations()
     assert_eq!(shared.entries(false).count(), 0);
     assert_eq!(shared.entries(true).count(), 2);
 
-    let new = Session::new(new);
+    let new = Session::try_new(new)?;
     assert_eq!(new.read(&id, "Référence 東京.bin"), (0, Some(vec![0, 255])));
     crate::commonsafe_lock(editor.0);
     assert_eq!(editor.list(&id), (1, vec![]));
     assert_eq!(editor.read(&id, "shared.BIN"), (1, None));
     assert_eq!(editor.apply(&id, &[operation(4, 0, "shared.BIN", b"")]), 1);
     assert_eq!(new.read(&id, "shared.BIN"), (0, Some(b"new".to_vec())));
+    Ok(())
 }
 
 #[test]
