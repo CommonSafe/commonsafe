@@ -38,28 +38,32 @@ impl Drop for Scratch {
 }
 
 #[test]
-fn restart_loads_exact_operation_and_conflict_from_disk() {
+fn restart_loads_exact_operation_and_conflict_from_disk() -> std::io::Result<()> {
     let scratch = Scratch::create();
     let journal = Journal::new(&scratch.0);
-    journal.stage(&pending()).unwrap();
-    let status = Command::new(std::env::current_exe().unwrap())
+    journal.stage(&pending())?;
+    let status = Command::new(std::env::current_exe()?)
         .args([
             "--ignored",
             "--exact",
             "sync::journal::tests::restart_child",
         ])
         .env("COMMONSAFE_FIXTURE_SYNC_WORKSPACE", &scratch.1)
-        .output()
-        .unwrap();
+        .output()?;
     assert!(
         status.status.success(),
         "{}",
         String::from_utf8_lossy(&status.stdout)
     );
     assert!(String::from_utf8_lossy(&status.stdout).contains("1 passed"));
-    let recovered = journal.load(binding()).unwrap();
+    let recovered = journal.load(binding())?;
     assert_eq!(recovered.pending, pending());
-    assert_eq!(recovered.peers[0].bytes, b"fixture sibling");
+    let peer = recovered
+        .peers
+        .first()
+        .ok_or_else(|| std::io::Error::other("Missing fictional fixture sibling"))?;
+    assert_eq!(peer.bytes, b"fixture sibling");
+    Ok(())
 }
 
 #[test]
@@ -207,25 +211,26 @@ fn damaged_journal_metadata_cannot_silently_change_the_operation() {
 }
 
 #[test]
-fn restored_candidate_and_recovery_retain_all_confirmed_conflicts() {
+fn restored_candidate_and_recovery_retain_all_confirmed_conflicts() -> std::io::Result<()> {
     let original = Scratch::create();
     let restored = Scratch::create();
     let journal = Journal::new(&original.0);
-    journal.stage(&pending()).unwrap();
+    journal.stage(&pending())?;
     let peers = [
-        Snapshot::new(id(11), Some(id(1)), b"first sibling".to_vec()).unwrap(),
-        Snapshot::new(id(12), Some(id(1)), b"second sibling".to_vec()).unwrap(),
+        Snapshot::new(id(11), Some(id(1)), b"first sibling".to_vec())?,
+        Snapshot::new(id(12), Some(id(1)), b"second sibling".to_vec())?,
     ];
-    journal.keep_conflicts(&pending(), &peers).unwrap();
+    journal.keep_conflicts(&pending(), &peers)?;
 
     // Replay a restore of the authoritative candidate/recovery pair without
     // relying on an independently copied conflict sidecar.
     for name in ["sync-pending.bin", "sync-recovery.kdbx"] {
-        std::fs::copy(original.1.join(name), restored.1.join(name)).unwrap();
+        std::fs::copy(original.1.join(name), restored.1.join(name))?;
     }
-    let result = Journal::new(&restored.0).load(binding()).unwrap();
+    let result = Journal::new(&restored.0).load(binding())?;
     assert_eq!(result.pending, pending());
     assert_eq!(result.peers, peers);
+    Ok(())
 }
 
 #[test]
