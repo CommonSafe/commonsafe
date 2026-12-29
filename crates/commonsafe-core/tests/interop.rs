@@ -265,7 +265,7 @@ fn reveal(session: u64, id: &[u8; 16]) -> (i32, Vec<String>) {
 }
 
 #[test]
-fn abi_visits_group_paths_and_matches_only_current_titles() {
+fn abi_visits_group_paths_and_matches_only_current_titles() -> std::io::Result<()> {
     let mut db = Database::new();
     let mut root = db.root_mut();
     root.name = "Vault".into();
@@ -291,7 +291,7 @@ fn abi_visits_group_paths_and_matches_only_current_titles() {
     entry.add_attachment("attachment-only", keepass::db::Value::unprotected(vec![42]));
     let mut bytes = Vec::new();
     db.save(&mut bytes, DatabaseKey::new().with_password(MASTER))
-        .unwrap();
+        .map_err(|error| std::io::Error::other(format!("save fictional hierarchy: {error:?}")))?;
 
     let session = open_for_visit(&bytes);
     let nested = ("Vault / Private / Café".into(), "Équipe account".into());
@@ -328,15 +328,19 @@ fn abi_visits_group_paths_and_matches_only_current_titles() {
     assert_eq!(visit(session, &[0xff]), (1, vec![]));
     assert_eq!(visit_entries(session, &[0xff]), (1, vec![]));
     commonsafe_lock(session);
+    Ok(())
 }
 
 #[test]
-fn duplicate_titles_resolve_current_fields_by_stored_uuid() {
+fn duplicate_titles_resolve_current_fields_by_stored_uuid() -> std::io::Result<()> {
     let session = open_for_visit(DUPLICATES_FIXTURE);
     let (status, rows) = visit_entries(session, b"sHaReD");
     assert_eq!(status, 0);
     assert_eq!(rows.len(), 2);
-    assert_ne!(rows[0].0, rows[1].0);
+    let [first, second] = rows.as_slice() else {
+        return Err(std::io::Error::other("expected exactly two fixture rows"));
+    };
+    assert_ne!(first.0, second.0);
 
     let db = read(DUPLICATES_FIXTURE);
     for (username, url, password) in [
@@ -346,11 +350,11 @@ fn duplicate_titles_resolve_current_fields_by_stored_uuid() {
         let stored = db
             .iter_all_entries()
             .find(|e| e.get_username() == Some(username))
-            .unwrap();
+            .ok_or_else(|| std::io::Error::other("fixture entry not found"))?;
         let (id, path, title) = rows
             .iter()
             .find(|row| row.0 == *stored.id().uuid().as_bytes())
-            .unwrap();
+            .ok_or_else(|| std::io::Error::other("fixture row not found"))?;
         assert_eq!(path, "Synthetic / Duplicates");
         assert_eq!(title, "Shared login");
         assert_eq!(
@@ -365,24 +369,29 @@ fn duplicate_titles_resolve_current_fields_by_stored_uuid() {
     let reopened = open_for_visit(DUPLICATES_FIXTURE);
     assert_ne!(session, reopened);
     assert_eq!(visit_entries(session, b""), (1, vec![]));
-    assert_eq!(details(session, &rows[0].0), (1, vec![]));
-    assert_eq!(reveal(session, &rows[0].0), (1, vec![]));
+    assert_eq!(details(session, &first.0), (1, vec![]));
+    assert_eq!(reveal(session, &first.0), (1, vec![]));
     commonsafe_lock(reopened);
+    Ok(())
 }
 
 #[test]
-fn interop_lookups_exclude_history_and_handle_absent_fields() {
+fn interop_lookups_exclude_history_and_handle_absent_fields() -> std::io::Result<()> {
     let session = open_for_visit(FIXTURE);
     let (status, rows) = visit_entries(session, b"");
     assert_eq!(status, 0);
     assert_eq!(rows.len(), 1);
-    let id = &rows[0].0;
+    let id = &rows
+        .first()
+        .ok_or_else(|| std::io::Error::other("fixture row is missing"))?
+        .0;
     assert_eq!(
         details(session, id),
         (0, vec![(String::new(), String::new())])
     );
     assert_eq!(reveal(session, id), (0, vec!["synthetic-before".into()]));
     commonsafe_lock(session);
+    Ok(())
 }
 
 #[test]
