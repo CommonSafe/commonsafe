@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement to an ordinary CommonSafe workflow.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This request is public. Use fictional examples only. Leave out real vault
+        files, passwords, keys, account identifiers, personal data, and raw logs.
+        For suspected security issues, follow the [security policy](https://github.com/CommonSafe/commonsafe/blob/main/SECURITY.md).
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What are you trying to do?
+      description: Describe the workflow, the platform if relevant, and where you get stuck today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What should change?
+      description: Describe the smallest useful improvement and what you would expect to see when it works.
+    validations:
+      required: true
