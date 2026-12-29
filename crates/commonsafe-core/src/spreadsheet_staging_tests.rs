@@ -18,8 +18,8 @@ impl Drop for Cleanup {
     }
 }
 
-fn workspace(groups: &[&str]) -> (CreatedVault, Cleanup, Vec<GroupId>) {
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+fn workspace(groups: &[&str]) -> std::io::Result<(CreatedVault, Cleanup, Vec<GroupId>)> {
+    let mut editor = CreatedVault::new(PASSWORD).fixture("Create fictional staging workspace")?;
     let cleanup = Cleanup(editor.workspace.path().to_owned());
     let ids = with_session_result(editor.session(), |vault| {
         let mut root = vault.db.root_mut();
@@ -35,9 +35,9 @@ fn workspace(groups: &[&str]) -> (CreatedVault, Cleanup, Vec<GroupId>) {
             .collect();
         Some(ids)
     })
-    .unwrap();
-    editor.save().unwrap();
-    (editor, cleanup, ids)
+    .fixture("Prepare fictional staging groups")?;
+    editor.save().fixture("Save fictional staging workspace")?;
+    Ok((editor, cleanup, ids))
 }
 
 fn selected(editor: &CreatedVault, group: GroupId, literal: bool, separate: bool) -> Decision {
@@ -56,9 +56,9 @@ fn spreadsheet_staging_matrix_reopens_eight_entries_and_preserves_originals() ->
 {
     let table = Table::parse(CSV, Format::Csv).fixture("Parse staging corpus")?;
     let columns = super::super::tests::mapping();
-    let (family, _family, family_groups) = workspace(&["Mail", "Finance"]);
-    let (child, _child, child_groups) = workspace(&["School", "Mail"]);
-    let (lab, _lab, lab_groups) = workspace(&["Infrastructure"]);
+    let (family, _family, family_groups) = workspace(&["Mail", "Finance"])?;
+    let (child, _child, child_groups) = workspace(&["School", "Mail"])?;
+    let (lab, _lab, lab_groups) = workspace(&["Infrastructure"])?;
     let [family_mail, family_finance] = family_groups.as_slice() else {
         return Err(std::io::Error::other("Unexpected fixture groups"));
     };
@@ -212,7 +212,7 @@ fn spreadsheet_staging_matrix_reopens_eight_entries_and_preserves_originals() ->
 fn spreadsheet_staging_refuses_unreviewed_and_changed_destinations() -> std::io::Result<()> {
     let table = Table::parse(CSV, Format::Csv).fixture("Parse staging refusal corpus")?;
     let columns = super::super::tests::mapping();
-    let (mut editor, _cleanup, groups) = workspace(&["Infrastructure", "Other"]);
+    let (mut editor, _cleanup, groups) = workspace(&["Infrastructure", "Other"])?;
     let [primary, alternate] = groups.as_slice() else {
         return Err(std::io::Error::other("Expected two staging fixture groups"));
     };
@@ -244,7 +244,7 @@ fn spreadsheet_staging_refuses_unreviewed_and_changed_destinations() -> std::io:
     let review =
         Review::new(&table, &columns, &decisions, &auth).fixture("Review expected group")?;
     assert_eq!(review.stage(&[]).err(), Some(StagingError::Destination));
-    let (other, _other_cleanup, _) = workspace(&["Infrastructure"]);
+    let (other, _other_cleanup, _) = workspace(&["Infrastructure"])?;
     assert_eq!(
         review.stage(&[&other]).err(),
         Some(StagingError::Destination)
@@ -329,7 +329,7 @@ fn spreadsheet_staging_interruption_child() {
 }
 
 #[test]
-fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() {
+fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() -> std::io::Result<()> {
     use crate::created_vault::{crash_tests::ChildGuard, CreatedStore};
     use std::{
         io::Write,
@@ -337,19 +337,26 @@ fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() {
         process::{Command, Stdio},
     };
 
-    let table = Table::parse(CSV, Format::Csv).unwrap();
+    let table = Table::parse(CSV, Format::Csv).fixture("Parse fictional staging corpus")?;
     let columns = super::super::tests::mapping();
-    let (family, _family, family_groups) = workspace(&["Finance"]);
-    let (child, _child, child_groups) = workspace(&["School"]);
-    let (lab, _lab, lab_groups) = workspace(&["Infrastructure"]);
+    let (family, _family, family_groups) = workspace(&["Finance"])?;
+    let (child, _child, child_groups) = workspace(&["School"])?;
+    let (lab, _lab, lab_groups) = workspace(&["Infrastructure"])?;
     let editors = [&family, &child, &lab];
-    let authorized = editors.map(|editor| Authorized::bind(editor).unwrap());
+    let authorized = [
+        Authorized::bind(&family).fixture("Authorize family fixture")?,
+        Authorized::bind(&child).fixture("Authorize child fixture")?,
+        Authorized::bind(&lab).fixture("Authorize lab fixture")?,
+    ];
     let mut decisions = [Decision::Skip; 10];
     decisions[1] = selected(&family, family_groups[0], false, false);
     decisions[4] = selected(&child, child_groups[0], false, false);
     decisions[2] = selected(&lab, lab_groups[0], true, false);
-    let review = Review::new(&table, &columns, &decisions, &authorized).unwrap();
-    let mut candidates = review.stage(&editors).unwrap();
+    let review = Review::new(&table, &columns, &decisions, &authorized)
+        .fixture("Review fictional staging selections")?;
+    let mut candidates = review
+        .stage(&editors)
+        .fixture("Stage fictional candidates")?;
     candidates.sort_by_key(|candidate| {
         editors
             .iter()
@@ -358,49 +365,57 @@ fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() {
     });
     assert_eq!(candidates.len(), 3);
 
-    let stores = [(); 3].map(|()| CreatedStore::new().unwrap());
+    let stores = [
+        CreatedStore::new().fixture("Create first candidate store")?,
+        CreatedStore::new().fixture("Create second candidate store")?,
+        CreatedStore::new().fixture("Create third candidate store")?,
+    ];
     let _cleanup = stores
         .each_ref()
         .map(|store| Cleanup(store.path().to_owned()));
-    let names = |store: &CreatedStore| {
-        let mut names = fs::read_dir(store.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect::<Vec<_>>();
+    let names = |store: &CreatedStore| -> std::io::Result<Vec<_>> {
+        let mut names = fs::read_dir(store.path())?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<Vec<_>>>()?;
         names.sort();
-        names
+        Ok(names)
     };
-    let third_before = names(&stores[2]);
+    let third_before = names(&stores[2])?;
     let mut worker = ChildGuard(
-        Command::new(std::env::current_exe().unwrap())
+        Command::new(std::env::current_exe()?)
             .args(["--exact", INTERRUPT_HELPER, "--ignored"])
             .env(INTERRUPT_FIXTURE, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .spawn()
-            .unwrap(),
+            .spawn()?,
     );
-    let mut input = worker.0.stdin.take().unwrap();
+    let mut input = worker.0.stdin.take().fixture("Open fixture worker input")?;
     for (store, candidate) in stores.iter().zip(&candidates) {
-        input.write_all(store.id().as_bytes()).unwrap();
-        input
-            .write_all(&u32::try_from(candidate.bytes.len()).unwrap().to_le_bytes())
-            .unwrap();
-        input.write_all(&candidate.bytes).unwrap();
+        input.write_all(store.id().as_bytes())?;
+        input.write_all(
+            &u32::try_from(candidate.bytes.len())
+                .fixture("Fixture candidate byte count")?
+                .to_le_bytes(),
+        )?;
+        input.write_all(&candidate.bytes)?;
     }
     drop(input);
     assert_eq!(worker.wait_bounded().signal(), Some(libc::SIGKILL));
 
-    let recovered = CreatedStore::open(stores[0].id()).unwrap().load().unwrap();
+    let recovered = CreatedStore::open(stores[0].id())
+        .fixture("Open recovered fictional candidate store")?
+        .load()
+        .fixture("Load recovered fictional candidate")?;
     assert!(recovered.snapshot.bytes == candidates[0].bytes);
-    let vault = Vault::open(&recovered.snapshot.bytes, PASSWORD).unwrap();
+    let vault = Vault::open(&recovered.snapshot.bytes, PASSWORD)
+        .fixture("Open recovered fictional candidate")?;
     assert!(vault.write_key().is_none());
     assert_eq!(vault.db.iter_all_entries().count(), 2);
     let imported = vault
         .db
         .iter_all_entries()
         .find(|entry| entry.parent().id() == family_groups[0])
-        .unwrap();
+        .fixture("Find imported fictional entry")?;
     assert!(imported.get_username() == Some(table.rows[1][2].as_str()));
     assert!(imported.get_password() == Some(table.rows[1][3].as_str()));
     assert!(imported.fields[fields::PASSWORD].is_protected());
@@ -411,7 +426,7 @@ fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() {
     for store in &stores[1..] {
         assert_eq!(
             CreatedStore::open(store.id())
-                .unwrap()
+                .fixture("Open remaining fictional candidate store")?
                 .load()
                 .unwrap_err()
                 .kind(),
@@ -433,18 +448,29 @@ fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() {
     };
     let flushed = staged_files(&stores[1]);
     assert_eq!(flushed.len(), 1);
-    assert!(fs::read(&flushed[0]).unwrap() == candidates[1].bytes);
-    assert_eq!(names(&stores[2]), third_before);
+    let flushed_file = flushed.first().fixture("Find flushed fictional stage")?;
+    let second_candidate = candidates
+        .get(1)
+        .fixture("Find second fictional candidate")?;
+    assert!(fs::read(flushed_file)? == second_candidate.bytes);
+    assert_eq!(names(&stores[2])?, third_before);
 
     for (editor, source) in editors.into_iter().zip(authorized) {
         let disk = CreatedStore::open(editor.workspace.id())
-            .unwrap()
+            .fixture("Open fictional source store")?
             .load()
-            .unwrap();
-        assert!(disk == *editor.latest.as_ref().unwrap());
+            .fixture("Load fictional source store")?;
+        assert!(
+            disk == *editor
+                .latest
+                .as_ref()
+                .fixture("Read fictional source snapshot")?
+        );
         assert!(disk.snapshot == source.snapshot);
-        let reopened = Vault::open(&disk.snapshot.bytes, PASSWORD).unwrap();
+        let reopened = Vault::open(&disk.snapshot.bytes, PASSWORD)
+            .fixture("Reopen fictional source snapshot")?;
         assert!(reopened.write_key().is_none());
         assert_eq!(reopened.db.iter_all_entries().count(), 1);
     }
+    Ok(())
 }
