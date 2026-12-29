@@ -6,6 +6,20 @@ on:
 permissions:
   contents: read
 jobs:
+  no-new-lint-suppressions:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Test lint suppression guard
+        run: python3 ci/test-no-new-lint-suppressions.py
+      - name: Reject newly introduced source lint suppressions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 ci/check-no-new-lint-suppressions.py --base "$BASE_SHA" --head "$(git rev-parse HEAD)"
   rust-macos:
     runs-on: macos-15
     steps:
