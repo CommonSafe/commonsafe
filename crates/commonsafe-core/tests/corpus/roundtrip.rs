@@ -34,18 +34,18 @@ fn isolated_vault(bytes: &[u8]) -> Vault {
 }
 
 #[test]
-fn one_edit_preserves_the_modeled_kdbx41_matrix() {
+fn one_edit_preserves_the_modeled_kdbx41_matrix() -> Result<(), Box<dyn std::error::Error>> {
     let output = std::env::var_os("COMMONSAFE_CORPUS_OUTPUT");
     for &(name, bytes) in MATRIX {
         let mut vault = isolated_vault(bytes);
-        let mut expected = Database::parse(bytes, key()).unwrap();
+        let mut expected = Database::parse(bytes, key())?;
         assert_eq!(expected.config.version, DatabaseVersion::KDB4(1), "{name}");
 
         let cipher = match expected.config.outer_cipher_config {
             OuterCipherConfig::AES256 => "aes",
             OuterCipherConfig::ChaCha20 => "chacha20",
             OuterCipherConfig::Twofish => "twofish",
-            ref other => panic!("unexpected cipher {other:?}"),
+            ref other => return Err(format!("unexpected cipher {other:?}").into()),
         };
         let kdf = match expected.config.kdf_config {
             KdfConfig::Aes { rounds: 1000 } => "aes",
@@ -61,7 +61,7 @@ fn one_edit_preserves_the_modeled_kdbx41_matrix() {
                 parallelism: 1,
                 ..
             } => "argon2id",
-            ref other => panic!("unexpected KDF settings {other:?}"),
+            ref other => return Err(format!("unexpected KDF settings {other:?}").into()),
         };
         assert_eq!(name, format!("4.1-{cipher}-{kdf}"));
         let compression = if name == "4.1-twofish-aes" {
@@ -71,40 +71,72 @@ fn one_edit_preserves_the_modeled_kdbx41_matrix() {
         };
         assert_eq!(expected.config.compression_config, compression, "{name}");
 
-        let entry = expected.entry(target()).unwrap();
-        let protected = &entry.fields["Protected extra"];
+        let entry = expected
+            .entry(target())
+            .ok_or("Missing modeled fixture entry")?;
+        let protected = entry
+            .fields
+            .get("Protected extra")
+            .ok_or("Missing protected fixture field")?;
         assert!(protected.is_protected(), "{name}");
         assert_eq!(protected.get(), " private 東京 🔒 ", "{name}");
         assert_eq!(
-            expected.meta.custom_data["org.example.fixture"].value,
+            expected
+                .meta
+                .custom_data
+                .get("org.example.fixture")
+                .ok_or("Missing modeled fixture custom data")?
+                .value,
             Some(CustomDataValue::String("opaque metadata & 雪".into())),
             "{name}"
         );
         let attachment_entry = expected
             .entry(EntryId::from_uuid(Uuid::from_u128(13)))
-            .unwrap();
-        let (filename, attachment) = attachment_entry.attachments_named().next().unwrap();
+            .ok_or("Missing attachment fixture entry")?;
+        let (filename, attachment) = attachment_entry
+            .attachments_named()
+            .next()
+            .ok_or("Missing modeled attachment")?;
         assert_eq!(
             (filename, attachment.data.get().as_slice()),
             ("sample.bin", ATTACHMENT),
             "{name}"
         );
-        let history = entry.history.as_ref().unwrap().get_entries();
+        let history = entry
+            .history
+            .as_ref()
+            .ok_or("Missing modeled fixture history")?
+            .get_entries();
         assert_eq!(history.len(), 1, "{name}");
-        assert_eq!(history[0].get_password(), Some("historical 🔑"), "{name}");
-        assert!(history[0].fields[fields::PASSWORD].is_protected(), "{name}");
+        let historic = history
+            .first()
+            .ok_or("Missing modeled fixture history version")?;
+        assert_eq!(historic.get_password(), Some("historical 🔑"), "{name}");
+        assert!(
+            historic
+                .fields
+                .get(fields::PASSWORD)
+                .ok_or("Missing historical fixture field")?
+                .is_protected(),
+            "{name}"
+        );
 
         expected
             .entry_mut(target())
-            .unwrap()
+            .ok_or("Missing expected entry for fixture edit")?
             .set_protected(fields::PASSWORD, EDITED);
-        vault.change_password(target(), EDITED).unwrap();
-        let snapshot = vault.save_snapshot().unwrap();
+        vault.change_password(target(), EDITED).map_err(|error| {
+            std::io::Error::other(format!("Apply modeled fixture edit: {error:?}"))
+        })?;
+        let snapshot = vault.save_snapshot().map_err(|error| {
+            std::io::Error::other(format!("Serialize modeled fixture: {error:?}"))
+        })?;
         assert!(
-            Database::parse(&snapshot, key()).unwrap() == expected,
+            Database::parse(&snapshot, key())? == expected,
             "{name} modeled contents changed"
         );
-        let reopened = Vault::open(&snapshot, MASTER).unwrap();
+        let reopened = Vault::open(&snapshot, MASTER)
+            .map_err(|error| std::io::Error::other(format!("Reopen modeled fixture: {error:?}")))?;
         assert!(
             reopened.save_key.is_none(),
             "{name} output gained write access"
@@ -112,12 +144,11 @@ fn one_edit_preserves_the_modeled_kdbx41_matrix() {
 
         // The independent reader uses a fresh temporary directory and these fixed filenames.
         if let Some(directory) = &output {
-            File::create_new(Path::new(directory).join(format!("{name}.kdbx")))
-                .unwrap()
-                .write_all(&snapshot)
-                .unwrap();
+            File::create_new(Path::new(directory).join(format!("{name}.kdbx")))?
+                .write_all(&snapshot)?;
         }
     }
+    Ok(())
 }
 
 #[test]
@@ -329,7 +360,8 @@ fn check_independent_rich_edit(source: &[u8], candidate_name: &str) {
 }
 
 #[test]
-fn rich_created_vault_reopens_without_dropping_untouched_fields() {
+fn rich_created_vault_reopens_without_dropping_untouched_fields(
+) -> Result<(), Box<dyn std::error::Error>> {
     use keepass::db::{CustomDataItem, GroupId, Times, Value};
 
     let created = Times::epoch();
@@ -352,13 +384,13 @@ fn rich_created_vault_reopens_without_dropping_untouched_fields() {
     db.deleted_objects.insert(removed_id, Some(created));
     db.root_mut().name = "Synthetic family".into();
     let mut root = db.root_mut();
-    root.add_group_with_id(trash_id).unwrap().name = "Recycle Bin".into();
-    let mut group = root.add_group_with_id(group_id).unwrap();
+    root.add_group_with_id(trash_id)?.name = "Recycle Bin".into();
+    let mut group = root.add_group_with_id(group_id)?;
     group.name = "Household".into();
     group.tags.push("group-sentinel".into());
-    let mut archive = group.add_group_with_id(archive_id).unwrap();
+    let mut archive = group.add_group_with_id(archive_id)?;
     archive.name = "Archive".into();
-    let mut entry = archive.add_entry_with_id(target()).unwrap();
+    let mut entry = archive.add_entry_with_id(target())?;
     entry.set_unprotected(fields::TITLE, "Synthetic service");
     entry.set_unprotected("Email", "synthetic@example.invalid");
     entry.set_protected("Recovery reference", "dummy 東京");
@@ -379,19 +411,23 @@ fn rich_created_vault_reopens_without_dropping_untouched_fields() {
     entry.add_attachment("fixture.bin", Value::protected(ATTACHMENT.to_vec()));
     let png = data_encoding::BASE64.decode(
         b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJxsAAAAASUVORK5CYII=",
-    ).unwrap();
+    )?;
     let mut icon = entry.set_icon_custom_new(png.clone());
     icon.name = Some("Synthetic icon".into());
     icon.last_modification_time = Some(created);
-    entry.move_to(group_id).unwrap();
+    entry.move_to(group_id)?;
 
     let mut source = Vec::new();
-    db.save(&mut source, create_key()).unwrap();
+    db.save(&mut source, create_key())?;
     let mut writable = isolated_vault(&source);
     writable
         .edit_entry(target(), super::EntryField::Title, "Edited service")
-        .unwrap();
-    let candidate = writable.save_snapshot().unwrap();
+        .map_err(|error| {
+            std::io::Error::other(format!("Edit fictional rich fixture title: {error:?}"))
+        })?;
+    let candidate = writable.save_snapshot().map_err(|error| {
+        std::io::Error::other(format!("Serialize edited rich fixture: {error:?}"))
+    })?;
     assert_ne!(source, candidate);
     export_rich_specimen("commonsafe-created-rich.kdbx", &candidate);
 
@@ -422,22 +458,40 @@ fn rich_created_vault_reopens_without_dropping_untouched_fields() {
         ] {
             assert!(embedded.contains(marker), "missing XML marker {marker}");
         }
-        let parsed = Database::parse(bytes, create_key()).unwrap();
-        let checked = Database::parse_kdbx41_for_write(bytes, create_key(), || false).unwrap();
+        let parsed = Database::parse(bytes, create_key())?;
+        let checked = Database::parse_kdbx41_for_write(bytes, create_key(), || false)?;
         assert_eq!(parsed, checked);
-        let entry = parsed.entry(target()).unwrap();
+        let entry = parsed.entry(target()).ok_or("Missing rich fixture entry")?;
         assert_eq!(entry.get_title(), Some(title));
         assert_eq!(entry.parent().id(), group_id);
-        assert_eq!(entry.previous_parent().unwrap().id(), archive_id);
+        assert_eq!(
+            entry
+                .previous_parent()
+                .ok_or("Missing previous parent")?
+                .id(),
+            archive_id
+        );
         assert_eq!(entry.get("Email"), Some("synthetic@example.invalid"));
-        assert!(!entry.fields["Email"].is_protected());
+        assert!(!entry
+            .fields
+            .get("Email")
+            .ok_or("Missing Email field")?
+            .is_protected());
         assert_eq!(entry.get("Recovery reference"), Some("dummy 東京"));
-        assert!(entry.fields["Recovery reference"].is_protected());
+        assert!(entry
+            .fields
+            .get("Recovery reference")
+            .ok_or("Missing recovery reference field")?
+            .is_protected());
         assert_eq!(
             entry.get(fields::NOTES),
             Some("first synthetic line\nsecond synthetic line")
         );
-        assert!(entry.fields[fields::NOTES].is_protected());
+        assert!(entry
+            .fields
+            .get(fields::NOTES)
+            .ok_or("Missing fictional notes")?
+            .is_protected());
         assert_eq!(entry.get_password(), Some("current synthetic value"));
         assert_eq!(entry.times.creation, Some(created));
         assert_eq!(entry.times.expiry, created);
@@ -447,39 +501,66 @@ fn rich_created_vault_reopens_without_dropping_untouched_fields() {
         assert_eq!(entry.tags, ["entry-sentinel"]);
         assert_eq!(entry.parent().tags, ["group-sentinel"]);
         assert_eq!(
-            entry.history.as_ref().unwrap().get_entries()[0].get_password(),
+            entry
+                .history
+                .as_ref()
+                .ok_or("Missing rich fixture history")?
+                .get_entries()
+                .first()
+                .ok_or("Missing first history version")?
+                .get_password(),
             Some("older synthetic value")
         );
-        let attachment = entry.attachment_by_name("fixture.bin").unwrap();
+        let attachment = entry
+            .attachment_by_name("fixture.bin")
+            .ok_or("Missing rich fixture attachment")?;
         assert_eq!(attachment.data.get().as_slice(), ATTACHMENT);
         assert!(attachment.data.is_protected());
-        let icon = entry.custom_icon().unwrap();
+        let icon = entry.custom_icon().ok_or("Missing rich fixture icon")?;
         assert_eq!(icon.data, png);
         assert_eq!(icon.name.as_deref(), Some("Synthetic icon"));
         assert_eq!(icon.last_modification_time, Some(created));
-        assert_eq!(parsed.recycle_bin().unwrap().id(), trash_id);
-        assert_eq!(parsed.deleted_objects[&removed_id], Some(created));
         assert_eq!(
-            parsed.meta.custom_data["org.example.synthetic"].last_modification_time,
+            parsed
+                .recycle_bin()
+                .ok_or("Missing rich fixture recycle bin")?
+                .id(),
+            trash_id
+        );
+        assert_eq!(
+            parsed.deleted_objects.get(&removed_id),
+            Some(&Some(created))
+        );
+        assert_eq!(
+            parsed
+                .meta
+                .custom_data
+                .get("org.example.synthetic")
+                .ok_or("Missing synthetic custom metadata")?
+                .last_modification_time,
             Some(created)
         );
-        let mut ordinary = Vault::open(bytes, MASTER).unwrap();
+        let mut ordinary = Vault::open(bytes, MASTER).map_err(|error| {
+            std::io::Error::other(format!("Open rich fixture as ordinary vault: {error:?}"))
+        })?;
         assert_eq!(
             ordinary.change_password(target(), EDITED),
             Err(Error::ReadOnly)
         );
         assert_eq!(ordinary.serialize(MASTER), Err(Error::ReadOnly));
     }
+    Ok(())
 }
 
 #[test]
-fn attachment_reverse_links_cover_live_and_historical_versions() {
+fn attachment_reverse_links_cover_live_and_historical_versions(
+) -> Result<(), Box<dyn std::error::Error>> {
     use keepass::db::Value;
 
     let mut db = Database::new();
     db.config.kdf_config = KdfConfig::Aes { rounds: 1_000 };
     let mut root = db.root_mut();
-    let mut entry = root.add_entry_with_id(target()).unwrap();
+    let mut entry = root.add_entry_with_id(target())?;
     entry.set_unprotected(fields::TITLE, "Historical synthetic");
     entry.add_attachment("shared.bin", Value::protected(vec![0, 7, 255]));
     let history = (*entry).clone();
@@ -490,33 +571,54 @@ fn attachment_reverse_links_cover_live_and_historical_versions() {
     entry.set_unprotected(fields::TITLE, "Live synthetic");
     entry.add_attachment("distinct.bin", Value::unprotected(vec![9, 0, 13]));
     let mut source = Vec::new();
-    db.save(&mut source, key()).unwrap();
+    db.save(&mut source, key())?;
 
-    let check = |bytes: &[u8], expected_live| {
-        let reopened = Database::parse(bytes, key()).unwrap();
-        let live = reopened.entry(target()).unwrap();
-        let prior = live.historical(0).unwrap();
-        let shared = live.attachment_by_name("shared.bin").unwrap();
+    let check = |bytes: &[u8], expected_live| -> Result<(), Box<dyn std::error::Error>> {
+        let reopened = Database::parse(bytes, key())?;
+        let live = reopened
+            .entry(target())
+            .ok_or("Missing live attachment fixture entry")?;
+        let prior = live
+            .historical(0)
+            .ok_or("Missing historical attachment fixture entry")?;
+        let shared = live
+            .attachment_by_name("shared.bin")
+            .ok_or("Missing shared attachment")?;
         assert_eq!(
             shared.id(),
-            prior.attachment_by_name("shared.bin").unwrap().id()
+            prior
+                .attachment_by_name("shared.bin")
+                .ok_or("Missing historical shared attachment")?
+                .id()
         );
         assert_eq!(shared.data.get().as_slice(), &[0, 7, 255]);
         assert!(shared.data.is_protected());
         let current = shared
             .entries(false)
-            .map(|entry| entry.get_title().unwrap().to_owned())
-            .collect::<Vec<_>>();
+            .map(|entry| {
+                entry
+                    .get_title()
+                    .map(str::to_owned)
+                    .ok_or("Missing live fixture title")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         assert_eq!(current, [expected_live]);
         let mut all = shared
             .entries(true)
-            .map(|entry| entry.get_title().unwrap().to_owned())
-            .collect::<Vec<_>>();
+            .map(|entry| {
+                entry
+                    .get_title()
+                    .map(str::to_owned)
+                    .ok_or("Missing retained fixture title")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         all.sort_unstable();
         let mut expected = [expected_live, "Historical synthetic"];
         expected.sort_unstable();
         assert_eq!(all, expected);
-        let distinct = live.attachment_by_name("distinct.bin").unwrap();
+        let distinct = live
+            .attachment_by_name("distinct.bin")
+            .ok_or("Missing distinct attachment")?;
         assert_ne!(shared.id(), distinct.id());
         assert_eq!(distinct.data.get().as_slice(), &[9, 0, 13]);
         assert!(!distinct.data.is_protected());
@@ -535,13 +637,22 @@ fn attachment_reverse_links_cover_live_and_historical_versions() {
                 .count(),
             1
         );
+        Ok(())
     };
-    check(&source, "Live synthetic");
+    check(&source, "Live synthetic")?;
     let mut writable = isolated_vault(&source);
     writable
         .edit_entry(target(), super::EntryField::Title, "Edited synthetic")
-        .unwrap();
-    check(&writable.save_snapshot().unwrap(), "Edited synthetic");
+        .map_err(|error| {
+            std::io::Error::other(format!("Edit live attachment fixture title: {error:?}"))
+        })?;
+    check(
+        &writable.save_snapshot().map_err(|error| {
+            std::io::Error::other(format!("Serialize edited attachment fixture: {error:?}"))
+        })?,
+        "Edited synthetic",
+    )?;
+    Ok(())
 }
 
 #[test]
