@@ -16,6 +16,12 @@ if [ "$(swiftlint version)" != '0.61.0' ]; then
 fi
 cd "$(dirname "$0")/.."
 export CARGO_NET_OFFLINE=true
+# Prefer the explicitly selected toolchain's Clippy and rustc over any
+# unrelated system installation. This keeps cross-target sysroots aligned.
+pinned_clippy=$(rustup which --toolchain 1.100.0 cargo-clippy)
+test -x "$pinned_clippy"
+PATH="$(dirname "$pinned_clippy"):$PATH"
+export PATH
 
 run_check() {
     label=$1

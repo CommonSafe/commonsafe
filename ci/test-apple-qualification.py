@@ -23,9 +23,12 @@ class AppleQualificationTests(unittest.TestCase):
         if SCRIPT.exists():
             shutil.copyfile(SCRIPT, self.script)
         self.calls = self.root / "calls"
+        self.toolchain_bin = self.root / "pinned toolchain" / "bin"
+        self.toolchain_bin.mkdir(parents=True)
+        self.stub(self.toolchain_bin / "cargo-clippy", "exit 0\n")
         self.stub(self.bin / "uname", "case \"$1\" in -s) echo Darwin ;; -m) echo \"${ARCH:-arm64}\" ;; *) exit 2 ;; esac\n")
         self.stub(self.bin / "swiftlint", 'echo "${STYLE_VERSION:-0.61.0}"\n')
-        self.stub(self.bin / "rustup", 'printf "%s\\n" "$*" >> "$CALLS"\ncase "$*" in *"${FAIL_TARGET:-never}"*) exit 19 ;; esac\n')
+        self.stub(self.bin / "rustup", 'if [ "$1" = which ]; then printf "%s\\n" "$TOOLCHAIN_BIN/cargo-clippy"; exit 0; fi\ncase "$PATH" in "$TOOLCHAIN_BIN":*) ;; *) exit 97 ;; esac\nprintf "%s\\n" "$*" >> "$CALLS"\ncase "$*" in *"${FAIL_TARGET:-never}"*) exit 19 ;; esac\n')
         self.stub(self.ci / "check-fast-feedback.sh", 'echo "portable $*" >> "$CALLS"\n')
         self.stub(self.ci / "check-swift-style.sh", 'echo "Swift style" >> "$CALLS"\n')
 
@@ -35,7 +38,7 @@ class AppleQualificationTests(unittest.TestCase):
         path.chmod(0o755)
 
     def run_candidate(self, **kwargs):
-        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", CALLS=str(self.calls), **kwargs)
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", CALLS=str(self.calls), TOOLCHAIN_BIN=str(self.toolchain_bin), **kwargs)
         result = subprocess.run(["sh", str(self.script), "base"], env=env, capture_output=True, text=True)
         calls = self.calls.read_text().splitlines() if self.calls.exists() else []
         return result, calls
