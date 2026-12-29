@@ -26,6 +26,20 @@ jobs:
         run: cargo +1.100.0 clippy --locked --target aarch64-apple-ios-sim --lib --no-default-features --features mobile-created-vault -- -D warnings
       - name: Require shared workspace lint inheritance
         run: python3 ci/check-rust-lint-inheritance.py
+      - name: Require the established Swift style gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools_dir="$(mktemp -d "$RUNNER_TEMP/swiftlint.XXXXXX")"
+          curl --fail --silent --show-error --location --proto '=https' --retry 2 --max-time 180 \
+            https://github.com/realm/SwiftLint/releases/download/0.61.0/portable_swiftlint.zip \
+            -o "$tools_dir/portable_swiftlint.zip"
+          printf '%s  %s\n' '2342f3784307a02117e18f745fcd350c6acc6cab0e521c0c0e01c32a53a3b274' \
+            "$tools_dir/portable_swiftlint.zip" | shasum -a 256 -c -
+          unzip -p "$tools_dir/portable_swiftlint.zip" swiftlint > "$tools_dir/swiftlint"
+          chmod 0755 "$tools_dir/swiftlint"
+          test "$("$tools_dir/swiftlint" version)" = '0.61.0'
+          PATH="$tools_dir:$PATH" ./ci/check-swift-style.sh
   rust-windows:
     runs-on: windows-2022
     steps:
