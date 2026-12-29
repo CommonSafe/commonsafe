@@ -1,7 +1,8 @@
 use super::*;
 
 #[test]
-fn browser_csv_presets_recognize_only_closed_header_signatures() {
+#[deny(clippy::unwrap_used)]
+fn browser_csv_presets_recognize_only_closed_header_signatures() -> Result<(), PresetError> {
     for (bytes, expected) in [
         (
             include_bytes!("../../../fixtures/browser-csv-import/chrome.csv").as_slice(),
@@ -24,11 +25,8 @@ fn browser_csv_presets_recognize_only_closed_header_signatures() {
             Source::Apple,
         ),
     ] {
-        assert_eq!(BrowserCsv::parse(bytes, None).unwrap().source, expected);
-        assert_eq!(
-            BrowserCsv::parse(bytes, Some(expected)).unwrap().source,
-            expected
-        );
+        assert_eq!(BrowserCsv::parse(bytes, None)?.source, expected);
+        assert_eq!(BrowserCsv::parse(bytes, Some(expected))?.source, expected);
         assert!(
             matches!(
                 BrowserCsv::parse(bytes, Some(Source::Firefox)),
@@ -63,6 +61,7 @@ fn browser_csv_presets_recognize_only_closed_header_signatures() {
             matches!(BrowserCsv::parse(input, None), Err(PresetError::Csv(error)) if error == failure)
         );
     }
+    Ok(())
 }
 
 #[test]

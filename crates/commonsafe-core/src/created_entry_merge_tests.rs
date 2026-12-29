@@ -49,17 +49,24 @@ pub(crate) fn choices(ids: &[EntryId]) -> Choices<'static> {
 }
 
 #[test]
-fn merge_plan_requires_exact_choices_for_two_three_and_eight_entries() {
+#[deny(clippy::indexing_slicing, clippy::unwrap_used)]
+fn merge_plan_requires_exact_choices_for_two_three_and_eight_entries() -> std::io::Result<()> {
     for count in [2, 3, 8] {
-        let mut vault = super::super::create("Synthetic planning only").unwrap();
+        let mut vault = super::super::create("Synthetic planning only")?;
         let ids = seed(&mut vault, count);
-        let plan = Plan::inspect(&vault, &ids, ids[0]).unwrap();
+        let (first_two, _) = ids
+            .split_first_chunk::<2>()
+            .ok_or_else(|| std::io::Error::other("Merge fixture needs two entries"))?;
+        let [first, second] = *first_two;
+        let plan = Plan::inspect(&vault, &ids, first).map_err(|error| {
+            std::io::Error::other(format!("Could not inspect merge fixture: {error:?}"))
+        })?;
         assert_eq!(plan.entries.len(), count);
-        assert_eq!(plan.survivor, ids[0]);
+        assert_eq!(plan.survivor, first);
         let mut reference_row = None;
         assert_eq!(
             plan.conflicts(|row, kind, key, id| {
-                if kind == 3 && key == "Reference" && id == Some(ids[0]) {
+                if kind == 3 && key == "Reference" && id == Some(first) {
                     reference_row = Some(row);
                 }
             }),
@@ -68,10 +75,15 @@ fn merge_plan_requires_exact_choices_for_two_three_and_eight_entries() {
         let mut row_choice = Choices::default();
         assert_eq!(reference_row, Some(if count == 2 { 2 } else { 3 }));
         assert_eq!(
-            plan.choose(&mut row_choice, reference_row.unwrap(), ids[0]),
+            plan.choose(
+                &mut row_choice,
+                reference_row
+                    .ok_or_else(|| std::io::Error::other("Missing Reference conflict row"))?,
+                first
+            ),
             Some(())
         );
-        assert_eq!(row_choice.fields.get("Reference"), Some(&ids[0]));
+        assert_eq!(row_choice.fields.get("Reference"), Some(&first));
         assert!(plan.resolve(Choices::default()).is_err());
         let mut missing = choices(&ids);
         missing.credentials = None;
@@ -79,11 +91,13 @@ fn merge_plan_requires_exact_choices_for_two_three_and_eight_entries() {
         let mut wrong = choices(&ids);
         wrong.fields.insert("Reference".into(), EntryId::new());
         assert!(plan.resolve(wrong).is_err());
-        let resolved = plan.resolve(choices(&ids)).unwrap();
-        assert_eq!(resolved.credentials, Some(ids[1]));
-        assert_eq!(resolved.fields["Reference"], ids[0]);
+        let resolved = plan.resolve(choices(&ids)).map_err(|error| {
+            std::io::Error::other(format!("Could not resolve merge fixture: {error:?}"))
+        })?;
+        assert_eq!(resolved.credentials, Some(second));
+        assert_eq!(resolved.fields.get("Reference"), Some(&first));
         assert_eq!(resolved.notes, choices(&ids).notes);
-        assert_eq!(resolved.note_source, Some(ids[0]));
+        assert_eq!(resolved.note_source, Some(first));
         assert!(plan.protected_notes && plan.tags.contains(&"Favorite".to_owned()));
         assert_eq!(plan.attachments.len(), if count == 2 { 2 } else { 3 });
         let renamed = if count == 2 {
@@ -94,34 +108,45 @@ fn merge_plan_requires_exact_choices_for_two_three_and_eight_entries() {
         assert!(plan.attachments.contains_key(renamed));
         let mut reordered = ids.clone();
         reordered.reverse();
-        let reverse = Plan::inspect(&vault, &reordered, ids[0]).unwrap();
+        let reverse = Plan::inspect(&vault, &reordered, first).map_err(|error| {
+            std::io::Error::other(format!(
+                "Could not inspect reordered merge fixture: {error:?}"
+            ))
+        })?;
         assert_eq!(plan.attachments, reverse.attachments);
     }
+    Ok(())
 }
 
 #[test]
-fn merge_plan_refuses_duplicate_missing_and_unsupported_identity() {
-    let mut vault = super::super::create("Synthetic planning only").unwrap();
+#[deny(clippy::indexing_slicing, clippy::unwrap_used)]
+fn merge_plan_refuses_duplicate_missing_and_unsupported_identity() -> std::io::Result<()> {
+    let mut vault = super::super::create("Synthetic planning only")?;
     let ids = seed(&mut vault, 9);
+    let (first_two, _) = ids
+        .split_first_chunk::<2>()
+        .ok_or_else(|| std::io::Error::other("Merge fixture needs two entries"))?;
+    let [first, second] = *first_two;
     assert_eq!(
-        Plan::inspect(&vault, &ids, ids[0]).err(),
+        Plan::inspect(&vault, &ids, first).err(),
         Some(Refusal::Selection)
     );
     assert_eq!(
-        Plan::inspect(&vault, &[ids[0], ids[0]], ids[0]).err(),
+        Plan::inspect(&vault, &[first, first], first).err(),
         Some(Refusal::Selection)
     );
     assert_eq!(
-        Plan::inspect(&vault, &[ids[0], EntryId::new()], ids[0]).err(),
+        Plan::inspect(&vault, &[first, EntryId::new()], first).err(),
         Some(Refusal::Selection)
     );
     vault
         .db
-        .entry_mut(ids[1])
-        .unwrap()
+        .entry_mut(second)
+        .ok_or_else(|| std::io::Error::other("Missing second merge fixture entry"))?
         .set_protected(" kpex_PASSKEY_fixture ", "fictional opaque marker");
     assert_eq!(
-        Plan::inspect(&vault, &ids[..2], ids[0]).err(),
+        Plan::inspect(&vault, first_two, first).err(),
         Some(Refusal::Unsupported)
     );
+    Ok(())
 }

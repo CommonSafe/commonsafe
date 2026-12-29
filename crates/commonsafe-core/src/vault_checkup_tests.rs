@@ -279,8 +279,11 @@ fn checkup_exact_url_and_password_boundaries() {
 }
 
 #[test]
-fn checkup_expiry_window_partition_and_unknown_fields_are_exact() {
-    let mut vault = crate::created_model::create(KEY).unwrap();
+#[deny(clippy::indexing_slicing, clippy::unwrap_used)]
+fn checkup_expiry_window_partition_and_unknown_fields_are_exact() -> std::io::Result<()> {
+    use std::io;
+
+    let mut vault = crate::created_model::create(KEY)?;
     let mut ids = Vec::new();
     for (until, enabled, url, password) in [
         (100, true, "http://example.invalid/private", "abcabcabc"),
@@ -294,25 +297,32 @@ fn checkup_expiry_window_partition_and_unknown_fields_are_exact() {
         entry.set_unprotected(fields::USERNAME, "Fictional username");
         entry.set_unprotected(fields::URL, url);
         entry.set_protected(fields::PASSWORD, password);
-        entry.times.set_expiry_unix_seconds(until).unwrap();
+        entry
+            .times
+            .set_expiry_unix_seconds(until)
+            .ok_or_else(|| io::Error::other("Invalid expiry fixture time"))?;
         entry.times.expires = Some(enabled);
         ids.push(entry.id().uuid());
     }
-    let results = scan(&vault, 100, 60, || false).unwrap();
-    assert_eq!(results.expired, [ids[0]]);
+    let [expired, next, boundary, _, _] = ids.as_slice() else {
+        return Err(io::Error::other("Expected five expiry fixture entries"));
+    };
+    let results = scan(&vault, 100, 60, || false)
+        .ok_or_else(|| io::Error::other("Could not scan expiry fixture"))?;
+    assert_eq!(results.expired, [*expired]);
     let mut expected = vec![
-        (5, ids[0], 0),
-        (6, ids[1], 0),
-        (6, ids[2], 0),
-        (7, ids[0], BLOCK_REPEAT),
-        (7, ids[2], SHORT),
-        (8, ids[1], PATTERN_UNAVAILABLE),
-        (8, ids[2], URL_UNAVAILABLE | PATTERN_UNAVAILABLE),
+        (5, *expired, 0),
+        (6, *next, 0),
+        (6, *boundary, 0),
+        (7, *expired, BLOCK_REPEAT),
+        (7, *boundary, SHORT),
+        (8, *next, PATTERN_UNAVAILABLE),
+        (8, *boundary, URL_UNAVAILABLE | PATTERN_UNAVAILABLE),
     ];
     expected.sort_unstable();
     assert_eq!(results.advisory, expected);
     assert!(scan(&vault, 100, 0, || false)
-        .unwrap()
+        .ok_or_else(|| io::Error::other("Could not scan zero-window expiry fixture"))?
         .advisory
         .iter()
         .all(|f| f.0 != 6));
@@ -330,6 +340,7 @@ fn checkup_expiry_window_partition_and_unknown_fields_are_exact() {
     ] {
         assert!(!rendered.contains(example));
     }
+    Ok(())
 }
 
 #[test]
