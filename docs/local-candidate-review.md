@@ -31,9 +31,9 @@ Require the relevant platform gates as well.
 
 ## Compare optional Rust audits separately
 
-The recorded Mac baseline at `410c543d9e7999d4fb0ac917e59666da1bcf99f0` has 136 sites in library and binary targets and 1,887 sites across all targets for the 15 rules below. These are measured debt counts, and neither is a strict-gate exemption. Refresh both when the exact parent, compiler or scope changes. Compare library/binary to library/binary and all targets to all targets. Keep the compiler, platform, features, flags and scope identical. Reviewers generate their own complete, successful logs on both trees. Candidate-supplied evidence does not satisfy this check.
+The recorded Mac baseline at `410c543d9e7999d4fb0ac917e59666da1bcf99f0` has 136 sites in library and binary targets and 1,887 sites across all targets for the 15 rules in the audit script. These are measured debt counts, and neither is a strict-gate exemption. Refresh both when the exact parent, compiler or scope changes. Compare library/binary to library/binary and all targets to all targets. Keep the compiler, platform, features, flags and scope identical. Reviewers generate their own complete, successful logs on both trees. Candidate-supplied evidence does not satisfy this check.
 
-Use the checked-in audit command from each respective tree; the script fixes the compiler, feature scope, and exact 15-rule audit set above. Keep stderr, exit status, compiler version, tree identity and command alongside the JSONL. The full optional reports and strict build checks are separate.
+Use the [checked-in audit script](../ci/run-optional-clippy.sh) from each tree. It fixes the compiler, feature scope, and exact 15-rule audit set. Keep stderr, exit status, compiler version, tree identity and command alongside the JSONL. The full optional reports and strict build checks are separate.
 
 ```sh
 ./ci/run-optional-clippy.sh lib
@@ -48,6 +48,12 @@ python3 ci/compare-local-clippy.py baseline-all.jsonl candidate-all.jsonl --touc
 ```
 
 Exit 1 means an increased category or a touched coordinate needs review. Exit 2 means invalid or incomplete evidence. Exit 0 means the helper found neither issue in the supplied logs and path list. A line shift can move an existing diagnostic. Use the actual diff to prove it is the same pre-existing site, record the mapping and keep the original logs. A replacement at the same coordinate can fool a coordinate match, so review matched sites on edited lines too. Hold the candidate if any site remains ambiguous or if the path list, scope, log origin or successful exit cannot be verified. The helper cannot verify those properties, evaluate assertions, execute commands or accept a change.
+
+When changing the audit comparison helper or its fixture tests, run its standalone contract tests. They use fictional Cargo records and require only the Python standard library.
+
+```sh
+python3 -B ci/test-compare-local-clippy.py
+```
 
 ## First pilot and stop criteria
 

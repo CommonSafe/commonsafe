@@ -1,8 +1,9 @@
 # Commonsafe for Windows
 
-Build on x64 Windows with Visual Studio 2022 Desktop development with C++, a Windows SDK, CMake 3.20 or later, and stable Rust with the x86_64-pc-windows-msvc target. Run from the repository root in PowerShell.
+Build on x64 Windows with Visual Studio 2022 Desktop development with C++, a Windows SDK, CMake 3.20 or later, and rustup. The build uses Rust 1.100.0 from [the repository toolchain file](../rust-toolchain.toml) and the x86_64-pc-windows-msvc target. Run from the repository root in PowerShell.
 
 ```powershell
+rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
 cmake -S windows -B build/windows -G "Visual Studio 17 2022" -A x64
 cmake --build build/windows --config Release
 ctest --test-dir build/windows -C Release --output-on-failure

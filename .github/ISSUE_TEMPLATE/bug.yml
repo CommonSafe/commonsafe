@@ -1,0 +1,31 @@
+name: Bug report
+description: Report an ordinary UI or functional problem using fictional data.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Use fictional examples only. Leave out real vault
+        files, passwords, keys, account identifiers, personal data, and raw logs.
+        For suspected security issues, follow the [security policy](https://github.com/CommonSafe/commonsafe/blob/main/SECURITY.md).
+  - type: input
+    id: environment
+    attributes:
+      label: Platform and CommonSafe revision
+      description: Give the OS version and CommonSafe build or commit if known.
+      placeholder: macOS 15, commit abc1234
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: List the actions using a bundled sample or a fictional example. If the problem is intermittent, say when you saw it.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and observed behavior
+      description: Describe both outcomes. Mention any checks you ran and what you could not verify. Summarize messages in your own words.
+    validations:
+      required: true
