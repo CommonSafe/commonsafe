@@ -205,11 +205,11 @@ pub(crate) fn exercise_native_icons<E>(
     .ok_or_else(|| std::io::Error::other("Set up custom icon fixture"))?;
     let mut choices = Vec::<Uuid>::new();
     extern "C" fn receive(context: *mut c_void, id: *const u8) {
-        // SAFETY: The fixture visitor supplies 16 initialized borrowed UUID bytes; context
-        // identifies the unique Vec out-parameter for this synchronous visitor.
-        unsafe {
-            (*context.cast::<Vec<Uuid>>()).push(Uuid::from_bytes(*id.cast::<[u8; 16]>()));
-        }
+        // SAFETY: Context identifies the unique live Vec out-parameter for this synchronous visitor.
+        let choices = unsafe { &mut *context.cast::<Vec<Uuid>>() };
+        // SAFETY: The fixture visitor supplies 16 initialized borrowed UUID bytes.
+        let bytes = unsafe { *id.cast::<[u8; 16]>() };
+        choices.push(Uuid::from_bytes(bytes));
     }
     let context = std::ptr::from_mut(&mut choices).cast();
     // SAFETY: Both fixture bridge functions borrow the live editor and the callback's unique Vec.

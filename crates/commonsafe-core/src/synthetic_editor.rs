@@ -435,9 +435,11 @@ mod tests {
     }
 
     extern "C" fn receive(context: *mut c_void, bytes: *const u8, len: usize) {
-        // SAFETY: Test callers provide live exclusive Vec contexts; the synchronous visitor
-        // supplies len initialized bytes and only copies them.
-        unsafe { *context.cast::<Vec<u8>>() = std::slice::from_raw_parts(bytes, len).to_vec() };
+        // SAFETY: The synchronous synthetic visitor supplies len initialized borrowed bytes;
+        // the copy is completed before returning.
+        let value = unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec();
+        // SAFETY: Test callers provide a live exclusive Vec context.
+        unsafe { *context.cast::<Vec<u8>>() = value };
     }
 
     fn password(handle: u64, id: &[u8; 16]) -> Option<Vec<u8>> {

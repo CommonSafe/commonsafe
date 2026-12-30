@@ -2822,12 +2822,12 @@ mod tests {
         let id_bytes = id.uuid().into_bytes();
         let uuid = id_bytes.as_ptr();
         extern "C" fn on_name(context: *mut c_void, name: *const u8, len: usize, _: u32) {
-            // SAFETY: The inventory caller supplies a live exclusive Vec context; the callback
-            // gets len initialized name bytes and copies them before returning.
-            unsafe {
-                (*context.cast::<Vec<Vec<u8>>>())
-                    .push(std::slice::from_raw_parts(name, len).to_vec());
-            }
+            // SAFETY: The inventory caller supplies a live exclusive Vec context.
+            let names = unsafe { &mut *context.cast::<Vec<Vec<u8>>>() };
+            // SAFETY: The callback gets len initialized borrowed name bytes and copies them
+            // before returning.
+            let name = unsafe { std::slice::from_raw_parts(name, len) };
+            names.push(name.to_vec());
         }
         extern "C" fn count_value(context: *mut c_void, _: *const u8, _: usize) {
             // SAFETY: The synchronous reveal test passes a live exclusive usize counter as
