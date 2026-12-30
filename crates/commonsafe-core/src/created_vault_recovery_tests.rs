@@ -20,8 +20,8 @@ impl Drop for Scratch {
     }
 }
 
-fn workspace(entry: EntryId) -> (CreatedVault, Scratch) {
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+fn workspace(entry: EntryId) -> std::io::Result<(CreatedVault, Scratch)> {
+    let mut editor = CreatedVault::new(PASSWORD)?;
     let scratch = Scratch(editor.workspace.path().to_owned());
     with_session_result(editor.session(), |vault| {
         vault
@@ -32,9 +32,9 @@ fn workspace(entry: EntryId) -> (CreatedVault, Scratch) {
             .set_unprotected(fields::TITLE, "Same synthetic title");
         Some(())
     })
-    .unwrap();
-    editor.save().unwrap();
-    (editor, scratch)
+    .ok_or_else(|| std::io::Error::other("Seed synthetic recovery fixture"))?;
+    editor.save()?;
+    Ok((editor, scratch))
 }
 
 fn has_title(handle: u64, title: &str) -> bool {
@@ -64,7 +64,7 @@ fn recovery_interruption_child() {
 
 #[test]
 fn recovery_refuses_interrupted_publication_and_reopens_verified_draft() -> std::io::Result<()> {
-    let (mut editor, _scratch) = workspace(EntryId::from_uuid(Uuid::new_v4()));
+    let (mut editor, _scratch) = workspace(EntryId::from_uuid(Uuid::new_v4()))?;
     let base = editor.workspace.load()?;
     let id = editor.workspace.id();
     let mut child = ChildGuard(
@@ -101,8 +101,8 @@ fn recovery_refuses_interrupted_publication_and_reopens_verified_draft() -> std:
 #[test]
 fn recovery_refuses_competing_lease_stale_writer_and_cross_vault_record() -> std::io::Result<()> {
     let entry = EntryId::from_uuid(Uuid::new_v4());
-    let (mut first, _first) = workspace(entry);
-    let (mut second, _second) = workspace(entry);
+    let (mut first, _first) = workspace(entry)?;
+    let (mut second, _second) = workspace(entry)?;
     let first_base = first.workspace.load()?;
     let second_base = second.workspace.load()?;
     let lock = fs::File::open(first.workspace.path().join("save.lock"))?;
@@ -144,7 +144,7 @@ fn recovery_refuses_competing_lease_stale_writer_and_cross_vault_record() -> std
 #[test]
 fn recovery_discard_requires_the_exact_open_snapshot_and_rejects_corruption() -> std::io::Result<()>
 {
-    let (mut owner, _scratch) = workspace(EntryId::from_uuid(Uuid::new_v4()));
+    let (mut owner, _scratch) = workspace(EntryId::from_uuid(Uuid::new_v4()))?;
     let base = owner.workspace.load()?;
     assert_eq!(owner.add("First private draft"), 0);
     assert!(owner.save_recovery(|| {}).is_some());
