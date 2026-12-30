@@ -30,8 +30,8 @@ fn edited_fixture(password: &str) -> io::Result<Vec<u8>> {
 struct TestWorkspace(Workspace);
 
 impl TestWorkspace {
-    fn new() -> Self {
-        Self(Workspace::new().unwrap())
+    fn new() -> io::Result<Self> {
+        Ok(Self(Workspace::new()?))
     }
 }
 
@@ -392,17 +392,17 @@ fn rejects_traversal_symlinks_and_hard_links() -> io::Result<()> {
 }
 
 #[test]
-fn process_exits_before_replace_with_source_backup_and_pending_edit() {
+fn process_exits_before_replace_with_source_backup_and_pending_edit() -> io::Result<()> {
     const CHILD: &str = "COMMONSAFE_SYNTHETIC_INTERRUPT_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        let test = TestWorkspace::new();
+        let test = TestWorkspace::new()?;
         let workspace = &test.0;
-        let source = workspace.snapshot().unwrap();
-        let candidate = edited_fixture("crash-edit").unwrap();
-        let _ = workspace.save(&source, &candidate, |step| {
+        let source = workspace.snapshot()?;
+        let candidate = edited_fixture("crash-edit")?;
+        let outcome = workspace.save(&source, &candidate, |step| {
             if step == Checkpoint::BeforeReplace {
                 println!("WORKSPACE={}", workspace.path().display());
-                io::stdout().flush().unwrap();
+                io::stdout().flush()?;
                 // Kill the child before any Rust or libc cleanup can run.
                 // SAFETY: The test-only subprocess uses its own process ID and a valid signal
                 // number; these syscalls dereference no user pointers. The parent fixture is
@@ -415,18 +415,25 @@ fn process_exits_before_replace_with_source_backup_and_pending_edit() {
             }
             Ok(())
         });
-        panic!("interruption checkpoint was not reached");
+        return match outcome {
+            Ok(_) => Err(io::Error::other(
+                "Synthetic interruption checkpoint was not reached",
+            )),
+            Err(failure) => Err(io::Error::other(format!(
+                "Synthetic interruption fixture stopped in {:?}",
+                failure.phase
+            ))),
+        };
     }
 
-    let output = Command::new(std::env::current_exe().unwrap())
+    let output = Command::new(std::env::current_exe()?)
         .args([
             "--exact",
             "atomic_save::tests::process_exits_before_replace_with_source_backup_and_pending_edit",
             "--nocapture",
         ])
         .env(CHILD, "1")
-        .output()
-        .unwrap();
+        .output()?;
     assert_eq!(output.status.signal(), Some(libc::SIGKILL), "{output:?}");
     let readback = (|| -> io::Result<()> {
         let stdout = String::from_utf8(output.stdout)
@@ -481,6 +488,7 @@ fn process_exits_before_replace_with_source_backup_and_pending_edit() {
         readback.is_ok(),
         "Synthetic parent readback failed: {readback:?}"
     );
+    Ok(())
 }
 
 #[test]
