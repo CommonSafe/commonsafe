@@ -826,7 +826,7 @@ mod tests {
             commonsafe_draft_entry_fields,
             commonsafe_draft_email_reveal,
             commonsafe_draft_entry_fields_apply,
-        );
+        )?;
 
         let imported = Vault::open(
             include_bytes!("../../../fixtures/compatibility-rich/pykeepass-rich.kdbx"),

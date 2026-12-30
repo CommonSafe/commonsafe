@@ -260,7 +260,7 @@ pub(crate) fn exercise_native_fields<T>(
         Option<crate::BytesVisitor>,
     ) -> i32,
     apply: unsafe extern "C" fn(*const T, *const u8, *const FieldEdit) -> i32,
-) {
+) -> std::io::Result<()> {
     use std::{ffi::c_void, ptr};
 
     extern "C" fn capture(context: *mut c_void, bytes: *const u8, size: usize) {
@@ -317,7 +317,13 @@ pub(crate) fn exercise_native_fields<T>(
         assert_eq!(state(editor, id, &mut data), 0);
         assert_eq!(
             (data.revision, data.favorite, data.email_state),
-            (start + 1, 1, 1)
+            (
+                start.checked_add(1).ok_or_else(|| std::io::Error::other(
+                    "Synthetic field fixture revision overflow"
+                ))?,
+                1,
+                1
+            )
         );
         assert_eq!(reveal(editor, id, data.revision, target, None), 1);
         assert_eq!(reveal(editor, id, data.revision, target, Some(capture)), 0);
@@ -335,10 +341,17 @@ pub(crate) fn exercise_native_fields<T>(
         assert_eq!(state(editor, id, &mut data), 0);
         assert_eq!(
             (data.revision, data.favorite, data.email_state),
-            (start + 2, 0, 0)
+            (
+                start.checked_add(2).ok_or_else(|| std::io::Error::other(
+                    "Synthetic field fixture revision overflow"
+                ))?,
+                0,
+                0
+            )
         );
         assert_eq!(reveal(editor, id, data.revision, target, Some(capture)), 1);
     }
+    Ok(())
 }
 
 #[cfg(test)]

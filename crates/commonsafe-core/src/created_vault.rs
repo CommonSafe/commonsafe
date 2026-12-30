@@ -3259,7 +3259,7 @@ mod tests {
             commonsafe_created_vault_entry_fields,
             commonsafe_created_vault_email_reveal,
             commonsafe_created_vault_entry_fields_apply,
-        );
+        )?;
         editor.save()?;
         editor.lock();
         let mut data = FieldState {
