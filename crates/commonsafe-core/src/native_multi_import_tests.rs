@@ -94,10 +94,10 @@ impl Fixture {
         assert_eq!(reports, [(0, 1), (1, 2)]);
         assert_eq!(self.heads(), heads);
         assert_eq!(self.earlier_draft(&heads), earlier);
-        for index in [1, 2] {
-            assert!(self.editors[index]
-                .workspace
-                .recovery_slot_empty(&heads[index]));
+        let [_, second, third] = self.editors.each_ref();
+        let [_, second_head, third_head] = &heads;
+        for (editor, head) in [(second, second_head), (third, third_head)] {
+            assert!(editor.workspace.recovery_slot_empty(head));
         }
     }
 }
