@@ -36,43 +36,49 @@ const BOUNDARIES: [(&str, CreatedCheckpoint); 6] = [
 
 #[test]
 #[ignore = "run only as a subprocess of created_snapshots_survive_interruption"]
-fn interrupt_created_vault_helper() {
+fn interrupt_created_vault_helper() -> io::Result<()> {
     let Ok(name) = std::env::var(PHASE) else {
-        return;
+        return Ok(());
     };
     let step = BOUNDARIES
         .iter()
         .find(|(label, _)| *label == name)
-        .expect("known interruption")
+        .ok_or_else(|| io::Error::other("Unknown synthetic interruption label"))?
         .1;
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+    let mut editor = CreatedVault::new(PASSWORD)?;
     assert_eq!(editor.add("Previously saved"), 0);
-    editor.save().unwrap();
+    editor.save()?;
     println!("WORKSPACE={}", editor.workspace.path().display());
     println!(
         "PRIOR={}",
-        editor.latest.as_ref().unwrap().name.to_str().unwrap()
+        editor
+            .latest
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Missing synthetic prior snapshot"))?
+            .name
+            .to_str()
+            .map_err(io::Error::other)?
     );
-    io::stdout().flush().unwrap();
+    io::stdout().flush()?;
 
     let mut proceed = [0];
-    io::stdin().read_exact(&mut proceed).unwrap();
+    io::stdin().read_exact(&mut proceed)?;
     assert_eq!(proceed, *b"Y");
     assert_eq!(editor.add("New candidate"), 0);
-    editor
-        .save_checked(|checkpoint| {
-            if checkpoint == step {
-                // SAFETY: The synthetic interrupted-write subprocess signals only itself at the
-                // test checkpoint. PID and signal are plain values with no user pointer
-                // arguments.
-                assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
-                loop {
-                    thread::park();
-                }
+    editor.save_checked(|checkpoint| {
+        if checkpoint == step {
+            // SAFETY: The synthetic interrupted-write subprocess signals only itself at the
+            // test checkpoint. PID and signal are plain values with no user pointer
+            // arguments.
+            assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
+            loop {
+                thread::park();
             }
-        })
-        .unwrap();
-    panic!("requested interruption was not reached");
+        }
+    })?;
+    Err(io::Error::other(
+        "Synthetic interruption checkpoint not reached",
+    ))
 }
 
 pub(super) struct ChildGuard(pub(super) Child);
