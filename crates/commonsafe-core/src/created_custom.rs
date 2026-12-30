@@ -392,14 +392,19 @@ mod tests {
     }
 
     #[test]
-    fn custom_batches_validate_limits_before_emitting_or_mutating() {
-        let vault = super::super::create("Synthetic custom limits").unwrap();
-        let handle = crate::register_session(vault).unwrap();
+    fn custom_batches_validate_limits_before_emitting_or_mutating() -> std::io::Result<()> {
+        let vault = super::super::create("Synthetic custom limits")?;
+        let handle = crate::register_session(vault)
+            .ok_or_else(|| std::io::Error::other("Register synthetic custom-field fixture"))?;
         assert_eq!(super::super::add(handle, "Synthetic selected entry"), 0);
-        let id = crate::with_session_result(handle, |vault| {
+        let Some(id) = crate::with_session_result(handle, |vault| {
             Some(vault.db.iter_all_entries().next()?.id())
-        })
-        .unwrap();
+        }) else {
+            crate::commonsafe_lock(handle);
+            return Err(std::io::Error::other(
+                "Read synthetic custom-field fixture entry",
+            ));
+        };
         let key = id.uuid().into_bytes();
         let commit = |edits: &[CustomEdit]| {
             // SAFETY: Test edits point into their still-live fixture strings. The copied UUID
@@ -434,7 +439,10 @@ mod tests {
             0
         );
         assert_eq!(listed.len(), MAX_FIELDS);
-        assert_eq!(listed[1], ("Field 01".into(), 0));
+        assert_eq!(
+            listed.get(1).map(|(name, state)| (name.as_str(), *state)),
+            Some(("Field 01", 0))
+        );
 
         // Simulate an authored file that predates this metadata budget. The
         // visitor must reject the complete list rather than stream a partial one.
@@ -457,6 +465,7 @@ mod tests {
         );
         assert!(listed.is_empty());
         crate::commonsafe_lock(handle);
+        Ok(())
     }
 
     #[cfg(feature = "windows-created-draft")]
