@@ -150,9 +150,9 @@ mod tests {
     }
 
     #[test]
-    fn strict_projected_metadata() {
+    fn strict_projected_metadata() -> Result<(), Failure> {
         let valid = valid();
-        let value = parse(valid.as_bytes(), ID, 128).unwrap();
+        let value = parse(valid.as_bytes(), ID, 128)?;
         assert_eq!(
             (value.version, value.size, value.digest),
             (i64::MAX as u64, 128, [0xab; 32])
@@ -193,6 +193,7 @@ mod tests {
         assert!(parse(format!("{valid} {{}}").as_bytes(), ID, 128).is_err());
         assert!(parse(format!("{}{valid}", " ".repeat(4096)).as_bytes(), ID, 128).is_err());
         assert!(parse(&[0xff], ID, 128).is_err());
+        Ok(())
     }
 
     #[test]
