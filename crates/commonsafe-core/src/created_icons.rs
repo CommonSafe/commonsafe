@@ -361,12 +361,15 @@ mod tests {
         struct Pending {
             ready: mpsc::Sender<()>,
             resume: mpsc::Receiver<()>,
+            channel_failed: std::cell::Cell<bool>,
         }
         extern "C" fn pause(context: *mut c_void, _: *const u8) {
             // SAFETY: The reader's live stack context is borrowed only during this callback.
             let pending = unsafe { &*context.cast::<Pending>() };
-            if pending.ready.send(()).is_ok() {
-                let _ = pending.resume.recv_timeout(Duration::from_secs(3));
+            if pending.ready.send(()).is_err()
+                || pending.resume.recv_timeout(Duration::from_secs(3)).is_err()
+            {
+                pending.channel_failed.set(true);
             }
         }
 
@@ -394,8 +397,19 @@ mod tests {
             thread::scope(|scope| -> std::io::Result<()> {
                 let continue_reading = continue_reading;
                 let reader = scope.spawn(move || {
-                    let mut pending = Pending { ready, resume };
-                    visit_abi(handle, std::ptr::from_mut(&mut pending).cast(), Some(pause))
+                    let mut pending = Pending {
+                        ready,
+                        resume,
+                        channel_failed: std::cell::Cell::new(false),
+                    };
+                    let status =
+                        visit_abi(handle, std::ptr::from_mut(&mut pending).cast(), Some(pause));
+                    if pending.channel_failed.get() {
+                        return Err(std::io::Error::other(
+                            "Synthetic icon callback channel failed",
+                        ));
+                    }
+                    Ok(status)
                 });
                 let timeout = Duration::from_secs(3);
                 entered
@@ -410,7 +424,7 @@ mod tests {
                 assert!(!closer.is_finished());
                 continue_reading.send(()).map_err(std::io::Error::other)?;
                 let reader_status = match reader.join() {
-                    Ok(status) => status,
+                    Ok(status) => status?,
                     Err(_) => {
                         return Err(std::io::Error::other(
                             "Synthetic icon reader worker panicked",
