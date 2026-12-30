@@ -330,14 +330,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icon_visitor_is_bound_to_the_session_until_callback_returns() {
+    fn icon_visitor_is_bound_to_the_session_until_callback_returns() -> std::io::Result<()> {
         extern "C" fn receive(context: *mut c_void, _: *const u8) {
             // SAFETY: This call uses a live, uniquely borrowed bool context.
             unsafe { *context.cast::<bool>() = crate::VISITING.get() };
         }
-        let mut vault = super::super::create("Fictional icon callback fixture").unwrap();
+        let mut vault = super::super::create("Fictional icon callback fixture")?;
         vault.db.root_mut().set_icon_custom_new(vec![1]);
-        let handle = crate::register_session(vault).unwrap();
+        let handle = crate::register_session(vault)
+            .ok_or_else(|| std::io::Error::other("Register synthetic icon fixture session"))?;
         let mut guarded = false;
         let status = visit_abi(
             handle,
@@ -346,6 +347,7 @@ mod tests {
         );
         crate::commonsafe_lock(handle);
         assert_eq!((status, guarded), (0, true));
+        Ok(())
     }
 
     #[test]
