@@ -1007,9 +1007,9 @@ mod tests {
     }
 
     #[test]
-    fn lock_waits_for_active_sealing_and_refuses_snapshot() {
+    fn lock_waits_for_active_sealing_and_refuses_snapshot() -> std::io::Result<()> {
         use std::{
-            sync::{mpsc, Arc},
+            sync::mpsc,
             thread,
             time::{Duration, Instant},
         };
@@ -1034,14 +1034,31 @@ mod tests {
             0 // No caller cancellation: Rust session revocation must suffice.
         }
 
-        let editor =
-            DraftEditor(register_session(create("Synthetic locking draft").unwrap()).unwrap());
+        let editor = DraftEditor(
+            register_session(create("Synthetic locking draft")?)
+                .ok_or_else(|| std::io::Error::other("Register synthetic locking draft"))?,
+        );
         let handle = editor.0;
-        let session = Arc::clone(crate::SESSIONS.lock().unwrap().open.get(&handle).unwrap());
+        let session = {
+            let sessions = match crate::SESSIONS.lock() {
+                Ok(sessions) => sessions,
+                Err(_) => {
+                    return Err(std::io::Error::other(
+                        "Synthetic session registry lock poisoned",
+                    ))
+                }
+            };
+            sessions
+                .open
+                .get(&handle)
+                .cloned()
+                .ok_or_else(|| std::io::Error::other("Find synthetic draft session"))?
+        };
         let (entered_tx, entered_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel();
         let (locked_tx, locked_rx) = mpsc::channel();
-        thread::scope(|scope| {
+        thread::scope(|scope| -> std::io::Result<()> {
+            let resume_tx = resume_tx;
             let editor_ref = &editor;
             let worker = scope.spawn(move || {
                 let mut work = Work {
@@ -1057,10 +1074,12 @@ mod tests {
                 unsafe { commonsafe_draft_snapshot_close(snapshot) };
                 returned
             });
-            entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-            scope.spawn(move || {
+            entered_rx
+                .recv_timeout(Duration::from_secs(10))
+                .map_err(std::io::Error::other)?;
+            let locker = scope.spawn(move || {
                 commonsafe_lock(handle);
-                locked_tx.send(()).unwrap();
+                locked_tx.send(())
             });
             let deadline = Instant::now() + Duration::from_secs(5);
             while !session.closing.load(std::sync::atomic::Ordering::Acquire)
@@ -1070,17 +1089,32 @@ mod tests {
             }
             let closing = session.closing.load(std::sync::atomic::Ordering::Acquire);
             let locked_before_resume = locked_rx.recv_timeout(Duration::from_millis(500)).is_ok();
-            resume_tx.send(()).unwrap();
-            let returned_snapshot = worker.join().unwrap();
+            resume_tx.send(()).map_err(std::io::Error::other)?;
+            let returned_snapshot = match worker.join() {
+                Ok(snapshot) => snapshot,
+                Err(_) => {
+                    return Err(std::io::Error::other(
+                        "Synthetic draft reader worker panicked",
+                    ))
+                }
+            };
             if !locked_before_resume {
-                locked_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                locked_rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .map_err(std::io::Error::other)?;
             }
             assert!(closing, "locking worker must reach Rust revocation");
             assert!(
                 !locked_before_resume && !returned_snapshot,
                 "lock returned before seal ended: {locked_before_resume}; returned snapshot: {returned_snapshot}"
             );
-        });
+            match locker.join() {
+                Ok(result) => result.map_err(std::io::Error::other),
+                Err(_) => Err(std::io::Error::other(
+                    "Synthetic draft lock worker panicked",
+                )),
+            }
+        })
     }
 
     #[test]
