@@ -973,8 +973,8 @@ mod tests {
                 assert_eq!(entry.get(fields::URL), Some("https://example.invalid/a"));
                 assert_eq!(entry.get(fields::NOTES), Some(notes));
                 assert_eq!(entry.get(fields::PASSWORD), Some(password));
-                assert!(entry.fields[fields::NOTES].is_protected());
-                assert!(entry.fields[fields::PASSWORD].is_protected());
+                assert!(entry.fields.get(fields::NOTES)?.is_protected());
+                assert!(entry.fields.get(fields::PASSWORD)?.is_protected());
                 Some(())
             })
             .is_some());
