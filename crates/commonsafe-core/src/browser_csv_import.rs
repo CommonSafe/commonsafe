@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{created_vault::CreatedVault, group_is_live, with_session_result};
 use keepass::db::{fields, GroupId};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::ParseIntError};
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -227,14 +227,21 @@ fn address_key(value: &str) -> AddressKey<'_> {
     }
 }
 
-fn millis(text: &str) -> Result<Option<i64>, ()> {
+#[derive(Debug, PartialEq, Eq)]
+enum SourceTimeError {
+    NonDecimal,
+    Integer(ParseIntError),
+}
+
+fn millis(text: &str) -> Result<Option<i64>, SourceTimeError> {
     if text.is_empty() {
         return Ok(None);
     }
     if !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(());
+        return Err(SourceTimeError::NonDecimal);
     }
-    Ok(Some(text.parse::<i64>().map_err(|_| ())?).filter(|&value| value != 0))
+    let value = text.parse::<i64>().map_err(SourceTimeError::Integer)?;
+    Ok((value != 0).then_some(value))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -589,7 +596,7 @@ fn row_issue(
                     unknown = unknown.saturating_add(1);
                     None
                 }
-                Err(()) => Some(Issue::SourceTime),
+                Err(_) => Some(Issue::SourceTime),
             },
             Column::Title | Column::Username if value.trim().is_empty() => {
                 Some(Issue::MissingIdentity)
