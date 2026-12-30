@@ -16,7 +16,12 @@ use crate::{
 };
 use keepass::db::EntryId;
 use std::sync::Arc;
-use std::{ffi::c_void, io, ptr};
+use std::{
+    ffi::{c_void, OsStr},
+    io,
+    os::unix::ffi::OsStrExt,
+    ptr,
+};
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -935,7 +940,7 @@ pub extern "C" fn commonsafe_created_vault_path(
         let path = editor
             .workspace
             .path()
-            .join(saved.name.to_str().expect("internal filename"));
+            .join(OsStr::from_bytes(saved.name.to_bytes()));
         let bytes = path.as_os_str().as_encoded_bytes();
         VISITING.set(true);
         let _scope = crate::VisitScope;

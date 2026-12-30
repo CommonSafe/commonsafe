@@ -200,7 +200,7 @@ impl CreatedLibrary {
     pub(super) fn create_workspace(&self) -> io::Result<Uuid> {
         self.verify_root()?;
         let id = Uuid::new_v4();
-        let name = CString::new(id.to_string()).expect("UUID directory name");
+        let name = CString::new(id.to_string()).map_err(io::Error::other)?;
         // SAFETY: The library holds its root directory descriptor; the UUID CString lives for this
         // call and supplies a NUL-terminated single component.
         check(unsafe { libc::mkdirat(self.root.dir.as_raw_fd(), name.as_ptr(), 0o700) })?;
@@ -212,7 +212,7 @@ impl CreatedLibrary {
         if id.get_version() != Some(uuid::Version::Random) {
             return Err(invalid());
         }
-        let name = CString::new(id.to_string()).expect("UUID directory name");
+        let name = CString::new(id.to_string()).map_err(io::Error::other)?;
         let dir = open_directory_at(&self.root.dir, &name)?;
         if !private(&dir.metadata()?, 0o700) {
             return Err(invalid());
