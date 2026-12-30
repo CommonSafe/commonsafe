@@ -1144,10 +1144,10 @@ mod tests {
     }
 
     impl PrivateTestVault {
-        fn new(password: &str) -> Self {
-            let editor = CreatedVault::new(password).unwrap();
+        fn new(password: &str) -> io::Result<Self> {
+            let editor = CreatedVault::new(password)?;
             let path = editor.workspace.path().to_owned();
-            Self { editor, path }
+            Ok(Self { editor, path })
         }
     }
 
@@ -1161,7 +1161,7 @@ mod tests {
     fn new_kdbx_uses_caller_password_and_preserves_saves_across_edits() -> io::Result<()> {
         use super::spreadsheet_import::tests::FixtureResult;
         let password = format!("synthetic-{}", uuid::Uuid::new_v4());
-        let mut test = PrivateTestVault::new(&password);
+        let mut test = PrivateTestVault::new(&password)?;
         let editor = &mut test.editor;
         assert!(!test.path.join("vault.kdbx").exists());
         assert_eq!(editor.add(" "), 1);
@@ -1243,7 +1243,7 @@ mod tests {
 
     #[test]
     fn deleting_an_app_owned_entry_preserves_it_in_the_recycle_bin() -> io::Result<()> {
-        let test = PrivateTestVault::new("Synthetic recycle baseline");
+        let test = PrivateTestVault::new("Synthetic recycle baseline")?;
         let editor = &test.editor;
         assert_eq!(editor.add("Synthetic selected"), 0);
         let id = with_session_result(editor.session(), |vault| Some(vault.entries().next()?.0))
@@ -1297,7 +1297,7 @@ mod tests {
         extern "C" fn ignore_bytes(_: *mut c_void, _: *const u8, _: usize) {}
 
         let key = "Synthetic recycle disk workflow";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         let (id, parent) = with_session_result(editor.session(), |vault| {
             let mut root = vault.db.root_mut();
@@ -1477,7 +1477,7 @@ mod tests {
     fn app_owned_attachment_abi_saves_reopens_and_refuses_stale_publication() -> io::Result<()> {
         use crate::created_model::attachments::AttachmentEdit;
         let key = "Synthetic application attachment";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic entry"), 0);
         let id = with_session_result(editor.session(), |vault| {
@@ -1636,7 +1636,7 @@ mod tests {
         use keepass::db::{Times, Value};
 
         let key = "Synthetic auto history workspace";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         let id = with_session_result(editor.session(), |vault| {
             let mut root = vault.db.root_mut();
@@ -1752,7 +1752,7 @@ mod tests {
         use keepass::db::{Times, Value};
 
         let key = "Synthetic history restore workspace";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         let (id, original_parent, live_parent) = with_session_result(editor.session(), |vault| {
             let mut root = vault.db.root_mut();
@@ -1902,7 +1902,7 @@ mod tests {
         const OLD_OTP: &str = "otpauth://totp/Synthetic?secret=MY";
         const NEW_OTP: &str = "otpauth://totp/Synthetic?secret=MY&period=45";
         let key = "Synthetic metadata history";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         let id = with_session_result(editor.session(), |vault| {
             let mut root = vault.db.root_mut();
@@ -2147,7 +2147,7 @@ mod tests {
         }
 
         let key = "Synthetic history retention workspace";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         let id = with_session_result(editor.session(), |vault| {
             let mut root = vault.db.root_mut();
@@ -2323,7 +2323,7 @@ mod tests {
     #[test]
     fn app_owned_history_snapshot_publishes_only_from_the_current_generation() -> io::Result<()> {
         let key = "Synthetic history workspace";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic entry"), 0);
         let id = with_session_result(editor.session(), |vault| Some(vault.entries().next()?.0))
@@ -2394,7 +2394,7 @@ mod tests {
         use std::io::Write;
 
         let password = "commonsafe-corpus";
-        let mut test = PrivateTestVault::new(password);
+        let mut test = PrivateTestVault::new(password)?;
         let editor = &mut test.editor;
         let session = editor.session();
         let (selected, other) = with_session_result(session, |vault| {
@@ -2579,7 +2579,7 @@ mod tests {
         use std::io::Write;
 
         let password = "commonsafe-corpus";
-        let mut test = PrivateTestVault::new(password);
+        let mut test = PrivateTestVault::new(password)?;
         let editor = &mut test.editor;
         let session = editor.session();
         let old_image = data_encoding::BASE64
@@ -2792,7 +2792,7 @@ mod tests {
             ),
             (" KPEX_PASSKEY_VENDOR_FLAG", "opaque vendor marker", false),
         ];
-        let mut test = PrivateTestVault::new(MASTER);
+        let mut test = PrivateTestVault::new(MASTER)?;
         let editor = &mut test.editor;
         let handle = editor.session();
         let id = with_session_result(handle, |vault| {
@@ -3062,7 +3062,7 @@ mod tests {
         use std::io::Write;
 
         let password = "commonsafe-corpus";
-        let mut test = PrivateTestVault::new(password);
+        let mut test = PrivateTestVault::new(password)?;
         let editor = &mut test.editor;
         let handle = editor.session();
         let key_name = "synthetic & opaque.bin";
@@ -3196,7 +3196,7 @@ mod tests {
     fn created_vault_native_entry_icons() -> io::Result<()> {
         use crate::created_model::icons::{exercise_native_icons, IconState};
         let key = "Synthetic native icons password";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic icon entry"), 0);
         let handle = editor.session();
@@ -3246,7 +3246,7 @@ mod tests {
     fn created_vault_native_entry_fields() -> io::Result<()> {
         use crate::created_model::entry_fields::{exercise_native_fields, FieldState};
         let key = "Synthetic native entry fields";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         assert_eq!(editor.add("Selected synthetic entry"), 0);
         let id = with_session_result(editor.session(), |vault| {
@@ -3296,7 +3296,7 @@ mod tests {
         use crate::created_model::classification::{ClassificationEdit, TagText};
 
         let key = "Synthetic tag workspace";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic entry"), 0);
         let id = with_session_result(editor.session(), |vault| Some(vault.entries().next()?.0))
@@ -3369,7 +3369,7 @@ mod tests {
         use crate::created_model::groups::GroupEdit;
 
         let key = "Synthetic application hierarchy";
-        let mut test = PrivateTestVault::new(key);
+        let mut test = PrivateTestVault::new(key)?;
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic entry"), 0);
         let (root, entry) = with_session_result(editor.session(), |vault| {
@@ -3472,7 +3472,7 @@ mod tests {
         use keepass::db::Value;
 
         let password = "Synthetic attachment workspace";
-        let mut test = PrivateTestVault::new(password);
+        let mut test = PrivateTestVault::new(password)?;
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic attachment entry"), 0);
         editor.save()?;
@@ -3541,7 +3541,7 @@ mod tests {
         use keepass::db::Value;
 
         let password = "Synthetic sparse attachment pool";
-        let mut test = PrivateTestVault::new(password);
+        let mut test = PrivateTestVault::new(password)?;
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic entry"), 0);
         let id = with_session_result(editor.session(), |vault| {
@@ -3624,7 +3624,7 @@ mod tests {
     fn custom_metadata_is_available_only_to_an_unlocked_authored_editor() -> io::Result<()> {
         use crate::created_model::custom::CustomEdit;
         let password = "Synthetic Apple custom string";
-        let mut test = PrivateTestVault::new(password);
+        let mut test = PrivateTestVault::new(password)?;
         let editor = &mut test.editor;
         assert_eq!(editor.add("Synthetic selected entry"), 0);
         let id = with_session_result(editor.session(), |vault| {
@@ -3700,12 +3700,12 @@ mod tests {
     }
 
     #[test]
-    fn lock_and_wrong_password_end_creation_and_reopen_cannot_save() {
+    fn lock_and_wrong_password_end_creation_and_reopen_cannot_save() -> io::Result<()> {
         let password = format!("synthetic-{}", uuid::Uuid::new_v4());
-        let mut test = PrivateTestVault::new(&password);
+        let mut test = PrivateTestVault::new(&password)?;
         let editor = &mut test.editor;
         let working = editor.session();
-        editor.save().unwrap();
+        editor.save()?;
 
         let incorrect = b"incorrect-synthetic";
         assert_eq!(
@@ -3735,6 +3735,7 @@ mod tests {
         assert!(editor.save().is_err());
         editor.lock();
         assert_eq!(editor.session(), 0);
+        Ok(())
     }
 
     #[test]
@@ -3742,7 +3743,7 @@ mod tests {
     fn live_object_resumes_only_its_latest_unreplaced_snapshot() -> io::Result<()> {
         use super::spreadsheet_import::tests::FixtureResult;
         let password = format!("synthetic-{}", uuid::Uuid::new_v4());
-        let mut test = PrivateTestVault::new(&password);
+        let mut test = PrivateTestVault::new(&password)?;
         let editor = &mut test.editor;
         assert_eq!(editor.add("Original entry"), 0);
         editor.save()?;
