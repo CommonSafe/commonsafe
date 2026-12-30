@@ -576,7 +576,7 @@ impl Sheet {
         let mut result = Vec::new();
         for &row in self.rows.range(2..) {
             for (index, column) in columns.iter().enumerate() {
-                let coordinate = (row, index + 1);
+                let coordinate = (row, index.checked_add(1).ok_or(XlsxError::Limit)?);
                 if *column == Column::Ignore {
                     continue;
                 }

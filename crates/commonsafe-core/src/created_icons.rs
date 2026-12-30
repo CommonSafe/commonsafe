@@ -252,6 +252,12 @@ pub(crate) fn exercise_native_icons<E>(
     let mut actual = IconState::default();
     assert_eq!(inspect(&mut actual), 0);
     assert_eq!(actual, initial);
+    let revision_after = |increments| {
+        initial
+            .revision
+            .checked_add(increments)
+            .ok_or_else(|| std::io::Error::other("Synthetic icon fixture revision overflow"))
+    };
     let selected = IconState {
         kind: 2,
         custom: custom.into_bytes(),
@@ -263,13 +269,13 @@ pub(crate) fn exercise_native_icons<E>(
     assert_eq!(
         actual,
         IconState {
-            revision: initial.revision + 1,
+            revision: revision_after(1)?,
             ..selected
         }
     );
     assert_eq!(apply(&actual), 0);
     assert_eq!(inspect(&mut actual), 0);
-    assert_eq!(actual.revision, initial.revision + 1);
+    assert_eq!(actual.revision, revision_after(1)?);
     let built_in = IconState {
         kind: 1,
         built_in: 68,
@@ -281,7 +287,7 @@ pub(crate) fn exercise_native_icons<E>(
     assert_eq!(
         actual,
         IconState {
-            revision: initial.revision + 2,
+            revision: revision_after(2)?,
             ..built_in
         }
     );
@@ -295,7 +301,7 @@ pub(crate) fn exercise_native_icons<E>(
     assert_eq!(
         actual,
         IconState {
-            revision: initial.revision + 3,
+            revision: revision_after(3)?,
             ..clear
         }
     );
