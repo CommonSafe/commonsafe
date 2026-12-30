@@ -101,7 +101,10 @@ fn rejects_unreadable_stage_before_replacement() -> io::Result<()> {
     let source = workspace.snapshot()?;
     let mut candidate = edited_fixture("synthetic-after")?;
     candidate.pop();
-    let failure = workspace.save(&source, &candidate, |_| Ok(())).unwrap_err();
+    let failure = workspace
+        .save(&source, &candidate, |_| Ok(()))
+        .err()
+        .ok_or_else(|| io::Error::other("Expected fictional save fixture to report an error"))?;
     assert_eq!(failure.phase, Phase::BeforeReplace);
     assert_eq!(failure.cause.kind(), io::ErrorKind::InvalidData);
     assert!(failure.pending.is_none() && failure.backup.is_none());
@@ -129,7 +132,10 @@ fn write_backup_and_rename_failures_keep_the_original() -> io::Result<()> {
                 }
                 Ok(())
             })
-            .unwrap_err();
+            .err()
+            .ok_or_else(|| {
+                io::Error::other("Expected fictional save fixture to report an error")
+            })?;
         assert_eq!(failure.phase, Phase::BeforeReplace);
         assert_eq!(failure.cause.raw_os_error(), Some(errno));
         assert_eq!(workspace.snapshot()?, source);
@@ -166,7 +172,8 @@ fn final_sync_failure_reports_that_replacement_already_happened() -> io::Result<
             }
             Ok(())
         })
-        .unwrap_err();
+        .err()
+        .ok_or_else(|| io::Error::other("Expected fictional save fixture to report an error"))?;
     assert_eq!(failure.phase, Phase::AfterReplace);
     assert!(failure.pending.is_none());
     assert_eq!(workspace.snapshot()?.bytes, candidate);
@@ -197,7 +204,8 @@ fn external_write_after_backup_leaves_both_edits_readable() -> io::Result<()> {
             }
             Ok(())
         })
-        .unwrap_err();
+        .err()
+        .ok_or_else(|| io::Error::other("Expected fictional save fixture to report an error"))?;
     assert_eq!(failure.phase, Phase::Conflict);
     let disk = workspace.snapshot()?;
     assert_eq!(disk.bytes, external);
@@ -235,7 +243,10 @@ fn identical_bytes_at_a_new_inode_are_a_conflict() -> io::Result<()> {
     let candidate = edited_fixture("synthetic-after")?;
     workspace.create_checked(c"external.kdbx", FIXTURE, || Ok(()))?;
     workspace.replace(c"external.kdbx", VAULT)?;
-    let failure = workspace.save(&source, &candidate, |_| Ok(())).unwrap_err();
+    let failure = workspace
+        .save(&source, &candidate, |_| Ok(()))
+        .err()
+        .ok_or_else(|| io::Error::other("Expected fictional save fixture to report an error"))?;
     assert_eq!(failure.phase, Phase::Conflict);
     let disk = workspace.snapshot()?;
     assert_eq!(disk.bytes, source.bytes);
