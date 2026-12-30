@@ -85,7 +85,8 @@ impl<'a> Settings<'a> {
             || uri.contains('#')
             || uri.match_indices('%').any(|(index, _)| {
                 !uri.as_bytes()
-                    .get(index + 1..index + 3)
+                    .get(index..)
+                    .and_then(|suffix| suffix.get(1..3))
                     .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
             })
         {
@@ -169,7 +170,7 @@ impl<'a> Settings<'a> {
         if !(1..=MAX_SEED_BYTES).contains(&len) {
             return Err(Invalid);
         }
-        let seed = &seed[..len];
+        let seed = seed.get(..len).ok_or(Invalid)?;
         let code = match self.algorithm.unwrap_or("SHA1") {
             "SHA1" => totp_custom::<Sha1>(period, digits, seed, time),
             "SHA256" => totp_custom::<Sha256>(period, digits, seed, time),
