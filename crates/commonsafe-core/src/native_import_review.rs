@@ -723,21 +723,29 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn native_xlsx_bound_catalog_refuses_wrong_sheet_session_and_closed_source() {
-        let library = Arc::new(CreatedLibrary::new_test().unwrap());
+    fn native_xlsx_bound_catalog_refuses_wrong_sheet_session_and_closed_source(
+    ) -> std::io::Result<()> {
+        let library = Arc::new(
+            CreatedLibrary::new_test().fixture("Create synthetic workbook fixture library")?,
+        );
         let _scratch = Scratch(PathBuf::from(format!(
             "/private/tmp/commonsafe-library-test.{}",
-            library.test_id().unwrap()
+            library
+                .test_id()
+                .fixture("Read synthetic workbook fixture library ID")?
         )));
         let mut editor = CreatedVault::new_with(
             || CreatedStore::initialize_in_library(library.clone(), "Fictional workbook ABI"),
             "Fictional workbook ABI password",
         )
-        .unwrap();
-        let group =
-            with_session_result(editor.session(), |vault| Some(vault.db.root().id())).unwrap();
-        editor.save().unwrap();
-        let base = editor.workspace.load().unwrap();
+        .fixture("Create synthetic workbook fixture editor")?;
+        let group = with_session_result(editor.session(), |vault| Some(vault.db.root().id()))
+            .fixture("Read synthetic workbook fixture group")?;
+        editor.save().fixture("Save synthetic workbook fixture")?;
+        let base = editor
+            .workspace
+            .load()
+            .fixture("Read synthetic workbook fixture head")?;
         assert!(commonsafe_synthetic_workbook_open(&editor, editor.session(), 9).is_null());
         assert!(commonsafe_synthetic_workbook_open(&editor, editor.session() + 1, 7).is_null());
         let source = commonsafe_synthetic_workbook_open(&editor, editor.session(), 7);
@@ -764,26 +772,39 @@ mod tests {
             mapping
         )
         .is_err());
-        let bound = Review::open_sheet(
-            &editor,
-            catalog.clone(),
-            group,
-            1,
-            "Synthetic Family",
-            mapping,
-        )
-        .unwrap();
-        let rows = bound.rows(&editor).unwrap();
-        assert!(rows
-            .iter()
-            .any(|&(row, flags)| row == 7 && flags & (1 | 64 | 128) == (1 | 64 | 128)));
-        assert!(bound.stage(&editor, &[5, 0, 0, 0, 0, 0, 7]).is_none());
+        let readback = (|| -> std::io::Result<_> {
+            let bound = Review::open_sheet(
+                &editor,
+                catalog.clone(),
+                group,
+                1,
+                "Synthetic Family",
+                mapping,
+            )
+            .fixture("Open synthetic workbook fixture review")?;
+            let rows = bound
+                .rows(&editor)
+                .fixture("Read synthetic workbook fixture rows")?;
+            assert!(rows
+                .iter()
+                .any(|&(row, flags)| row == 7 && flags & (1 | 64 | 128) == (1 | 64 | 128)));
+            assert!(bound.stage(&editor, &[5, 0, 0, 0, 0, 0, 7]).is_none());
+            Ok(bound)
+        })();
         // SAFETY: This consumes the exact live handle from workbook_open, with
         // no further direct borrows. The bound review retains a separate Arc.
         unsafe { commonsafe_synthetic_workbook_close(source) };
+        let bound = readback?;
         assert!(!bound.current(&editor));
         assert!(bound.stage(&editor, &[5, 0, 0, 0, 0, 0, 0]).is_none());
-        assert!(editor.workspace.load().unwrap() == base);
+        assert!(
+            editor
+                .workspace
+                .load()
+                .fixture("Read synthetic workbook fixture head after checks")?
+                == base
+        );
         assert!(editor.workspace.read_recovery(&base).is_err());
+        Ok(())
     }
 }
