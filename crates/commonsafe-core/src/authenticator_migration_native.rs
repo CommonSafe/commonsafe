@@ -100,7 +100,7 @@ pub unsafe extern "C" fn commonsafe_synthetic_auth_part(
     match intake.receive(editor, uri.trim_end()) {
         Ok(()) => {}
         Err(Error::ConflictingBatch) => return 2,
-        Err(Error::Wire) => return 3,
+        Err(Error::Wire | Error::WireCause(_)) => return 3,
         Err(_) => return 1,
     }
     let Some((count, received)) = intake.pending.as_ref().map(Batch::progress) else {

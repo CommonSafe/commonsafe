@@ -1,5 +1,6 @@
 #![deny(clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc)]
 
+use super::wire::WireCause;
 use super::*;
 use data_encoding::BASE64;
 use std::{fs, path::PathBuf};
@@ -57,6 +58,47 @@ fn uri(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn wire_diagnostics_retain_only_closed_cause_categories() -> std::io::Result<()> {
+    use data_encoding::{DecodeError, DecodeKind, DecodePartial};
+    for (kind, cause) in [
+        (DecodeKind::Length, WireCause::EncodingLength),
+        (DecodeKind::Symbol, WireCause::EncodingSymbol),
+        (DecodeKind::Trailing, WireCause::EncodingTrailing),
+        (DecodeKind::Padding, WireCause::EncodingPadding),
+    ] {
+        let error = Error::from(DecodeError {
+            kind,
+            position: 12345,
+        });
+        assert_eq!(error, Error::WireCause(cause));
+        assert!(!format!("{error:?}").contains("12345"));
+    }
+    let partial = Error::from(DecodePartial {
+        read: 12344,
+        written: 12343,
+        error: DecodeError {
+            position: 12345,
+            kind: DecodeKind::Length,
+        },
+    });
+    assert_eq!(partial, Error::WireCause(WireCause::EncodingLength));
+    assert!(!format!("{partial:?}").contains("1234"));
+    let numeric = u8::try_from(256_u16)
+        .err()
+        .ok_or_else(|| std::io::Error::other("Synthetic integer conversion error unavailable"))?;
+    assert_eq!(
+        Error::from(numeric),
+        Error::WireCause(WireCause::IntegerRange)
+    );
+    let fictional = vec![b'x', 0xff];
+    let text = std::str::from_utf8(&fictional)
+        .err()
+        .ok_or_else(|| std::io::Error::other("Synthetic text conversion error unavailable"))?;
+    assert_eq!(Error::from(text), Error::WireCause(WireCause::TextEncoding));
+    Ok(())
+}
+
+#[test]
 fn auth_migration_wire_rejects_malformed_unsupported_and_oversized_data() -> std::io::Result<()> {
     let valid = sample(b"public fictional bytes", b"Fictional", 1, 1, 2);
     for (input, expected) in [
@@ -66,7 +108,10 @@ fn auth_migration_wire_rejects_malformed_unsupported_and_oversized_data() -> std
         ("otpauth-migration://offline?data=YQ==&extra=1", Error::Wire),
         ("otpauth-migration://offline?data=YQ==#frag", Error::Wire),
         ("otpauth-migration://offline?data=YQ=!", Error::Wire),
-        ("otpauth-migration://offline?data=YR==", Error::Wire),
+        (
+            "otpauth-migration://offline?data=YR==",
+            Error::WireCause(WireCause::EncodingTrailing),
+        ),
     ] {
         assert_eq!(Batch::default().receive(input), Err(expected));
     }
@@ -111,7 +156,10 @@ fn auth_migration_wire_rejects_malformed_unsupported_and_oversized_data() -> std
         ),
         (sample(b"", b"Fictional", 1, 1, 2), Error::Limit),
         (sample(&[0; 129], b"Fictional", 1, 1, 2), Error::Limit),
-        (sample(b"fixture", &[0xff], 1, 1, 2), Error::Wire),
+        (
+            sample(b"fixture", &[0xff], 1, 1, 2),
+            Error::WireCause(WireCause::TextEncoding),
+        ),
         (sample(b"fixture", b"Fictional\n", 1, 1, 2), Error::Wire),
         (sample(b"fixture", &[b'a'; 129], 1, 1, 2), Error::Limit),
     ] {

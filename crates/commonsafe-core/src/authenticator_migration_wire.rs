@@ -16,6 +16,7 @@ const PREFIX: &str = "otpauth-migration://offline?data=";
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Error {
     Wire,
+    WireCause(WireCause),
     Limit,
     Unsupported,
     ConflictingBatch,
@@ -25,6 +26,47 @@ pub(super) enum Error {
     Review,
     Cancelled,
     Storage,
+}
+
+/// Intentionally payload-free wire diagnostics: never retain bytes, offsets, or decoded values.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WireCause {
+    EncodingLength,
+    EncodingSymbol,
+    EncodingTrailing,
+    EncodingPadding,
+    IntegerRange,
+    TextEncoding,
+}
+
+impl From<data_encoding::DecodeError> for Error {
+    fn from(error: data_encoding::DecodeError) -> Self {
+        use data_encoding::DecodeKind;
+        Self::WireCause(match error.kind {
+            DecodeKind::Length => WireCause::EncodingLength,
+            DecodeKind::Symbol => WireCause::EncodingSymbol,
+            DecodeKind::Trailing => WireCause::EncodingTrailing,
+            DecodeKind::Padding => WireCause::EncodingPadding,
+        })
+    }
+}
+
+impl From<data_encoding::DecodePartial> for Error {
+    fn from(error: data_encoding::DecodePartial) -> Self {
+        error.error.into()
+    }
+}
+
+impl From<std::num::TryFromIntError> for Error {
+    fn from(_: std::num::TryFromIntError) -> Self {
+        Self::WireCause(WireCause::IntegerRange)
+    }
+}
+
+impl From<std::str::Utf8Error> for Error {
+    fn from(_: std::str::Utf8Error) -> Self {
+        Self::WireCause(WireCause::TextEncoding)
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -130,14 +172,14 @@ fn decode(uri: &str) -> Result<Part, Error> {
     }
     let mut base64 = Zeroizing::new(Vec::with_capacity(text.len()));
     base64.extend(percent_decode_str(text));
-    let capacity = BASE64.decode_len(base64.len()).map_err(|_| Error::Wire)?;
+    let capacity = BASE64.decode_len(base64.len()).map_err(Error::from)?;
     if capacity > MAX_PROTOBUF {
         return Err(Error::Limit);
     }
     let mut bytes = Zeroizing::new(vec![0; capacity]);
     let used = BASE64
         .decode_mut(&base64, &mut bytes)
-        .map_err(|_| Error::Wire)?;
+        .map_err(Error::from)?;
     part(bytes.get(..used).ok_or(Error::Wire)?)
 }
 
@@ -161,7 +203,7 @@ impl<'a> Wire<'a> {
     }
 
     fn bytes(&mut self) -> Result<&'a [u8], Error> {
-        let size = usize::try_from(self.number()?).map_err(|_| Error::Wire)?;
+        let size = usize::try_from(self.number()?).map_err(Error::from)?;
         let (value, tail) = self.0.split_at_checked(size).ok_or(Error::Wire)?;
         self.0 = tail;
         Ok(value)
@@ -198,7 +240,7 @@ fn part(input: &[u8]) -> Result<Part, Error> {
         .and_then(|size| usize::try_from(size).ok())
         .filter(|size| (1..=MAX_PARTS).contains(size))
         .ok_or(Error::Limit)?;
-    let index = usize::try_from(index.unwrap_or_default()).map_err(|_| Error::Wire)?;
+    let index = usize::try_from(index.unwrap_or_default()).map_err(Error::from)?;
     // Negative protobuf int32 values are sign-extended into the wire varint.
     let raw_id = id.unwrap_or_default();
     let signed_id = i64::from_ne_bytes(raw_id.to_ne_bytes());
@@ -220,7 +262,7 @@ fn label(bytes: &[u8]) -> Result<&str, Error> {
     if bytes.len() > MAX_LABEL {
         return Err(Error::Limit);
     }
-    let value = std::str::from_utf8(bytes).map_err(|_| Error::Wire)?;
+    let value = std::str::from_utf8(bytes).map_err(Error::from)?;
     if value.chars().any(char::is_control)
         || !crate::valid_edit_value(crate::EntryField::Notes, value)
     {
