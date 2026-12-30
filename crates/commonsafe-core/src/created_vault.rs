@@ -1602,7 +1602,7 @@ mod tests {
             assert_eq!(old.times, original_history.times);
             assert!(live.historical(2).is_none());
             assert!(live.attachment_by_name("Current alias").is_none());
-            assert!(live.fields["Private"].is_protected());
+            assert!(live.fields.get("Private")?.is_protected());
             let shared = recovery.attachment_by_name("Current alias")?;
             let prior_binary = original.attachment_by_name("Current alias")?;
             assert_ne!(shared.id(), prior_binary.id());
@@ -1845,10 +1845,10 @@ mod tests {
             assert_eq!(live.get_title(), Some("Synthetic oldest"));
             assert_eq!(live.fields, selected.fields);
             assert_eq!(live.tags, selected.tags);
-            assert!(live.fields[fields::PASSWORD].is_protected());
-            assert!(live.fields[fields::NOTES].is_protected());
-            assert!(live.fields[fields::OTP].is_protected());
-            assert!(live.fields["Private"].is_protected());
+            assert!(live.fields.get(fields::PASSWORD)?.is_protected());
+            assert!(live.fields.get(fields::NOTES)?.is_protected());
+            assert!(live.fields.get(fields::OTP)?.is_protected());
+            assert!(live.fields.get("Private")?.is_protected());
             let mut expected_times = old_live.times.clone();
             expected_times.expiry = selected.times.expiry;
             expected_times.expires = selected.times.expires;
@@ -2302,7 +2302,7 @@ mod tests {
                 let history = live.historical(index + 1)?;
                 let original = original.historical(previous)?;
                 assert_eq!(&*history, &*original);
-                assert!(history.fields[fields::PASSWORD].is_protected());
+                assert!(history.fields.get(fields::PASSWORD)?.is_protected());
             }
             assert!(live.historical(8).is_none());
             let payload = live.attachment_by_name("Shared current")?;

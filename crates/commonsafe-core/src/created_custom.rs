@@ -461,7 +461,8 @@ mod tests {
 
     #[cfg(feature = "windows-created-draft")]
     #[test]
-    fn draft_custom_crud_roundtrips_with_untouched_rich_data() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn draft_custom_crud_roundtrips_with_untouched_rich_data() -> std::io::Result<()> {
         use crate::created_draft::*;
         use keepass::db::{GroupId, Times};
         let password = b"Synthetic app-owned customs";
@@ -489,7 +490,7 @@ mod tests {
                 .add_entry(past);
             Some(entry.id())
         })
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("Seed draft custom fixture entry"))?;
         let key = id.uuid().into_bytes();
         let commit = |editor: &DraftEditor, edits: &[CustomEdit]| {
             // SAFETY: This call borrows the editor, copied UUID and an aligned slice. Every span
@@ -657,7 +658,7 @@ mod tests {
             assert_eq!(entry.parent().id(), expected_group);
             assert_eq!(entry.parent().tags, ["keep-tag"]);
             assert_eq!(entry.get(fields::NOTES), Some("retain\nnotes"));
-            assert!(entry.fields[fields::NOTES].is_protected());
+            assert!(entry.fields.get(fields::NOTES)?.is_protected());
             assert_eq!(entry.times.expires, Some(true));
             assert_eq!(entry.times.expiry, Times::epoch());
             assert_eq!(entry.history.as_ref()?.get_entries().len(), 3);
@@ -665,7 +666,7 @@ mod tests {
                 entry.historical(0)?.get("Email"),
                 Some("synthetic@example.invalid")
             );
-            assert!(entry.historical(0)?.fields[unicode].is_protected());
+            assert!(entry.historical(0)?.fields.get(unicode)?.is_protected());
             assert_eq!(entry.historical(1)?.get("Empty"), None);
             Some(())
         })
@@ -696,5 +697,6 @@ mod tests {
         })
         .is_some());
         assert_eq!(fetch(&older, &key, "Remove"), (0, Some("before".into())));
+        Ok(())
     }
 }
