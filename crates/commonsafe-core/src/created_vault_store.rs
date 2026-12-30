@@ -131,7 +131,12 @@ impl CreatedStore {
             .workspace
             .read_checked(library::LABEL, |name| self.open_private(name))?
             .bytes;
-        let label = String::from_utf8(bytes).map_err(|_| invalid())?;
+        let label = String::from_utf8(bytes).map_err(|error| {
+            crate::redacted_io_error::invalid_encoding_data(
+                "created-vault workspace or commit did not verify",
+                error.into(),
+            )
+        })?;
         if !library::valid_label(&label) {
             return Err(invalid());
         }
@@ -249,7 +254,12 @@ impl CreatedStore {
 
     #[cfg(target_os = "macos")]
     fn encode_commit(&self, commit: &Committed) -> io::Result<Vec<u8>> {
-        let filename = commit.name.to_str().map_err(|_| invalid())?;
+        let filename = commit.name.to_str().map_err(|error| {
+            crate::redacted_io_error::invalid_encoding_data(
+                "created-vault workspace or commit did not verify",
+                error.into(),
+            )
+        })?;
         let id = filename
             .strip_prefix("created-")
             .and_then(|name| name.strip_suffix(".kdbx"))

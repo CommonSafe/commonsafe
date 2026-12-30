@@ -309,7 +309,12 @@ impl CreatedLibrary {
         }
         // The noncatalog name and lack of an authored manifest prevent this
         // copy from entering the existing writable library.
-        let name = CString::new(format!("restore-{id}")).map_err(|_| invalid())?;
+        let name = CString::new(format!("restore-{id}")).map_err(|error| {
+            crate::redacted_io_error::invalid_encoding_data(
+                "created-vault workspace or commit did not verify",
+                error.into(),
+            )
+        })?;
         if create {
             // SAFETY: The library retains its rooted directory descriptor; the restore-id CString
             // is live and NUL-terminated, and mkdirat does not retain it.
