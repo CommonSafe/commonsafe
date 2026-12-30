@@ -212,7 +212,10 @@ fn damaged_journal_metadata_cannot_silently_change_the_operation() -> std::io::R
     journal.stage(&pending()?)?;
     let path = scratch.1.join("sync-pending.bin");
     let mut raw = std::fs::read(&path)?;
-    raw[40] ^= 1;
+    let fixture_byte = raw
+        .get_mut(40)
+        .ok_or_else(|| std::io::Error::other("Unexpected synthetic journal fixture length"))?;
+    *fixture_byte ^= 1;
     std::fs::write(path, raw)?;
     assert!(journal.load(binding()).is_err());
     Ok(())

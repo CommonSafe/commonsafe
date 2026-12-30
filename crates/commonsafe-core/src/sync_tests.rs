@@ -132,7 +132,11 @@ fn stale_or_wrong_binding_does_not_publish() -> io::Result<()> {
 fn unknown_lineage_and_corruption_never_reach_the_journal() -> io::Result<()> {
     let mut client = device(10, 2)?;
     let mut corrupt = data(3, Some(1), b"peer")?;
-    corrupt.bytes[0] ^= 1;
+    let fixture_byte = corrupt
+        .bytes
+        .first_mut()
+        .ok_or_else(|| io::Error::other("Synthetic peer fixture is empty"))?;
+    *fixture_byte ^= 1;
     for (peer, state) in [
         (data(3, Some(9), b"peer")?, State::UnknownLineage),
         (corrupt, State::Corrupted),
