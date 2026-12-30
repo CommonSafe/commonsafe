@@ -13,17 +13,18 @@ impl Drop for Scratch {
     }
 }
 
-fn workspace(count: usize) -> (CreatedVault, Scratch, Vec<EntryId>) {
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+fn workspace(count: usize) -> std::io::Result<(CreatedVault, Scratch, Vec<EntryId>)> {
+    let mut editor = CreatedVault::new(PASSWORD).fixture("Create synthetic merge fixture")?;
     let scratch = Scratch(editor.workspace.path().to_owned());
-    let ids = with_session_result(editor.session(), |vault| Some(seed(vault, count))).unwrap();
-    editor.save().unwrap();
-    (editor, scratch, ids)
+    let ids = with_session_result(editor.session(), |vault| Some(seed(vault, count)))
+        .fixture("Seed synthetic merge fixture")?;
+    editor.save().fixture("Save synthetic merge fixture")?;
+    Ok((editor, scratch, ids))
 }
 
 #[test]
 fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() -> std::io::Result<()> {
-    let (editor, _scratch, ids) = workspace(3);
+    let (editor, _scratch, ids) = workspace(3)?;
     let first_two = ids
         .first_chunk::<2>()
         .fixture("Expected two merge fixture entries")?;
@@ -151,8 +152,8 @@ fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() -> s
 #[test]
 fn merge_candidate_refuses_stale_locked_cross_workspace_and_cancelled_reviews(
 ) -> std::io::Result<()> {
-    let (mut editor, _scratch, ids) = workspace(2);
-    let (other, _other, _) = workspace(2);
+    let (mut editor, _scratch, ids) = workspace(2)?;
+    let (other, _other, _) = workspace(2)?;
     let first_two = ids
         .first_chunk::<2>()
         .fixture("Expected two merge fixture entries")?;
@@ -214,7 +215,7 @@ fn merge_candidate_refuses_stale_locked_cross_workspace_and_cancelled_reviews(
 #[test]
 fn merge_candidate_seals_two_and_eight_explicit_entries() -> std::io::Result<()> {
     for count in [2, 8] {
-        let (editor, _scratch, ids) = workspace(count);
+        let (editor, _scratch, ids) = workspace(count)?;
         let first_two = ids
             .first_chunk::<2>()
             .fixture("Expected two merge fixture entries")?;
@@ -251,7 +252,7 @@ fn merge_candidate_seals_two_and_eight_explicit_entries() -> std::io::Result<()>
 }
 
 #[test]
-fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() {
+fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() -> std::io::Result<()> {
     let library = std::sync::Arc::new(CreatedLibrary::new_test().unwrap());
     let _scratch = Scratch(PathBuf::from(format!(
         "/private/tmp/commonsafe-library-test.{}",
@@ -277,7 +278,7 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() {
             &wire[0],
         )
     };
-    let (outside, _outside_scratch, _) = workspace(3);
+    let (outside, _outside_scratch, _) = workspace(3)?;
     assert!(begin(&outside, outside.session(), &wire).is_null());
     assert!(begin(&editor, session + 1, &wire).is_null());
     assert!(begin(&editor, session, &[wire[0], wire[0]]).is_null());
@@ -467,4 +468,5 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() {
     // SAFETY: The test owns the single MergeReview token returned by begin. All previous calls have
     // returned and no further use follows this close.
     unsafe { commonsafe_synthetic_merge_close(review) };
+    Ok(())
 }
