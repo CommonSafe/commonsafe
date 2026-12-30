@@ -143,35 +143,45 @@ fn recovery_candidate_review_confirms_exact_records_without_writing() -> std::io
 }
 
 #[test]
-fn recovery_candidate_review_refuses_dirty_cancelled_substituted_and_historical_drafts() {
+fn recovery_candidate_review_refuses_dirty_cancelled_substituted_and_historical_drafts(
+) -> std::io::Result<()> {
     let (editor, _cleanup) = fixture(PASSWORD);
     let mut editor = save_draft(editor);
-    let head = editor.workspace.load().unwrap();
+    let head = editor.workspace.load()?;
     let draft_path = editor.workspace.path().join("recoverable-draft");
-    let bytes = fs::read(&draft_path).unwrap();
+    let bytes = fs::read(&draft_path)?;
     let former = editor.workspace.path().join("fixture-original-draft");
-    let mut review = Review::open(&editor, editor.session()).unwrap();
+    let mut review = Review::open(&editor, editor.session())
+        .ok_or_else(|| std::io::Error::other("Open synthetic recovery fixture review"))?;
     assert!(review.confirm(&editor, true, || true).is_none());
-    fs::rename(&draft_path, &former).unwrap();
-    fs::write(&draft_path, &bytes).unwrap();
-    fs::set_permissions(&draft_path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::rename(&draft_path, &former)?;
+    fs::write(&draft_path, &bytes)?;
+    fs::set_permissions(&draft_path, fs::Permissions::from_mode(0o600))?;
     assert!(!review.current(&editor));
     assert!(review.confirm(&editor, true, || false).is_none());
-    assert!(fs::read(&draft_path).unwrap() == bytes);
-    let mut fresh = Review::open(&editor, editor.session()).unwrap();
+    assert!(fs::read(&draft_path)? == bytes);
+    let mut fresh = Review::open(&editor, editor.session())
+        .ok_or_else(|| std::io::Error::other("Open synthetic recovery fixture review"))?;
     assert_eq!(editor.add("Fictional uncommitted edit"), 0);
     assert!(Review::open(&editor, editor.session()).is_none());
     assert!(fresh.confirm(&editor, true, || false).is_none());
-    assert!(editor.workspace.load().unwrap() == head);
-    editor.save().unwrap();
-    let latest = editor.workspace.load().unwrap();
+    assert!(editor.workspace.load()? == head);
+    editor.save()?;
+    let latest = editor.workspace.load()?;
     assert!(!fresh.current(&editor));
     assert!(Review::open(&editor, editor.session()).is_none());
     assert!(editor.workspace.read_recovery(&latest).is_ok());
     assert!(editor.workspace.read_current_recovery(&latest).is_err());
-    let original = editor.workspace.path().join(head.name.to_str().unwrap());
-    assert!(fs::read(original).unwrap() == head.snapshot.bytes);
-    assert!(fs::read(draft_path).unwrap() == bytes);
+    let original =
+        editor
+            .workspace
+            .path()
+            .join(head.name.to_str().map_err(|error| {
+                std::io::Error::other(format!("Read synthetic fixture name: {error}"))
+            })?);
+    assert!(fs::read(original)? == head.snapshot.bytes);
+    assert!(fs::read(draft_path)? == bytes);
+    Ok(())
 }
 
 #[test]
