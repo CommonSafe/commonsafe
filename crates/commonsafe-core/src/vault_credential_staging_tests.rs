@@ -203,21 +203,36 @@ fn credential_staging_refuses_stale_locked_read_only_or_cancelled_reviews() -> s
     let bound_again = CredentialStage::bind(&editor).fixture("Bind synthetic fixture")?;
     let concurrent =
         std::sync::Mutex::new(CreatedVault::open_owned(editor.workspace.id(), ORIGINAL)?);
+    let competing_result = std::sync::Mutex::new(None);
     let output = bound_again.seal_candidate(&editor, ORIGINAL, REPLACEMENT, |phase| {
         if phase == Phase::Return {
-            std::thread::scope(|scope| {
-                scope
-                    .spawn(|| {
-                        let mut competing_editor = concurrent.lock().unwrap();
+            let outcome = std::thread::scope(|scope| {
+                match scope
+                    .spawn(|| -> std::io::Result<()> {
+                        let mut competing_editor = concurrent
+                            .lock()
+                            .fixture("Access synthetic competing editor")?;
                         assert_eq!(competing_editor.add("Saved synthetic edit"), 0);
-                        competing_editor.save().unwrap();
+                        competing_editor.save()
                     })
                     .join()
-                    .unwrap()
+                {
+                    Ok(result) => result,
+                    Err(_) => Err(std::io::Error::other("Synthetic competing editor panicked")),
+                }
             });
+            if let Ok(mut stored) = competing_result.lock() {
+                if stored.as_ref().is_none_or(Result::is_ok) {
+                    *stored = Some(outcome);
+                }
+            }
         }
         false
     });
+    competing_result
+        .into_inner()
+        .fixture("Access synthetic competing edit outcome")?
+        .fixture("Complete synthetic competing edit")??;
     assert!(output.is_none());
     assert!(fs::read(original_path)? == first.snapshot.bytes);
     assert!(
