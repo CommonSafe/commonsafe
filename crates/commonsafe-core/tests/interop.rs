@@ -40,7 +40,7 @@ fn one_edit_preserves_database() -> std::io::Result<()> {
 }
 
 #[test]
-fn abi_rejects_wrong_keys_and_damage() {
+fn abi_rejects_wrong_keys_and_damage() -> std::io::Result<()> {
     let open = |bytes: &[u8], key: &str| {
         let mut handle = 99;
         // SAFETY: Both safe input slices remain live for their exact lengths, and handle is
@@ -56,12 +56,22 @@ fn abi_rejects_wrong_keys_and_damage() {
         };
         (status, handle)
     };
-    for len in [0, 11, 12, FIXTURE.len() / 2, FIXTURE.len() - 1] {
-        assert_eq!(open(&FIXTURE[..len], MASTER), (1, 0), "length {len}");
+    let last = FIXTURE
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| std::io::Error::other("Synthetic interop fixture is empty"))?;
+    for len in [0, 11, 12, FIXTURE.len() / 2, last] {
+        let prefix = FIXTURE
+            .get(..len)
+            .ok_or_else(|| std::io::Error::other("Synthetic interop fixture is too short"))?;
+        assert_eq!(open(prefix, MASTER), (1, 0), "length {len}");
     }
     let mut damaged = FIXTURE.to_vec();
     let midpoint = damaged.len() / 2;
-    damaged[midpoint] ^= 1;
+    let byte = damaged
+        .get_mut(midpoint)
+        .ok_or_else(|| std::io::Error::other("Synthetic interop fixture midpoint unavailable"))?;
+    *byte ^= 1;
     assert_eq!(open(&damaged, MASTER), (1, 0));
     assert_eq!(open(FIXTURE, "wrong"), (1, 0));
     let (status, first) = open(FIXTURE, MASTER);
@@ -72,6 +82,7 @@ fn abi_rejects_wrong_keys_and_damage() {
     assert_eq!(status, 0);
     assert_ne!(first, second);
     commonsafe_lock(second);
+    Ok(())
 }
 
 #[test]
