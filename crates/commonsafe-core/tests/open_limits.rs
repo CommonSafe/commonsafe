@@ -4,8 +4,8 @@ use keepass::{config::KdfConfig, Database, DatabaseKey};
 const MASTER: &str = "synthetic-resource-test";
 
 fn with_nested_groups(group: &mut keepass::db::GroupMut<'_>, remaining: usize) {
-    if remaining > 0 {
-        with_nested_groups(&mut group.add_group(), remaining - 1);
+    if let Some(next) = remaining.checked_sub(1) {
+        with_nested_groups(&mut group.add_group(), next);
     }
 }
 
