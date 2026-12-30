@@ -423,49 +423,71 @@ extern "C" fn pause_reveal(context: *mut c_void, _: *const u8, _: usize) {
 }
 
 #[test]
-fn abi_lock_of_another_session_does_not_wait_for_reveal() {
+fn abi_lock_of_another_session_does_not_wait_for_reveal() -> std::io::Result<()> {
     use std::{sync::mpsc, thread, time::Duration};
 
     let first = open_for_visit(FIXTURE);
     let second = open_for_visit(FIXTURE);
-    let id = visit_entries(first, b"").1[0].0;
-    let (entered, ready) = mpsc::channel();
-    let (resume, paused) = mpsc::channel();
-    let active_reveal = thread::spawn(move || {
-        let mut context = PausedReveal {
-            entered,
-            resume: paused,
-        };
-        // SAFETY: The worker owns the initialized UUID and live stack context through the
-        // synchronous reveal; a separate test coordinator only uses the channels.
-        unsafe {
-            commonsafe_reveal(
-                first,
-                id.as_ptr(),
-                (&mut context as *mut PausedReveal).cast(),
-                Some(pause_reveal),
-            )
-        }
-    });
-    let timeout = Duration::from_secs(3);
-    ready.recv_timeout(timeout).unwrap();
+    let outcome = (|| -> std::io::Result<()> {
+        let id = visit_entries(first, b"")
+            .1
+            .first()
+            .map(|entry| entry.0)
+            .ok_or_else(|| std::io::Error::other("Find synthetic reveal fixture entry"))?;
+        let (entered, ready) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        thread::scope(|scope| -> std::io::Result<()> {
+            let resume = resume;
+            let active_reveal = scope.spawn(move || {
+                let mut context = PausedReveal {
+                    entered,
+                    resume: paused,
+                };
+                // SAFETY: The worker owns the initialized UUID and live stack context through the
+                // synchronous reveal; a separate test coordinator only uses the channels.
+                unsafe {
+                    commonsafe_reveal(
+                        first,
+                        id.as_ptr(),
+                        (&mut context as *mut PausedReveal).cast(),
+                        Some(pause_reveal),
+                    )
+                }
+            });
+            let timeout = Duration::from_secs(3);
+            ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
 
-    let (locked, finished) = mpsc::channel();
-    let lock = thread::spawn(move || {
+            let (locked, finished) = mpsc::channel();
+            let lock = scope.spawn(move || {
+                commonsafe_lock(second);
+                locked.send(())
+            });
+            let lock_finished = finished.recv_timeout(timeout);
+            resume.send(()).map_err(std::io::Error::other)?;
+            let reveal_status = match active_reveal.join() {
+                Ok(status) => status,
+                Err(_) => return Err(std::io::Error::other("Synthetic reveal worker panicked")),
+            };
+            assert_eq!(reveal_status, 0);
+            match lock.join() {
+                Ok(result) => result.map_err(std::io::Error::other)?,
+                Err(_) => return Err(std::io::Error::other("Synthetic lock worker panicked")),
+            }
+            commonsafe_lock(first);
+
+            assert!(
+                lock_finished.is_ok(),
+                "another session's reveal delayed lock"
+            );
+            assert_eq!(reveal(second, &id), (1, vec![]));
+            Ok(())
+        })
+    })();
+    if outcome.is_err() {
+        commonsafe_lock(first);
         commonsafe_lock(second);
-        locked.send(()).unwrap();
-    });
-    let lock_finished = finished.recv_timeout(timeout);
-    resume.send(()).unwrap();
-    assert_eq!(active_reveal.join().unwrap(), 0);
-    lock.join().unwrap();
-    commonsafe_lock(first);
-
-    assert!(
-        lock_finished.is_ok(),
-        "another session's reveal delayed lock"
-    );
-    assert_eq!(reveal(second, &id), (1, vec![]));
+    }
+    outcome
 }
 
 fn edit(session: u64, id: &[u8; 16], field: EntryField, value: &[u8]) -> i32 {
