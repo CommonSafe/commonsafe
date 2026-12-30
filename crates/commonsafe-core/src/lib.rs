@@ -700,7 +700,10 @@ pub unsafe extern "C" fn commonsafe_details(
             let url = entry.get_url().unwrap_or_default();
             if username.len() > MAX_DETAIL_FIELD_BYTES
                 || url.len() > MAX_DETAIL_FIELD_BYTES
-                || username.len() + url.len() > MAX_DETAIL_TEXT_BYTES
+                || username
+                    .len()
+                    .checked_add(url.len())
+                    .is_none_or(|total| total > MAX_DETAIL_TEXT_BYTES)
             {
                 return None;
             }
