@@ -21,6 +21,29 @@ The table describes build and test paths. Release signing, notarization,
 packaging, store submission, and public distribution remain unverified here.
 Keep the existing [quality checks](code-quality.md) alongside this evidence.
 
+### Local fictional-vault lifecycle checkpoint (2026-12-30)
+
+The base application revision `630624163b47393c60d21bb7091937d214435e4c`
+and the two test-only mobile button-label corrections recorded with this
+checkpoint were exercised locally. No ordinary distribution configuration
+enabled the experimental editor.
+
+| Destination | Verified local scope |
+| --- | --- |
+| Windows x64 | Persistent Debug build and five CTest checks; ordinary Release build and three CTest checks. Human-operated native close confirmation and two process restarts confirmed two fictional entries persisted and reopening allowed another edit and save. |
+| macOS | Two focused headless dirty-close checks passed, including preservation of pending input after an unacknowledged save and clean close after an acknowledged save. |
+| iPhone 17 Pro simulator, iOS 26.5 | Existing private-library lifecycle XCTest passed on a fresh disposable simulator after updating the obsolete Recycle Bin control labels. |
+| iPad Pro 11-inch (M5) simulator, iOS 26.5 | The same existing lifecycle XCTest independently passed on a fresh disposable simulator. |
+
+The mobile test verifies creation, saved entry readback, process restart,
+reopening, moving one fictional entry to the Recycle Bin, saving, background
+lock, and another restart. Both temporary simulators were removed afterward.
+The initial simulator runs stopped at the obsolete button label; no product
+code changed for the successful retry. The focused Mac headless check does
+not establish native mobile notes editing or interrupted-save recovery.
+Physical-device testing, other mobile smoke tests, independent security review,
+and distribution qualification remain separate.
+
 ## Before distribution
 
 - [ ] **Accessibility.** Record keyboard or touch navigation, focus order,
