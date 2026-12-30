@@ -44,12 +44,12 @@ fn save_draft(mut editor: CreatedVault) -> CreatedVault {
 }
 
 #[test]
-fn recovery_candidate_review_confirms_exact_records_without_writing() {
+fn recovery_candidate_review_confirms_exact_records_without_writing() -> std::io::Result<()> {
     let (editor, _cleanup) = fixture(PASSWORD);
     let mut editor = save_draft(editor);
     let handle = editor.session();
-    let head = editor.workspace.load().unwrap();
-    let (draft, offset) = editor.workspace.read_current_recovery(&head).unwrap();
+    let head = editor.workspace.load()?;
+    let (draft, offset) = editor.workspace.read_current_recovery(&head)?;
     let (foreign, _other_cleanup) = fixture(PASSWORD);
     let mut summary = RecoveryReviewSummary {
         current_count: u32::MAX,
@@ -98,34 +98,48 @@ fn recovery_candidate_review_confirms_exact_records_without_writing() {
         unsafe { commonsafe_synthetic_recovery_review_current(&editor, pointer) },
         1
     );
-    assert!(
-        Vault::open(&head.snapshot.bytes, PASSWORD)
-            .unwrap()
+    let readback = (|| -> std::io::Result<()> {
+        assert!(
+            Vault::open(&head.snapshot.bytes, PASSWORD)
+                .map_err(|error| std::io::Error::other(format!(
+                    "Read synthetic committed fixture: {error:?}"
+                )))?
+                .entries()
+                .count()
+                == 1
+        );
+        assert!(
+            Vault::open(
+                draft
+                    .bytes
+                    .get(offset..)
+                    .ok_or_else(|| std::io::Error::other("Locate synthetic draft fixture"))?,
+                PASSWORD
+            )
+            .map_err(|error| std::io::Error::other(format!(
+                "Read synthetic draft fixture: {error:?}"
+            )))?
             .entries()
             .count()
-            == 1
-    );
-    assert!(
-        Vault::open(&draft.bytes[offset..], PASSWORD)
-            .unwrap()
-            .entries()
-            .count()
-            == 2
-    );
-    assert!(editor.workspace.load().unwrap() == head);
-    assert!(editor.workspace.read_current_recovery(&head).unwrap().0 == draft);
-    editor.lock();
-    assert_ne!(editor.reopen_read_only(PASSWORD), 0);
-    assert!(Review::open(&editor, editor.session()).is_none());
-    assert_eq!(
-        // SAFETY: The owned review is still live and only serially accessed, even when testing
-        // repeat or stale-session refusal.
-        unsafe { commonsafe_synthetic_recovery_review_confirm(&editor, pointer, 1) },
-        1
-    );
+                == 2
+        );
+        assert!(editor.workspace.load()? == head);
+        assert!(editor.workspace.read_current_recovery(&head)?.0 == draft);
+        editor.lock();
+        assert_ne!(editor.reopen_read_only(PASSWORD), 0);
+        assert!(Review::open(&editor, editor.session()).is_none());
+        assert_eq!(
+            // SAFETY: The owned review is still live and only serially accessed, even when testing
+            // repeat or stale-session refusal.
+            unsafe { commonsafe_synthetic_recovery_review_confirm(&editor, pointer, 1) },
+            1
+        );
+        Ok(())
+    })();
     // SAFETY: The test owns this non-null review and has completed all borrows; this is its only
     // close.
     unsafe { commonsafe_synthetic_recovery_review_close(pointer) };
+    readback
 }
 
 #[test]
