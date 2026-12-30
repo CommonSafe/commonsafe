@@ -866,11 +866,11 @@ pub extern "C" fn commonsafe_generate_password(
     with_session(session, |vault| {
         vault.write_key()?;
         let mut buffer = Zeroizing::new([0_u8; 128]);
-        let output = &mut buffer[..length];
+        let output = buffer.get_mut(..length)?;
         getrandom::fill(output).ok()?;
         // 256 is divisible by 64, so each alphabet index has four preimages.
         for byte in output.iter_mut() {
-            *byte = PASSWORD_ALPHABET[usize::from(*byte & 63)];
+            *byte = *PASSWORD_ALPHABET.get(usize::from(*byte & 63))?;
         }
         receive(context, output.as_ptr(), output.len());
         Some(())
