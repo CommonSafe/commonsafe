@@ -1,6 +1,5 @@
 """Independent readback and fixed-time code check, for fictional fixtures only."""
 import base64
-import hashlib
 import hmac
 from importlib.metadata import version
 import io
@@ -59,7 +58,7 @@ for entry, (name, issuer, algorithm, expected) in zip(new, [
     ("Fictional 2", "Co & Co", "SHA256", "46119246"),
     ("Fictional Café: 0008/a?b", "Fictional Café", "SHA512", "90693936"),
     ("Fictional alternate name", "", "SHA1", "287082"),
-]):
+], strict=True):
     [field] = entry.xpath("String[Key='otp']/Value")
     assert field.get("Protected") == "True"
     assert not entry.xpath("String[Key='Password']")
