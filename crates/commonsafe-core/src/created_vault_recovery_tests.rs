@@ -63,22 +63,21 @@ fn recovery_interruption_child() {
 }
 
 #[test]
-fn recovery_refuses_interrupted_publication_and_reopens_verified_draft() {
+fn recovery_refuses_interrupted_publication_and_reopens_verified_draft() -> std::io::Result<()> {
     let (mut editor, _scratch) = workspace(EntryId::from_uuid(Uuid::new_v4()));
-    let base = editor.workspace.load().unwrap();
+    let base = editor.workspace.load()?;
     let id = editor.workspace.id();
     let mut child = ChildGuard(
-        Command::new(std::env::current_exe().unwrap())
+        Command::new(std::env::current_exe()?)
             .args(["--ignored", "--exact", CHILD])
             .env(CHILD_ID, id.to_string())
             .stdout(Stdio::null())
-            .spawn()
-            .unwrap(),
+            .spawn()?,
     );
     assert_eq!(child.wait_bounded().signal(), Some(libc::SIGKILL));
-    assert!(editor.workspace.load().unwrap() == base);
+    assert!(editor.workspace.load()? == base);
     assert!(!editor.workspace.path().join(RECOVERY_FILE).exists());
-    let mut fresh = CreatedVault::open_owned(id, PASSWORD).unwrap();
+    let mut fresh = CreatedVault::open_owned(id, PASSWORD)?;
     fresh.lock();
     assert!(fresh.open_recovery(PASSWORD).is_none());
     assert_eq!(editor.add("Verified candidate"), 0);
@@ -86,14 +85,17 @@ fn recovery_refuses_interrupted_publication_and_reopens_verified_draft() {
     editor.lock();
     assert!(editor.save_recovery(|| {}).is_none());
     assert!(fresh.open_recovery("Fictional wrong password").is_none());
-    let recovered = fresh.open_recovery(PASSWORD).unwrap();
+    let recovered = fresh
+        .open_recovery(PASSWORD)
+        .ok_or_else(|| std::io::Error::other("Reopen synthetic recovery fixture"))?;
     assert_eq!(commonsafe_can_edit(recovered), 0);
     assert!(has_title(recovered, "Verified candidate"));
     assert!(!has_title(recovered, "Interrupted candidate"));
     assert!(fresh.save_recovery(|| {}).is_none());
-    assert!(fresh.workspace.load().unwrap() == base);
+    assert!(fresh.workspace.load()? == base);
     fresh.lock();
     assert!(!has_title(recovered, "Verified candidate"));
+    Ok(())
 }
 
 #[test]
