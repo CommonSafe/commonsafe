@@ -287,70 +287,101 @@ pub(crate) fn exercise_native_fields<T>(
         email: value.as_ptr(),
         email_len: value.len(),
     };
-    // SAFETY: Both fixture adapters accept the deliberate nulls used for refusal cases. Otherwise
-    // editor and UUID are live borrows, data is exclusive aligned output, each edit points to
-    // live read-only arrays, and capture uses its own stack result during synchronous calls.
-    unsafe {
-        assert_eq!(state(ptr::null(), id, &mut data), 1);
-        assert_eq!(state(editor, ptr::null(), &mut data), 1);
-        assert_eq!(
-            (data.revision, data.favorite, data.email_state),
-            (99, 99, 99)
-        );
-        assert_eq!(state(editor, id, &mut data), 0);
-        let start = data.revision;
-        assert_eq!((data.favorite, data.email_state), (0, 0));
-        edit.revision = start;
-        edit.favorite = 3;
-        assert_eq!(apply(editor, id, &edit), 1);
-        edit.favorite = 2;
-        let oversized = [b'x'; crate::MAX_EDIT_BYTES + 1];
-        edit.email = oversized.as_ptr();
-        edit.email_len = oversized.len();
-        assert_eq!(apply(editor, id, &edit), 1);
-        edit.email = value.as_ptr();
-        edit.email_len = value.len();
-        assert_eq!(apply(editor, id, &edit), 0);
-        assert_eq!(apply(editor, id, &edit), 1);
-        assert_eq!(reveal(editor, id, start, target, Some(capture)), 1);
-        assert!(received.is_none());
-        assert_eq!(state(editor, id, &mut data), 0);
-        assert_eq!(
-            (data.revision, data.favorite, data.email_state),
-            (
-                start.checked_add(1).ok_or_else(|| std::io::Error::other(
-                    "Synthetic field fixture revision overflow"
-                ))?,
-                1,
-                1
-            )
-        );
-        assert_eq!(reveal(editor, id, data.revision, target, None), 1);
-        assert_eq!(reveal(editor, id, data.revision, target, Some(capture)), 0);
-        assert_eq!(received.as_deref(), Some(value.as_slice()));
-        edit.revision = data.revision;
-        assert_eq!(apply(editor, id, &edit), 0);
-        assert_eq!(state(editor, id, &mut data), 0);
-        assert_eq!(data.revision, edit.revision);
-        edit.favorite = 1;
-        edit.email_operation = 2;
-        assert_eq!(apply(editor, id, &edit), 1);
-        edit.email = ptr::null();
-        edit.email_len = 0;
-        assert_eq!(apply(editor, id, &edit), 0);
-        assert_eq!(state(editor, id, &mut data), 0);
-        assert_eq!(
-            (data.revision, data.favorite, data.email_state),
-            (
-                start.checked_add(2).ok_or_else(|| std::io::Error::other(
-                    "Synthetic field fixture revision overflow"
-                ))?,
-                0,
-                0
-            )
-        );
-        assert_eq!(reveal(editor, id, data.revision, target, Some(capture)), 1);
-    }
+    // SAFETY: The fixture adapter accepts a null editor; UUID and exclusive output are live.
+    assert_eq!(unsafe { state(ptr::null(), id, &mut data) }, 1);
+    // SAFETY: The fixture adapter accepts a null UUID; editor and exclusive output are live.
+    assert_eq!(unsafe { state(editor, ptr::null(), &mut data) }, 1);
+    assert_eq!(
+        (data.revision, data.favorite, data.email_state),
+        (99, 99, 99)
+    );
+    // SAFETY: The editor and UUID are live borrows; data is exclusive aligned output.
+    assert_eq!(unsafe { state(editor, id, &mut data) }, 0);
+    let start = data.revision;
+    assert_eq!((data.favorite, data.email_state), (0, 0));
+    edit.revision = start;
+    edit.favorite = 3;
+    // SAFETY: The editor, UUID and edit are live borrows; the payload points to live
+    // read-only bytes or the accepted absent input.
+    assert_eq!(unsafe { apply(editor, id, &edit) }, 1);
+    edit.favorite = 2;
+    let oversized = [b'x'; crate::MAX_EDIT_BYTES + 1];
+    edit.email = oversized.as_ptr();
+    edit.email_len = oversized.len();
+    // SAFETY: The editor, UUID and edit are live borrows; the payload points to live
+    // read-only bytes or the accepted absent input.
+    assert_eq!(unsafe { apply(editor, id, &edit) }, 1);
+    edit.email = value.as_ptr();
+    edit.email_len = value.len();
+    // SAFETY: The editor, UUID and edit are live borrows; the payload points to live
+    // read-only bytes or the accepted absent input.
+    assert_eq!(unsafe { apply(editor, id, &edit) }, 0);
+    // SAFETY: The editor, UUID and edit are live borrows; the payload points to live
+    // read-only bytes or the accepted absent input.
+    assert_eq!(unsafe { apply(editor, id, &edit) }, 1);
+    assert_eq!(
+        // SAFETY: The editor and UUID are live borrows; capture uses exclusive stack storage synchronously.
+        unsafe { reveal(editor, id, start, target, Some(capture)) },
+        1
+    );
+    assert!(received.is_none());
+    // SAFETY: The editor and UUID are live borrows; data is exclusive aligned output.
+    assert_eq!(unsafe { state(editor, id, &mut data) }, 0);
+    assert_eq!(
+        (data.revision, data.favorite, data.email_state),
+        (
+            start.checked_add(1).ok_or_else(|| std::io::Error::other(
+                "Synthetic field fixture revision overflow"
+            ))?,
+            1,
+            1
+        )
+    );
+    assert_eq!(
+        // SAFETY: The editor and UUID are live borrows; the fixture adapter accepts a missing visitor.
+        unsafe { reveal(editor, id, data.revision, target, None) },
+        1
+    );
+    assert_eq!(
+        // SAFETY: The editor and UUID are live borrows; capture uses exclusive stack storage synchronously.
+        unsafe { reveal(editor, id, data.revision, target, Some(capture)) },
+        0
+    );
+    assert_eq!(received.as_deref(), Some(value.as_slice()));
+    edit.revision = data.revision;
+    // SAFETY: The editor, UUID and edit are live borrows; the payload points to live
+    // read-only bytes or the accepted absent input.
+    assert_eq!(unsafe { apply(editor, id, &edit) }, 0);
+    // SAFETY: The editor and UUID are live borrows; data is exclusive aligned output.
+    assert_eq!(unsafe { state(editor, id, &mut data) }, 0);
+    assert_eq!(data.revision, edit.revision);
+    edit.favorite = 1;
+    edit.email_operation = 2;
+    // SAFETY: The editor, UUID and edit are live borrows; the payload points to live
+    // read-only bytes or the accepted absent input.
+    assert_eq!(unsafe { apply(editor, id, &edit) }, 1);
+    edit.email = ptr::null();
+    edit.email_len = 0;
+    // SAFETY: The editor, UUID and edit are live borrows; the payload points to live
+    // read-only bytes or the accepted absent input.
+    assert_eq!(unsafe { apply(editor, id, &edit) }, 0);
+    // SAFETY: The editor and UUID are live borrows; data is exclusive aligned output.
+    assert_eq!(unsafe { state(editor, id, &mut data) }, 0);
+    assert_eq!(
+        (data.revision, data.favorite, data.email_state),
+        (
+            start.checked_add(2).ok_or_else(|| std::io::Error::other(
+                "Synthetic field fixture revision overflow"
+            ))?,
+            0,
+            0
+        )
+    );
+    assert_eq!(
+        // SAFETY: The editor and UUID are live borrows; capture uses exclusive stack storage synchronously.
+        unsafe { reveal(editor, id, data.revision, target, Some(capture)) },
+        1
+    );
     Ok(())
 }
 
