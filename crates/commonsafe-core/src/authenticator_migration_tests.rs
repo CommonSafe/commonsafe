@@ -241,10 +241,15 @@ const ACK: Decision = Decision::Import {
 const APPROVED: [Decision; 4] = [ACK, ADD, ACK, ACK];
 
 #[test]
-fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries() {
+#[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries(
+) -> std::io::Result<()> {
+    use super::super::spreadsheet_import::tests::FixtureResult;
     let (editor, library, _cleanup, group) = fixture();
     let mut intake = complete(&editor, group);
-    let findings = intake.preview(&editor).unwrap();
+    let findings = intake
+        .preview(&editor)
+        .fixture("Preview synthetic import fixture")?;
     assert_eq!(
         findings
             .iter()
@@ -252,28 +257,47 @@ fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries()
             .collect::<Vec<_>>(),
         [true, false, true, true]
     );
-    assert!(
-        findings[0].possible_existing_link
-            && findings[0].repeated_label
-            && findings[0].repeated_seed
-    );
-    assert!(findings[2].repeated_label && !findings[2].repeated_seed);
+    let first = findings
+        .first()
+        .fixture("Find first synthetic preview row")?;
+    let third = findings
+        .get(2)
+        .fixture("Find third synthetic preview row")?;
+    assert!(first.possible_existing_link && first.repeated_label && first.repeated_seed);
+    assert!(third.repeated_label && !third.repeated_seed);
     assert!(!format!("{findings:?}").contains(COMMON_LABEL));
 
-    let base = editor.workspace.load().unwrap();
+    let base = editor
+        .workspace
+        .load()
+        .fixture("Read synthetic fixture generation")?;
     assert_eq!(
         intake.stage(&editor, &APPROVED, true, || false, || {}),
         Ok(4)
     );
-    let (recovery, offset) = editor.workspace.read_recovery(&base).unwrap();
-    let candidate = &recovery.bytes[offset..];
-    let old = Vault::open(&base.snapshot.bytes, PASSWORD).unwrap();
-    let reopened = Vault::open(candidate, PASSWORD).unwrap();
+    let (recovery, offset) = editor
+        .workspace
+        .read_recovery(&base)
+        .fixture("Read synthetic fixture candidate")?;
+    let candidate = recovery
+        .bytes
+        .get(offset..)
+        .fixture("Locate synthetic fixture candidate bytes")?;
+    let old =
+        Vault::open(&base.snapshot.bytes, PASSWORD).fixture("Open original synthetic fixture")?;
+    let reopened = Vault::open(candidate, PASSWORD).fixture("Open staged synthetic fixture")?;
     assert!(Vault::open(candidate, "Incorrect fictional password").is_err());
     assert!(reopened.write_key().is_none());
-    let original = old.db.iter_all_entries().next().unwrap();
+    let original = old
+        .db
+        .iter_all_entries()
+        .next()
+        .fixture("Find original synthetic entry")?;
     assert!(reopened.db.entry(original.id()).as_deref() == Some(&*original));
-    let reopened_group = reopened.db.group(group).unwrap();
+    let reopened_group = reopened
+        .db
+        .group(group)
+        .fixture("Find synthetic destination group")?;
     let imported = reopened_group
         .entries()
         .filter(|entry| entry.id() != original.id())
@@ -286,37 +310,48 @@ fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries()
         ("Fictional alternate name", "", "287082"),
     ]) {
         assert!(entry.get_password().is_none());
-        assert!(entry.fields[fields::OTP].is_protected());
+        assert!(entry
+            .fields
+            .get(fields::OTP)
+            .fixture("Find synthetic fixture field")?
+            .is_protected());
         assert!(entry.get_title() == Some(label));
-        let raw = entry.get_raw_otp_value().unwrap();
+        let raw = entry
+            .get_raw_otp_value()
+            .fixture("Read synthetic fixture value")?;
         let (path, query) = raw
             .strip_prefix("otpauth://totp/")
-            .unwrap()
+            .fixture("Read expected synthetic fixture prefix")?
             .split_once('?')
-            .unwrap();
+            .fixture("Read synthetic fixture metadata")?;
         assert!(
             percent_encoding::percent_decode_str(path)
                 .decode_utf8()
-                .unwrap()
+                .fixture("Decode synthetic fixture metadata")?
                 == label
         );
         let escaped_issuer = query
             .split('&')
             .find_map(|pair| pair.strip_prefix("issuer="))
-            .unwrap();
+            .fixture("Find synthetic fixture issuer")?;
         assert!(
             percent_encoding::percent_decode_str(escaped_issuer)
                 .decode_utf8()
-                .unwrap()
+                .fixture("Decode synthetic fixture metadata")?
                 == issuer
         );
-        assert!(crate::totp::generate(entry, 59).unwrap().0.as_str() == code);
+        assert!(
+            crate::totp::generate(entry, 59)
+                .fixture("Evaluate existing synthetic fixture")?
+                .0
+                .as_str()
+                == code
+        );
     }
     let mut second = CreatedVault::open_store(
-        CreatedStore::in_library(library, editor.workspace.id()).unwrap(),
+        CreatedStore::in_library(library, editor.workspace.id())?,
         PASSWORD,
-    )
-    .unwrap();
+    )?;
     second.lock();
     // SAFETY: The fixture editor is live and exclusively borrowed, and the fictional password
     // literal is readable for its exact length through recovery open.
@@ -333,11 +368,30 @@ fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries()
         complete(&editor, group).stage(&editor, &APPROVED, true, || false, || {}),
         Err(Error::Storage)
     );
-    assert!(editor.workspace.read_recovery(&base).unwrap().0.bytes == recovery.bytes);
-    let path = editor.workspace.path().join(base.name.to_str().unwrap());
-    assert!(fs::read(path).unwrap() == base.snapshot.bytes);
-    assert!(editor.workspace.load().unwrap() == base);
+    assert!(
+        editor
+            .workspace
+            .read_recovery(&base)
+            .fixture("Read synthetic fixture candidate")?
+            .0
+            .bytes
+            == recovery.bytes
+    );
+    let path = editor.workspace.path().join(
+        base.name
+            .to_str()
+            .fixture("Decode fixture generation name")?,
+    );
+    assert!(fs::read(path)? == base.snapshot.bytes);
+    assert!(
+        editor
+            .workspace
+            .load()
+            .fixture("Read synthetic fixture generation")?
+            == base
+    );
     check_with_pykeepass(&base.snapshot.bytes, candidate);
+    Ok(())
 }
 
 #[test]
