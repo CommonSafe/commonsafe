@@ -691,37 +691,65 @@ fn abi_does_not_authorize_reencoded_fixtures_or_modified_metadata() -> std::io::
 }
 
 #[test]
-fn abi_generates_without_editing_and_checks_lengths_and_session() {
+fn abi_generates_without_editing_and_checks_lengths_and_session() -> std::io::Result<()> {
     let session = open_for_visit(FIXTURE);
-    let id = visit_entries(session, b"").1[0].0;
-    for length in [0, 15, 129, usize::MAX] {
-        assert_eq!(generate(session, length), (1, vec![]));
-    }
-    assert_eq!(
-        commonsafe_generate_password(session, 24, ptr::null_mut(), None),
-        1
-    );
-    for length in [16, 24, 128] {
-        let (status, passwords) = generate(session, length);
-        assert_eq!((status, passwords.len()), (0, 1));
-        assert_eq!(passwords.first().map(Vec::len), Some(length));
-        assert!(passwords.first().is_some_and(|password| password
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte))));
-    }
-    let generated = generate(session, 24).1.pop().unwrap();
-    assert_ne!(generated, generate(session, 24).1[0]);
-    assert_eq!(reveal(session, &id), (0, vec!["synthetic-before".into()]));
-    assert_eq!(edit(session, &id, EntryField::Password, &generated), 0);
-    let bytes = save(session).1.pop().unwrap();
-    let reopened = open_for_visit(&bytes);
-    assert_eq!(
-        reveal(reopened, &id),
-        (0, vec![String::from_utf8(generated).unwrap()])
-    );
-    commonsafe_lock(reopened);
+    let result = (|| -> std::io::Result<()> {
+        let id = visit_entries(session, b"")
+            .1
+            .first()
+            .ok_or_else(|| std::io::Error::other("Read synthetic fixture entry"))?
+            .0;
+        for length in [0, 15, 129, usize::MAX] {
+            assert_eq!(generate(session, length), (1, vec![]));
+        }
+        assert_eq!(
+            commonsafe_generate_password(session, 24, ptr::null_mut(), None),
+            1
+        );
+        for length in [16, 24, 128] {
+            let (status, passwords) = generate(session, length);
+            assert_eq!((status, passwords.len()), (0, 1));
+            assert_eq!(passwords.first().map(Vec::len), Some(length));
+            assert!(passwords.first().is_some_and(|password| password
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte))));
+        }
+        let generated = generate(session, 24)
+            .1
+            .pop()
+            .ok_or_else(|| std::io::Error::other("Read synthetic generated fixture"))?;
+        let comparison = generate(session, 24).1;
+        assert_ne!(
+            &generated,
+            comparison
+                .first()
+                .ok_or_else(|| std::io::Error::other("Read synthetic comparison fixture"))?
+        );
+        assert_eq!(reveal(session, &id), (0, vec!["synthetic-before".into()]));
+        assert_eq!(edit(session, &id, EntryField::Password, &generated), 0);
+        let bytes = save(session)
+            .1
+            .pop()
+            .ok_or_else(|| std::io::Error::other("Read synthetic saved fixture"))?;
+        let reopened = open_for_visit(&bytes);
+        let readback = (|| -> std::io::Result<()> {
+            assert_eq!(
+                reveal(reopened, &id),
+                (
+                    0,
+                    vec![String::from_utf8(generated)
+                        .map_err(|error| std::io::Error::other(error.utf8_error()))?]
+                )
+            );
+            Ok(())
+        })();
+        commonsafe_lock(reopened);
+        readback
+    })();
     commonsafe_lock(session);
+    result?;
     assert_eq!(generate(session, 24), (1, vec![]));
+    Ok(())
 }
 
 #[path = "corpus/abi.rs"]
