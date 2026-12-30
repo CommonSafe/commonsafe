@@ -101,7 +101,7 @@ struct DisposableDir(PathBuf);
 
 impl Drop for DisposableDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        crate::report_fixture_cleanup(fs::remove_dir_all(&self.0), module_path!());
     }
 }
 

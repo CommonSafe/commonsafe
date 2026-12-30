@@ -1153,7 +1153,7 @@ mod tests {
 
     impl Drop for PrivateTestVault {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
+            crate::report_fixture_cleanup(fs::remove_dir_all(&self.path), module_path!());
         }
     }
 
@@ -3848,7 +3848,7 @@ mod library_tests {
 
     impl Drop for TestLibrary {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
+            crate::report_fixture_cleanup(fs::remove_dir_all(&self.path), module_path!());
         }
     }
 

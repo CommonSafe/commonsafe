@@ -386,7 +386,7 @@ mod tests {
         struct Cleanup(std::path::PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
+                crate::report_fixture_cleanup(std::fs::remove_dir_all(&self.0), module_path!());
             }
         }
 
