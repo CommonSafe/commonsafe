@@ -743,7 +743,8 @@ pub unsafe extern "C" fn commonsafe_ntfs_fixture_digest(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn draft_native_entry_icons() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn draft_native_entry_icons() -> std::io::Result<()> {
         use crate::created_model::icons::{exercise_native_icons, IconState};
         let key = b"Synthetic draft icons password";
         let title = b"Synthetic icon entry";
@@ -760,8 +761,8 @@ mod tests {
             unsafe { commonsafe_draft_add(&editor, title.as_ptr(), title.len()) },
             0
         );
-        let id =
-            with_session_result(editor.0, |vault| Some(vault.entries().next()?.0.uuid())).unwrap();
+        let id = with_session_result(editor.0, |vault| Some(vault.entries().next()?.0.uuid()))
+            .ok_or_else(|| std::io::Error::other("Find selected draft fixture entry"))?;
         exercise_native_icons(
             &*editor,
             editor.0,
@@ -774,9 +775,17 @@ mod tests {
             include_bytes!("../../../fixtures/compatibility-rich/pykeepass-rich.kdbx"),
             "commonsafe-corpus",
         )
-        .unwrap();
-        let id = ordinary.entries().next().unwrap().0.uuid();
-        let viewer = DraftEditor(register_session(ordinary).unwrap());
+        .map_err(|error| std::io::Error::other(format!("Open icon fixture: {error:?}")))?;
+        let id = ordinary
+            .entries()
+            .next()
+            .ok_or_else(|| std::io::Error::other("Find icon fixture entry"))?
+            .0
+            .uuid();
+        let viewer = DraftEditor(
+            register_session(ordinary)
+                .ok_or_else(|| std::io::Error::other("Register icon fixture viewer"))?,
+        );
         let state = IconState {
             session: viewer.0,
             ..IconState::default()
@@ -787,10 +796,12 @@ mod tests {
             unsafe { commonsafe_draft_entry_icon_apply(&viewer, id.as_bytes().as_ptr(), &state) },
             1
         );
+        Ok(())
     }
 
     #[test]
-    fn draft_native_entry_fields() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn draft_native_entry_fields() -> std::io::Result<()> {
         use crate::created_model::entry_fields::{exercise_native_fields, FieldEdit, FieldState};
         let title = b"Synthetic selected draft";
         let key = b"Synthetic draft fields password";
@@ -807,8 +818,8 @@ mod tests {
             unsafe { commonsafe_draft_add(&editor, title.as_ptr(), title.len()) },
             0
         );
-        let id =
-            with_session_result(editor.0, |vault| Some(vault.entries().next()?.0.uuid())).unwrap();
+        let id = with_session_result(editor.0, |vault| Some(vault.entries().next()?.0.uuid()))
+            .ok_or_else(|| std::io::Error::other("Find selected draft fixture entry"))?;
         exercise_native_fields(
             &*editor,
             &id,
@@ -821,9 +832,17 @@ mod tests {
             include_bytes!("../../../fixtures/compatibility-rich/pykeepass-rich.kdbx"),
             "commonsafe-corpus",
         )
-        .unwrap();
-        let id = imported.entries().next().unwrap().0.uuid();
-        let viewer = DraftEditor(register_session(imported).unwrap());
+        .map_err(|error| std::io::Error::other(format!("Open field fixture: {error:?}")))?;
+        let id = imported
+            .entries()
+            .next()
+            .ok_or_else(|| std::io::Error::other("Find field fixture entry"))?
+            .0
+            .uuid();
+        let viewer = DraftEditor(
+            register_session(imported)
+                .ok_or_else(|| std::io::Error::other("Register field fixture viewer"))?,
+        );
         let mut data = FieldState {
             revision: 99,
             favorite: 99,
@@ -852,6 +871,7 @@ mod tests {
             (data.revision, data.favorite, data.email_state),
             (99, 99, 99)
         );
+        Ok(())
     }
 
     use super::*;
