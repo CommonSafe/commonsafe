@@ -1279,7 +1279,7 @@ mod tests {
     }
 
     #[test]
-    fn lock_drains_an_active_totp_and_rejects_new_reads() {
+    fn lock_drains_an_active_totp_and_rejects_new_reads() -> std::io::Result<()> {
         let mut handle = 0;
         let fixture = include_bytes!("../../../fixtures/totp.kdbx");
         let key = b"commonsafe-test";
@@ -1297,67 +1297,114 @@ mod tests {
             },
             0
         );
-        let session = Arc::clone(SESSIONS.lock().unwrap().open.get(&handle).unwrap());
-        let mut id = None;
-        session
-            .vault
-            .lock()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .visit_titles(
-                "Authenticator",
-                || false,
-                |entry_id, _, title| {
-                    if title == "Authenticator" {
-                        id = Some(*entry_id.uuid().as_bytes());
+        let outcome = (|| -> std::io::Result<()> {
+            let session = synthetic_test_session(handle)?;
+            let mut id = None;
+            {
+                let state = match session.vault.lock() {
+                    Ok(state) => state,
+                    Err(_) => {
+                        return Err(std::io::Error::other(
+                            "Synthetic session state lock poisoned",
+                        ))
                     }
-                },
-            )
-            .unwrap();
-        let id = id.unwrap();
-        let (entered, ready) = mpsc::channel();
-        let (resume, paused) = mpsc::channel();
-        let timeout = Duration::from_secs(3);
-        let read = thread::spawn(move || {
-            let mut pending = PendingCode {
-                entered,
-                resume: paused,
-            };
-            // SAFETY: The UUID is a copied 16-byte array; pending is a live PendingCode on this
-            // worker stack until the callback returns.
-            unsafe {
-                commonsafe_totp(
-                    handle,
-                    id.as_ptr(),
-                    59,
-                    std::ptr::from_mut(&mut pending).cast(),
-                    Some(pause_code),
-                )
+                };
+                state
+                    .as_ref()
+                    .ok_or_else(|| std::io::Error::other("Missing synthetic OTP fixture vault"))?
+                    .visit_titles(
+                        "Authenticator",
+                        || false,
+                        |entry_id, _, title| {
+                            if title == "Authenticator" {
+                                id = Some(*entry_id.uuid().as_bytes());
+                            }
+                        },
+                    )
+                    .ok_or_else(|| std::io::Error::other("Read synthetic OTP fixture titles"))?;
             }
-        });
-        ready.recv_timeout(timeout).unwrap();
-        let close = thread::spawn(move || commonsafe_lock(handle));
-        let deadline = Instant::now() + timeout;
-        while !session.closing.load(Ordering::Acquire) {
-            assert!(Instant::now() < deadline, "lock never began");
-            thread::yield_now();
-        }
+            let id = id.ok_or_else(|| std::io::Error::other("Find synthetic OTP fixture entry"))?;
+            let (entered, ready) = mpsc::channel();
+            let (resume, paused) = mpsc::channel();
+            let timeout = Duration::from_secs(3);
+            thread::scope(|scope| -> std::io::Result<()> {
+                let resume = resume;
+                let read = scope.spawn(move || {
+                    let mut pending = PendingCode {
+                        entered,
+                        resume: paused,
+                    };
+                    // SAFETY: The UUID is a copied 16-byte array; pending is a live PendingCode on this
+                    // worker stack until the callback returns.
+                    unsafe {
+                        commonsafe_totp(
+                            handle,
+                            id.as_ptr(),
+                            59,
+                            std::ptr::from_mut(&mut pending).cast(),
+                            Some(pause_code),
+                        )
+                    }
+                });
+                ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
+                let close = scope.spawn(move || commonsafe_lock(handle));
+                let deadline = Instant::now() + timeout;
+                while !session.closing.load(Ordering::Acquire) {
+                    assert!(Instant::now() < deadline, "lock never began");
+                    thread::yield_now();
+                }
 
-        assert!(!close.is_finished());
-        let called = AtomicBool::new(false);
-        let rejected = with_session(handle, |_| {
-            called.store(true, Ordering::Relaxed);
-            Some(())
-        });
-        assert_eq!(rejected, 1);
-        assert!(!called.load(Ordering::Relaxed));
-        resume.send(()).unwrap();
-        assert_eq!(read.join().unwrap(), 1);
-        close.join().unwrap();
-        assert!(session.vault.lock().unwrap().is_none());
-        assert!(!SESSIONS.lock().unwrap().open.contains_key(&handle));
-        commonsafe_lock(handle);
+                assert!(!close.is_finished());
+                let called = AtomicBool::new(false);
+                let rejected = with_session(handle, |_| {
+                    called.store(true, Ordering::Relaxed);
+                    Some(())
+                });
+                assert_eq!(rejected, 1);
+                assert!(!called.load(Ordering::Relaxed));
+                resume.send(()).map_err(std::io::Error::other)?;
+                let status = match read.join() {
+                    Ok(status) => status,
+                    Err(_) => {
+                        return Err(std::io::Error::other(
+                            "Synthetic OTP reader worker panicked",
+                        ))
+                    }
+                };
+                assert_eq!(status, 1);
+                if close.join().is_err() {
+                    return Err(std::io::Error::other("Synthetic OTP lock worker panicked"));
+                }
+                {
+                    let state = match session.vault.lock() {
+                        Ok(state) => state,
+                        Err(_) => {
+                            return Err(std::io::Error::other(
+                                "Synthetic session state lock poisoned",
+                            ))
+                        }
+                    };
+                    assert!(state.is_none());
+                }
+                {
+                    let sessions = match SESSIONS.lock() {
+                        Ok(sessions) => sessions,
+                        Err(_) => {
+                            return Err(std::io::Error::other(
+                                "Synthetic session registry lock poisoned",
+                            ))
+                        }
+                    };
+                    assert!(!sessions.open.contains_key(&handle));
+                }
+                commonsafe_lock(handle);
+                Ok(())
+            })
+        })();
+        if outcome.is_err() {
+            commonsafe_lock(handle);
+        }
+        outcome
     }
 }
 
