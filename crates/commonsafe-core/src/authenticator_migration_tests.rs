@@ -559,34 +559,44 @@ fn auth_migration_interruption_child() {
 }
 
 #[test]
-fn auth_migration_process_interruption_preserves_the_committed_vault() {
+fn auth_migration_process_interruption_preserves_the_committed_vault() -> std::io::Result<()> {
     use crate::created_vault::crash_tests::ChildGuard;
     use std::{
         os::unix::process::ExitStatusExt,
         process::{Command, Stdio},
     };
     let (editor, library, _cleanup, group) = fixture();
-    let base = editor.workspace.load().unwrap();
+    let base = editor.workspace.load()?;
     let mut child = ChildGuard(
-        Command::new(std::env::current_exe().unwrap())
+        Command::new(std::env::current_exe()?)
             .args(["--ignored", "--exact", INTERRUPT_CHILD])
-            .env(INTERRUPT_LIBRARY, library.test_id().unwrap().to_string())
+            .env(
+                INTERRUPT_LIBRARY,
+                library
+                    .test_id()
+                    .ok_or_else(|| std::io::Error::other("Read synthetic fixture library ID"))?
+                    .to_string(),
+            )
             .env(INTERRUPT_VAULT, editor.workspace.id().to_string())
             .env(INTERRUPT_GROUP, group.uuid().to_string())
             .stdout(Stdio::null())
-            .spawn()
-            .unwrap(),
+            .spawn()?,
     );
     assert_eq!(child.wait_bounded().signal(), Some(libc::SIGKILL));
-    assert!(editor.workspace.load().unwrap() == base);
+    assert!(editor.workspace.load()? == base);
     assert!(editor.workspace.read_recovery(&base).is_err());
-    let path = editor.workspace.path().join(base.name.to_str().unwrap());
-    assert!(fs::read(path).unwrap() == base.snapshot.bytes);
+    let path =
+        editor
+            .workspace
+            .path()
+            .join(base.name.to_str().map_err(|error| {
+                std::io::Error::other(format!("Read synthetic fixture name: {error}"))
+            })?);
+    assert!(fs::read(path)? == base.snapshot.bytes);
     let fresh = CreatedVault::open_store(
-        CreatedStore::in_library(library, editor.workspace.id()).unwrap(),
+        CreatedStore::in_library(library, editor.workspace.id())?,
         PASSWORD,
-    )
-    .unwrap();
+    )?;
     assert_eq!(
         complete(&fresh, group).stage(
             &fresh,
@@ -598,4 +608,5 @@ fn auth_migration_process_interruption_preserves_the_committed_vault() {
         Ok(1)
     );
     assert!(fresh.workspace.read_recovery(&base).is_ok());
+    Ok(())
 }
