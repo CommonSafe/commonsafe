@@ -218,14 +218,19 @@ impl CreatedStore {
         } else {
             (144, MAGIC)
         };
-        if data.len() != length || &data[..8] != magic || &data[8..24] != self.id.as_bytes() {
+        if data.len() != length {
             return Err(invalid());
         }
-        let id = Uuid::from_bytes(data[24..40].try_into().map_err(|_| invalid())?);
+        let snapshot_id = data
+            .strip_prefix(magic.as_slice())
+            .and_then(|rest| rest.strip_prefix(self.id.as_bytes().as_slice()))
+            .and_then(<[u8]>::first_chunk::<16>)
+            .ok_or_else(invalid)?;
+        let id = Uuid::from_bytes(*snapshot_id);
         if id.get_version() != Some(uuid::Version::Random) {
             return Err(invalid());
         }
-        let name = snapshot_name(id);
+        let name = snapshot_name(id)?;
         let snapshot = self
             .workspace
             .read_checked(&name, |name| self.open_private(name))
@@ -317,7 +322,7 @@ impl CreatedStore {
         before_manifest: impl FnOnce(&CStr, &Snapshot) -> io::Result<()>,
     ) -> io::Result<Committed> {
         let id = Uuid::new_v4();
-        let name = snapshot_name(id);
+        let name = snapshot_name(id)?;
         let mut staged_identity = None;
         checkpoint(CreatedCheckpoint::BeforeStaging)?;
         self.workspace.write_record(
@@ -358,6 +363,8 @@ impl CreatedStore {
     }
 }
 
-fn snapshot_name(id: Uuid) -> CString {
-    CString::new(format!("created-{id}.kdbx")).expect("UUID filename")
+fn snapshot_name(id: Uuid) -> io::Result<CString> {
+    CString::new(format!("created-{id}.kdbx"))
+        .ok()
+        .ok_or_else(invalid)
 }
