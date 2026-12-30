@@ -8,9 +8,10 @@ use std::{fs::File, io::Write, path::Path};
 use uuid::Uuid;
 
 #[path = "fixtures.rs"]
-#[allow(dead_code)] // The unit and ABI harnesses share fixture declarations.
 mod fixtures;
 use fixtures::*;
+
+const ATTACHMENT: &[u8] = &[0, 255, 10, 128, 0, 65, 13];
 
 fn key() -> DatabaseKey {
     DatabaseKey::new().with_password(MASTER)

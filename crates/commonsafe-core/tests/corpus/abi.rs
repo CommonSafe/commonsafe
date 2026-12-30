@@ -2,9 +2,10 @@ use super::{details, edit, generate, reveal, save, visit_entries};
 use commonsafe_core::{commonsafe_can_edit, commonsafe_lock, commonsafe_open, EntryField};
 
 #[path = "fixtures.rs"]
-#[allow(dead_code)] // The unit and ABI harnesses share fixture declarations.
 mod fixtures;
 use fixtures::*;
+
+const GROUP_PATH: &str = "Compatibility / Équipe / 深い";
 
 fn open(bytes: &[u8], master: &str) -> (i32, u64) {
     let mut handle = 99;
