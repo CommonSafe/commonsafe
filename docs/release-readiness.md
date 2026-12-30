@@ -76,6 +76,15 @@ gap, not physical-device or interrupted-save recovery qualification.
 The test and documentation change is based on application revision
 `85fdcef9cb21e1ac657b6934035d6e375b3433c9`.
 
+The subsequent `testDirtyBackPreservesOrdinaryPendingAndAppliedNotes`
+XCTest also passed independently on both disposable iOS 26.5 simulators,
+based on application revision
+`0c57c631e399924dbaea7e2abfbd1bb2a2b514fb`. It verifies that Back refuses
+to leave while input is pending or applied edits are unsaved, preserves
+both kinds of fictional edits, and allows return to the chooser after an
+acknowledged save. Reopening verified the saved note. All app protections
+and production code were unchanged.
+
 ## Before distribution
 
 - [ ] **Accessibility.** Record keyboard or touch navigation, focus order,
