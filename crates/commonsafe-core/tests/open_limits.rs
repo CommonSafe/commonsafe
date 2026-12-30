@@ -115,7 +115,7 @@ fn rejects_a_valid_synthetic_vault_outside_the_supported_kdf_profile() {
 }
 
 #[test]
-fn wipes_current_and_historical_values_and_metadata() {
+fn wipes_current_and_historical_values_and_metadata() -> std::io::Result<()> {
     use keepass::db::{fields, CustomDataItem, CustomDataValue};
 
     let mut database = Database::new();
@@ -140,10 +140,20 @@ fn wipes_current_and_historical_values_and_metadata() {
         entry.id()
     };
     database.wipe_owned_plaintext();
-    let entry = database.entry(entry_id).unwrap();
+    let entry = database
+        .entry(entry_id)
+        .ok_or_else(|| std::io::Error::other("Find fictional metadata fixture entry"))?;
     assert!(entry.fields.is_empty() && entry.custom_data.is_empty());
-    assert!(entry.history.as_ref().unwrap().get_entries()[0]
+    let history = entry
+        .history
+        .as_ref()
+        .ok_or_else(|| std::io::Error::other("Find fictional metadata fixture history"))?;
+    assert!(history
+        .get_entries()
+        .first()
+        .ok_or_else(|| std::io::Error::other("Read fictional metadata fixture history"))?
         .fields
         .is_empty());
     assert!(database.meta.default_username.is_none());
+    Ok(())
 }
