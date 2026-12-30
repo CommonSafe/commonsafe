@@ -112,7 +112,8 @@ def compare(base, head):
     if entries[-1:] != [""] or len(entries[:-1]) % 2:
         raise ValueError("Unexpected changed-path record")
     failures = []
-    for status, path in zip(entries[::2], entries[1::2]):
+    records = entries[:-1]
+    for status, path in zip(records[::2], records[1::2], strict=True):
         # Vendor provenance and changes are handled in a separate review.
         if PurePosixPath(path).parts[0] == "vendor":
             continue

@@ -8,11 +8,23 @@ import posixpath
 import sys
 
 RULES = frozenset(
-    "allow_attributes allow_attributes_without_reason arithmetic_side_effects "
-    "cast_possible_truncation cast_possible_wrap cast_sign_loss expect_used "
-    "indexing_slicing let_underscore_must_use map_err_ignore "
-    "multiple_unsafe_ops_per_block string_slice unnecessary_safety_doc "
-    "unwrap_in_result unwrap_used".split()
+    (
+        "allow_attributes",
+        "allow_attributes_without_reason",
+        "arithmetic_side_effects",
+        "cast_possible_truncation",
+        "cast_possible_wrap",
+        "cast_sign_loss",
+        "expect_used",
+        "indexing_slicing",
+        "let_underscore_must_use",
+        "map_err_ignore",
+        "multiple_unsafe_ops_per_block",
+        "string_slice",
+        "unnecessary_safety_doc",
+        "unwrap_in_result",
+        "unwrap_used",
+    )
 )
 
 
