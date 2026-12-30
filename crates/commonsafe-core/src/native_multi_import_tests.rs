@@ -61,10 +61,17 @@ impl Fixture {
     }
 
     fn bindings(&self) -> [LiveBinding<'_>; 3] {
-        std::array::from_fn(|index| LiveBinding {
-            editor: &self.editors[index],
-            session: self.editors[index].session(),
-            group: self.groups[index],
+        let [first, second, third] = self.editors.each_ref();
+        let [first_group, second_group, third_group] = self.groups;
+        [
+            (first, first_group),
+            (second, second_group),
+            (third, third_group),
+        ]
+        .map(|(editor, group)| LiveBinding {
+            editor,
+            session: editor.session(),
+            group,
         })
     }
 
