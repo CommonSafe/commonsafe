@@ -351,9 +351,9 @@ mod tests {
     }
 
     #[test]
-    fn icon_visitor_output_is_provisional_when_lock_begins() {
+    fn icon_visitor_output_is_provisional_when_lock_begins() -> std::io::Result<()> {
         use std::{
-            sync::{atomic::Ordering, mpsc, Arc},
+            sync::{atomic::Ordering, mpsc},
             thread,
             time::{Duration, Instant},
         };
@@ -370,29 +370,65 @@ mod tests {
             }
         }
 
-        let mut vault = super::super::create("Fictional icon lock fixture").unwrap();
+        let mut vault = super::super::create("Fictional icon lock fixture")?;
         vault.db.root_mut().set_icon_custom_new(vec![7]);
-        let handle = crate::register_session(vault).unwrap();
-        let session = Arc::clone(crate::SESSIONS.lock().unwrap().open.get(&handle).unwrap());
-        let (ready, entered) = mpsc::channel();
-        let (continue_reading, resume) = mpsc::channel();
-        let reader = thread::spawn(move || {
-            let mut pending = Pending { ready, resume };
-            visit_abi(handle, std::ptr::from_mut(&mut pending).cast(), Some(pause))
-        });
-        let timeout = Duration::from_secs(3);
-        entered.recv_timeout(timeout).unwrap();
-        let closer = thread::spawn(move || crate::commonsafe_lock(handle));
-        let deadline = Instant::now() + timeout;
-        while !session.closing.load(Ordering::Acquire) {
-            assert!(Instant::now() < deadline, "icon lock never began");
-            thread::yield_now();
+        let handle = crate::register_session(vault)
+            .ok_or_else(|| std::io::Error::other("Register synthetic icon fixture"))?;
+        let outcome = (|| -> std::io::Result<()> {
+            let session =
+                {
+                    let sessions = match crate::SESSIONS.lock() {
+                        Ok(sessions) => sessions,
+                        Err(_) => {
+                            return Err(std::io::Error::other(
+                                "Synthetic icon session registry lock poisoned",
+                            ))
+                        }
+                    };
+                    sessions.open.get(&handle).cloned().ok_or_else(|| {
+                        std::io::Error::other("Find synthetic icon fixture session")
+                    })?
+                };
+            let (ready, entered) = mpsc::channel();
+            let (continue_reading, resume) = mpsc::channel();
+            thread::scope(|scope| -> std::io::Result<()> {
+                let continue_reading = continue_reading;
+                let reader = scope.spawn(move || {
+                    let mut pending = Pending { ready, resume };
+                    visit_abi(handle, std::ptr::from_mut(&mut pending).cast(), Some(pause))
+                });
+                let timeout = Duration::from_secs(3);
+                entered
+                    .recv_timeout(timeout)
+                    .map_err(std::io::Error::other)?;
+                let closer = scope.spawn(move || crate::commonsafe_lock(handle));
+                let deadline = Instant::now() + timeout;
+                while !session.closing.load(Ordering::Acquire) {
+                    assert!(Instant::now() < deadline, "icon lock never began");
+                    thread::yield_now();
+                }
+                assert!(!closer.is_finished());
+                continue_reading.send(()).map_err(std::io::Error::other)?;
+                let reader_status = match reader.join() {
+                    Ok(status) => status,
+                    Err(_) => {
+                        return Err(std::io::Error::other(
+                            "Synthetic icon reader worker panicked",
+                        ))
+                    }
+                };
+                assert_eq!(reader_status, 1);
+                if closer.join().is_err() {
+                    return Err(std::io::Error::other("Synthetic icon lock worker panicked"));
+                }
+                assert!(with_session_result(handle, |_| Some(())).is_none());
+                Ok(())
+            })
+        })();
+        if outcome.is_err() {
+            crate::commonsafe_lock(handle);
         }
-        assert!(!closer.is_finished());
-        continue_reading.send(()).unwrap();
-        assert_eq!(reader.join().unwrap(), 1);
-        closer.join().unwrap();
-        assert!(with_session_result(handle, |_| Some(())).is_none());
+        outcome
     }
 
     #[test]
