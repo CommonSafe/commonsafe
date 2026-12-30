@@ -3581,7 +3581,8 @@ mod tests {
     }
 
     #[test]
-    fn custom_metadata_is_available_only_to_an_unlocked_authored_editor() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn custom_metadata_is_available_only_to_an_unlocked_authored_editor() -> io::Result<()> {
         use crate::created_model::custom::CustomEdit;
         let password = "Synthetic Apple custom string";
         let mut test = PrivateTestVault::new(password);
@@ -3590,7 +3591,7 @@ mod tests {
         let id = with_session_result(editor.session(), |vault| {
             Some(vault.db.iter_all_entries().next()?.id().uuid().into_bytes())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Find custom metadata fixture entry"))?;
         let edit = CustomEdit {
             operation: 1,
             protected_value: 1,
@@ -3605,7 +3606,7 @@ mod tests {
             unsafe { commonsafe_created_vault_custom_apply(editor, id.as_ptr(), &edit, 1) },
             0
         );
-        editor.save().unwrap();
+        editor.save()?;
         let mut captured = None;
         extern "C" fn metadata(context: *mut c_void, name: *const u8, len: usize, protect: u32) {
             // SAFETY: The synchronous metadata read passes its exclusive live Option output; the
@@ -3656,6 +3657,7 @@ mod tests {
         );
         assert_eq!(read(editor, &mut captured), 0);
         assert_eq!(captured, Some((b"Email".to_vec(), 1)));
+        Ok(())
     }
 
     #[test]
@@ -3803,27 +3805,26 @@ mod library_tests {
     }
 
     #[test]
-    fn library_only_lists_valid_committed_vaults_by_display_name() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn library_only_lists_valid_committed_vaults_by_display_name() -> io::Result<()> {
         let test = TestLibrary::new();
         let mut vault = test.new_vault("Shared test");
-        assert!(test.library.rows().unwrap().is_empty());
+        assert!(test.library.rows()?.is_empty());
         assert_eq!(vault.add("Entry title never listed"), 0);
-        vault.save().unwrap();
+        vault.save()?;
         let id = vault.workspace.id();
-        assert_eq!(
-            test.library.rows().unwrap(),
-            vec![(id, "Shared test".to_owned())]
-        );
+        assert_eq!(test.library.rows()?, vec![(id, "Shared test".to_owned())]);
 
         let label = vault.workspace.path().join("display-name");
-        fs::write(&label, b"private\ninvalid").unwrap();
-        assert!(test.library.rows().unwrap().is_empty());
-        fs::write(&label, b"Shared test").unwrap();
+        fs::write(&label, b"private\ninvalid")?;
+        assert!(test.library.rows()?.is_empty());
+        fs::write(&label, b"Shared test")?;
         let manifest = vault.workspace.path().join("committed-vault");
-        fs::write(manifest, b"incomplete").unwrap();
-        assert!(test.library.rows().unwrap().is_empty());
-        let candidate = CreatedStore::in_library(test.library.clone(), id).unwrap();
+        fs::write(manifest, b"incomplete")?;
+        assert!(test.library.rows()?.is_empty());
+        let candidate = CreatedStore::in_library(test.library.clone(), id)?;
         assert!(CreatedVault::open_store(candidate, "Synthetic-only test password").is_err());
+        Ok(())
     }
 
     #[test]
