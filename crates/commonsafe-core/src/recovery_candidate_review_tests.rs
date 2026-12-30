@@ -202,10 +202,11 @@ fn recovery_candidate_requires_authenticated_ciphertext_even_with_a_valid_slot_d
     Ok(())
 }
 
-fn ready(editor: &CreatedVault) -> Review {
-    let mut review = Review::open(editor, editor.session()).unwrap();
+fn ready(editor: &CreatedVault) -> std::io::Result<Review> {
+    let mut review = Review::open(editor, editor.session())
+        .ok_or_else(|| std::io::Error::other("Open synthetic recovery fixture review"))?;
     assert!(review.confirm(editor, true, || false).is_some());
-    review
+    Ok(review)
 }
 
 fn unopened_store(
@@ -284,7 +285,7 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
     let draft_path = editor.workspace.path().join("recoverable-draft");
     let bytes = fs::read(&draft_path)?;
     let stopped = AtomicBool::new(false);
-    let mut cancelled = ready(&editor);
+    let mut cancelled = ready(&editor)?;
     assert_eq!(
         cancelled.adopt(
             &mut editor,
@@ -303,7 +304,7 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
     assert!(editor.workspace.load()? == head);
     assert!(fs::read(&draft_path)? == bytes);
 
-    let mut dirty = ready(&editor);
+    let mut dirty = ready(&editor)?;
     assert_eq!(editor.add("Fictional dirty state"), 0);
     assert_eq!(
         dirty.adopt(&mut editor, true, || false, |_| Ok(())),
@@ -311,7 +312,7 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
     );
     editor.lock();
     assert_ne!(editor.resume_editing(PASSWORD), 0);
-    let mut locked = ready(&editor);
+    let mut locked = ready(&editor)?;
     editor.lock();
     assert_ne!(editor.reopen_read_only(PASSWORD), 0);
     assert_eq!(
@@ -325,7 +326,7 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
     let known: std::collections::BTreeSet<_> = fs::read_dir(&workspace_path)?
         .map(|entry| entry.map(|entry| entry.file_name()))
         .collect::<std::io::Result<_>>()?;
-    let mut candidate_replaced = ready(&editor);
+    let mut candidate_replaced = ready(&editor)?;
     assert_eq!(
         candidate_replaced.adopt(
             &mut editor,
@@ -352,7 +353,7 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
     assert!(editor.workspace.load()? == head);
     assert!(fs::read(&draft_path)? == bytes);
 
-    let mut substituted = ready(&editor);
+    let mut substituted = ready(&editor)?;
     let former = editor.workspace.path().join("fixture-original-draft");
     assert_eq!(
         substituted.adopt(
@@ -374,7 +375,7 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
     assert!(fs::read(&draft_path)? == bytes);
     assert!(fs::read(&former)? == bytes);
 
-    let mut stale = ready(&editor);
+    let mut stale = ready(&editor)?;
     assert_eq!(editor.add("Fictional later save"), 0);
     editor.save()?;
     let latest = editor.workspace.load()?;
@@ -393,7 +394,7 @@ fn recovery_adoption_reports_uncertain_after_rename_and_reopens_the_verified_man
     let mut editor = save_draft(editor);
     let base = editor.workspace.load()?;
     let (candidate, offset) = editor.workspace.read_current_recovery(&base)?;
-    let mut review = ready(&editor);
+    let mut review = ready(&editor)?;
     assert_eq!(
         review.adopt(
             &mut editor,
@@ -432,24 +433,35 @@ const ADOPTION_FIXTURE: &str = "COMMONSAFE_RECOVERY_ADOPTION_FIXTURE";
 
 #[test]
 #[ignore = "run only as the synthetic atomic adoption subprocess"]
-fn recovery_adoption_interruption_child() {
+fn recovery_adoption_interruption_child() -> std::io::Result<()> {
     let Ok(binding) = std::env::var(ADOPTION_FIXTURE) else {
-        return;
+        return Ok(());
     };
     let mut values = binding.split(':');
-    let library = Arc::new(
-        CreatedLibrary::open_test(Uuid::parse_str(values.next().unwrap()).unwrap()).unwrap(),
-    );
-    let vault = Uuid::parse_str(values.next().unwrap()).unwrap();
-    let target = match values.next().unwrap() {
+    let library = Arc::new(CreatedLibrary::open_test(
+        Uuid::parse_str(
+            values
+                .next()
+                .ok_or_else(|| std::io::Error::other("Missing synthetic fixture identifier"))?,
+        )
+        .map_err(std::io::Error::other)?,
+    )?);
+    let vault = Uuid::parse_str(
+        values
+            .next()
+            .ok_or_else(|| std::io::Error::other("Missing synthetic fixture identifier"))?,
+    )
+    .map_err(std::io::Error::other)?;
+    let target = match values
+        .next()
+        .ok_or_else(|| std::io::Error::other("Missing synthetic fixture checkpoint"))?
+    {
         "before" => CreatedCheckpoint::BeforeManifestCommit,
         "after" => CreatedCheckpoint::AfterManifestCommit,
         _ => panic!("invalid interruption checkpoint"),
     };
-    let mut editor =
-        CreatedVault::open_store(CreatedStore::in_library(library, vault).unwrap(), PASSWORD)
-            .unwrap();
-    let result = ready(&editor).adopt(
+    let mut editor = CreatedVault::open_store(CreatedStore::in_library(library, vault)?, PASSWORD)?;
+    let result = ready(&editor)?.adopt(
         &mut editor,
         true,
         || false,
