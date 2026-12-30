@@ -56,7 +56,7 @@ impl Review {
                 return None;
             }
             let candidate = Vault {
-                db: Vault::parse_bounded(&draft.bytes[offset..], key.clone(), cancelled, true)
+                db: Vault::parse_bounded(draft.bytes.get(offset..)?, key.clone(), cancelled, true)
                     .ok()?,
                 save_key: None,
                 app_owned_revision: None,

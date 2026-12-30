@@ -222,7 +222,7 @@ pub unsafe extern "C" fn commonsafe_draft_edit_fields(
         id.cast::<[u8; 16]>().read()
     }));
     with_session_result(editor.0, |vault| {
-        vault.edit_fields(id, &fields[..count]).ok()
+        vault.edit_fields(id, fields.get(..count)?).ok()
     })
     .map_or(1, |()| 0)
 }
