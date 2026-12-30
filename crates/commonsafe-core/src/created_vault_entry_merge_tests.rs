@@ -271,6 +271,8 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() -> std:
         .fixture("Create merge ABI fixture entries")?;
     editor.save().fixture("Save merge ABI fixture editor")?;
     let wire: Vec<_> = ids.iter().map(|id| *id.uuid().as_bytes()).collect();
+    let first_wire = *wire.first().fixture("Read first synthetic merge entry")?;
+    let second_wire = *wire.get(1).fixture("Read second synthetic merge entry")?;
     let session = editor.session();
     // SAFETY: selection and survivor borrow live initialized UUID arrays and the editor is a live
     // shared reference throughout this synchronous fixture call.
@@ -280,13 +282,13 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() -> std:
             session,
             selection.as_ptr(),
             selection.len(),
-            &wire[0],
+            &first_wire,
         )
     };
     let (outside, _outside_scratch, _) = workspace(3)?;
     assert!(begin(&outside, outside.session(), &wire).is_null());
     assert!(begin(&editor, session + 1, &wire).is_null());
-    assert!(begin(&editor, session, &[wire[0], wire[0]]).is_null());
+    assert!(begin(&editor, session, &[first_wire, first_wire]).is_null());
 
     let mut foreign = CreatedVault::new_with(
         || CreatedStore::initialize_in_library(library.clone(), "Other merge ABI fixture"),
@@ -299,7 +301,12 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() -> std:
     foreign
         .save()
         .fixture("Save second merge ABI fixture editor")?;
-    assert!(begin(&editor, session, &[wire[0], *foreign_id.uuid().as_bytes()]).is_null());
+    assert!(begin(
+        &editor,
+        session,
+        &[first_wire, *foreign_id.uuid().as_bytes()]
+    )
+    .is_null());
     let review = begin(&editor, session, &wire);
     assert!(!review.is_null());
     use super::compare::{
@@ -367,12 +374,15 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() -> std:
         )
     };
     let mut matched = false;
-    assert_eq!(reveal(&editor, &wire[0], 0, b"Password", &mut matched), 0);
+    assert_eq!(
+        reveal(&editor, &first_wire, 0, b"Password", &mut matched),
+        0
+    );
     assert!(matched);
     matched = false;
-    assert_eq!(reveal(&editor, &wire[1], 0, b"otp", &mut matched), 1);
+    assert_eq!(reveal(&editor, &second_wire, 0, b"otp", &mut matched), 1);
     assert_eq!(
-        reveal(&editor, &wire[0], 1, b"receipt.txt", &mut matched),
+        reveal(&editor, &first_wire, 1, b"receipt.txt", &mut matched),
         1
     );
     assert_eq!(
@@ -385,7 +395,10 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() -> std:
         ),
         1
     );
-    assert_eq!(reveal(&foreign, &wire[0], 0, b"Password", &mut matched), 1);
+    assert_eq!(
+        reveal(&foreign, &first_wire, 0, b"Password", &mut matched),
+        1
+    );
     assert!(!matched);
     let notes = b"Reviewed synthetic notes";
     // SAFETY: The editor and review token are live and shared; picks and notes are initialized live
@@ -446,7 +459,16 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() -> std:
             .fixture("Read merge ABI fixture head")?;
         assert_eq!(stage(&editor, &picks, 0), 1);
         assert_eq!(stage(&foreign, &picks, 1), 1);
-        assert_eq!(stage(&editor, &picks[..1], 1), 1);
+        assert_eq!(
+            stage(
+                &editor,
+                picks
+                    .get(..1)
+                    .fixture("Read partial synthetic merge selection")?,
+                1
+            ),
+            1
+        );
         assert_eq!(
             stage(
                 &editor,
@@ -475,7 +497,10 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() -> std:
             first.bytes
         );
         assert_eq!(editor.add("Fictional unsaved comparison edit"), 0);
-        assert_eq!(reveal(&editor, &wire[0], 0, b"Password", &mut matched), 1);
+        assert_eq!(
+            reveal(&editor, &first_wire, 0, b"Password", &mut matched),
+            1
+        );
         assert!(!matched);
         editor.lock();
         assert_eq!(
