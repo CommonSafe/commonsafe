@@ -99,13 +99,13 @@ fn recovery_refuses_interrupted_publication_and_reopens_verified_draft() -> std:
 }
 
 #[test]
-fn recovery_refuses_competing_lease_stale_writer_and_cross_vault_record() {
+fn recovery_refuses_competing_lease_stale_writer_and_cross_vault_record() -> std::io::Result<()> {
     let entry = EntryId::from_uuid(Uuid::new_v4());
     let (mut first, _first) = workspace(entry);
     let (mut second, _second) = workspace(entry);
-    let first_base = first.workspace.load().unwrap();
-    let second_base = second.workspace.load().unwrap();
-    let lock = fs::File::open(first.workspace.path().join("save.lock")).unwrap();
+    let first_base = first.workspace.load()?;
+    let second_base = second.workspace.load()?;
+    let lock = fs::File::open(first.workspace.path().join("save.lock"))?;
     assert_eq!(
         // SAFETY: The separate live file owns a verified fixture lock descriptor during this
         // nonblocking probe; libc does not take ownership.
@@ -114,28 +114,31 @@ fn recovery_refuses_competing_lease_stale_writer_and_cross_vault_record() {
     );
     assert!(first.save_recovery(|| {}).is_none());
     drop(lock);
-    let mut stale = CreatedVault::open_owned(first.workspace.id(), PASSWORD).unwrap();
+    let mut stale = CreatedVault::open_owned(first.workspace.id(), PASSWORD)?;
     assert_eq!(first.add("Only in recovery"), 0);
     assert!(first.save_recovery(|| {}).is_some());
     let path = first.workspace.path().join(RECOVERY_FILE);
-    let retained = fs::read(&path).unwrap();
+    let retained = fs::read(&path)?;
     assert_eq!(first.add("Do not replace recovery"), 0);
     assert!(first.save_recovery(|| {}).is_none());
-    assert!(fs::read(&path).unwrap() == retained);
-    assert!(first.workspace.load().unwrap() == first_base);
-    fs::copy(&path, second.workspace.path().join(RECOVERY_FILE)).unwrap();
+    assert!(fs::read(&path)? == retained);
+    assert!(first.workspace.load()? == first_base);
+    fs::copy(&path, second.workspace.path().join(RECOVERY_FILE))?;
     second.lock();
     assert!(second.open_recovery(PASSWORD).is_none());
-    assert!(second.workspace.load().unwrap() == second_base);
-    first.save().unwrap();
+    assert!(second.workspace.load()? == second_base);
+    first.save()?;
     assert!(stale.save_recovery(|| {}).is_none());
     stale.lock();
     assert!(stale.open_recovery(PASSWORD).is_none());
     first.lock();
-    let draft = first.open_recovery(PASSWORD).unwrap();
+    let draft = first
+        .open_recovery(PASSWORD)
+        .ok_or_else(|| std::io::Error::other("Open synthetic recovery fixture"))?;
     assert!(has_title(draft, "Only in recovery"));
     assert!(!has_title(draft, "Do not replace recovery"));
-    assert!(fs::read(&path).unwrap() == retained);
+    assert!(fs::read(&path)? == retained);
+    Ok(())
 }
 
 #[test]
