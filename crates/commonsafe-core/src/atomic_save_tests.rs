@@ -390,25 +390,27 @@ fn process_exits_before_replace_with_source_backup_and_pending_edit() {
 }
 
 #[test]
-fn created_snapshot_publication_refuses_a_collision_and_preserves_previous_bytes() {
-    let workspace = TestWorkspace(Workspace::empty().unwrap());
+fn created_snapshot_publication_refuses_a_collision_and_preserves_previous_bytes() -> io::Result<()>
+{
+    let workspace = TestWorkspace(Workspace::empty()?);
     let target = c"previous.kdbx";
-    let previous = edited_fixture("synthetic-previous").unwrap();
-    let candidate = edited_fixture("synthetic-next").unwrap();
-    workspace
-        .0
-        .write_record(
-            &previous,
-            || Ok(()),
-            |staged, _| workspace.0.publish_new(staged, target),
-        )
-        .unwrap();
+    let previous = edited_fixture("synthetic-previous")?;
+    let candidate = edited_fixture("synthetic-next")?;
+    workspace.0.write_record(
+        &previous,
+        || Ok(()),
+        |staged, _| workspace.0.publish_new(staged, target),
+    )?;
     let collision = workspace.0.write_record(
         &candidate,
         || Ok(()),
         |staged, _| workspace.0.publish_new(staged, target),
     );
-    assert_eq!(collision.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-    assert_eq!(workspace.0.read(target).unwrap().bytes, previous);
+    let collision = collision
+        .err()
+        .ok_or_else(|| io::Error::other("Expected a synthetic snapshot publication collision"))?;
+    assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(workspace.0.read(target)?.bytes, previous);
     assert!(filenames(workspace.0.path(), "sync-stage-").is_empty());
+    Ok(())
 }
