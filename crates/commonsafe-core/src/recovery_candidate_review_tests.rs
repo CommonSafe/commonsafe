@@ -465,7 +465,8 @@ fn recovery_adoption_interruption_child() {
 }
 
 #[test]
-fn recovery_adoption_restart_converges_on_old_or_new_manifest_across_replace() {
+fn recovery_adoption_restart_converges_on_old_or_new_manifest_across_replace() -> std::io::Result<()>
+{
     use crate::created_vault::crash_tests::ChildGuard;
     use std::{
         os::unix::process::ExitStatusExt,
@@ -474,36 +475,48 @@ fn recovery_adoption_restart_converges_on_old_or_new_manifest_across_replace() {
     for phase in ["before", "after"] {
         let (editor, library, _cleanup) = named_fixture(PASSWORD);
         let editor = save_draft(editor);
-        let base = editor.workspace.load().unwrap();
-        let (candidate, offset) = editor.workspace.read_current_recovery(&base).unwrap();
+        let base = editor.workspace.load()?;
+        let (candidate, offset) = editor.workspace.read_current_recovery(&base)?;
         let binding = format!(
             "{}:{}:{phase}",
-            library.test_id().unwrap(),
+            library
+                .test_id()
+                .ok_or_else(|| std::io::Error::other("Read synthetic fixture library ID"))?,
             editor.workspace.id()
         );
         let mut child = ChildGuard(
-            Command::new(std::env::current_exe().unwrap())
+            Command::new(std::env::current_exe()?)
                 .args(["--ignored", "--exact", ADOPTION_CHILD])
                 .env(ADOPTION_FIXTURE, binding)
                 .stdout(Stdio::null())
-                .spawn()
-                .unwrap(),
+                .spawn()?,
         );
         assert_eq!(child.wait_bounded().signal(), Some(libc::SIGKILL));
-        let reopened =
-            CreatedVault::open_store(unopened_store(&editor, &library), PASSWORD).unwrap();
-        let current = reopened.workspace.load().unwrap();
-        let (retained, _) = reopened.workspace.read_recovery(&current).unwrap();
+        let reopened = CreatedVault::open_store(unopened_store(&editor, &library), PASSWORD)?;
+        let current = reopened.workspace.load()?;
+        let (retained, _) = reopened.workspace.read_recovery(&current)?;
         assert!(retained == candidate);
-        let original = editor.workspace.path().join(base.name.to_str().unwrap());
-        assert!(fs::read(original).unwrap() == base.snapshot.bytes);
+        let original = editor
+            .workspace
+            .path()
+            .join(base.name.to_str().map_err(|error| {
+                std::io::Error::other(format!("Read synthetic fixture name: {error}"))
+            })?);
+        assert!(fs::read(original)? == base.snapshot.bytes);
         if phase == "before" {
             assert!(current == base);
             assert!(Review::open(&reopened, reopened.session()).is_some());
             assert!(!retained_draft_matches_head(&reopened));
         } else {
             assert!(
-                current.name != base.name && current.snapshot.bytes == candidate.bytes[offset..]
+                current.name != base.name
+                    && current.snapshot.bytes
+                        == *candidate
+                            .bytes
+                            .get(offset..)
+                            .ok_or_else(|| std::io::Error::other(
+                                "Locate synthetic recovery fixture"
+                            ))?
             );
             assert!(retained_draft_matches_head(&reopened));
         }
@@ -511,4 +524,5 @@ fn recovery_adoption_restart_converges_on_old_or_new_manifest_across_replace() {
             "PASS recovery adoption process interrupted {phase} manifest replacement and reopened"
         );
     }
+    Ok(())
 }
