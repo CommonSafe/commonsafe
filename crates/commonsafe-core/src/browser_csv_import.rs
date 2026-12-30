@@ -368,10 +368,10 @@ impl BrowserCsv {
         name: &str,
         mapping: Vec<Column<'static>>,
     ) -> Result<(BoundBrowserCsv, Vec<Projection>), XlsxError> {
-        let auth = Authorized::bind(editor).map_err(|_| XlsxError::Selection)?;
+        let auth = Authorized::bind(editor).map_err(XlsxError::authorization_rejected)?;
         let label = destination_label(editor, group).ok_or(XlsxError::Selection)?;
         let (table, rows) = workbook.project(index, name, &mapping, &label)?;
-        let csv = Self::mapped_table(table, mapping).map_err(|_| XlsxError::Mapping)?;
+        let csv = Self::mapped_table(table, mapping).map_err(XlsxError::mapping_rejected)?;
         Ok((csv.bind_route(auth, editor, group, &label), rows))
     }
 

@@ -2,7 +2,10 @@
 
 #[cfg(test)]
 use super::validate_mapping;
-use super::{Column, Text, MAX_COLUMNS, MAX_FIELD, MAX_INPUT, MAX_ROWS};
+use super::{
+    browser::PresetError, staging::StagingError, Column, Failure, Text, MAX_COLUMNS, MAX_FIELD,
+    MAX_INPUT, MAX_ROWS,
+};
 use quick_xml::{
     events::{attributes::AttrError, BytesStart, Event},
     name::ResolveResult,
@@ -40,6 +43,7 @@ pub(super) enum XlsxError {
     Deflate,
     DeflateDictionary,
     Selection,
+    AuthorizationRejected(WorkbookAuthorizationCause),
     Limit,
     Xml,
     XmlEncoding(Utf8Error),
@@ -48,6 +52,72 @@ pub(super) enum XlsxError {
     Unsupported,
     Coordinates,
     Mapping,
+    MappingRejected(WorkbookMappingCause),
+}
+
+// Closed workbook review causes deliberately retain no field names, text, or error offsets.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum CsvReviewCause {
+    Empty,
+    Encoding,
+    ControlCharacter,
+    Limit,
+    Syntax,
+    Header,
+    Width,
+    Mapping,
+}
+
+impl From<Failure> for CsvReviewCause {
+    fn from(error: Failure) -> Self {
+        match error {
+            Failure::Empty => Self::Empty,
+            Failure::Encoding(_) => Self::Encoding,
+            Failure::ControlCharacter => Self::ControlCharacter,
+            Failure::Limit => Self::Limit,
+            Failure::Syntax => Self::Syntax,
+            Failure::Header => Self::Header,
+            Failure::Width => Self::Width,
+            Failure::Mapping => Self::Mapping,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WorkbookAuthorizationCause {
+    Review,
+    Preview(CsvReviewCause),
+    Destination,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WorkbookMappingCause {
+    Csv(CsvReviewCause),
+    ChooseSourceOrMapping,
+    HeaderMismatch,
+}
+
+impl XlsxError {
+    pub(super) fn authorization_rejected(error: StagingError) -> Self {
+        Self::AuthorizationRejected(match error {
+            StagingError::Review => WorkbookAuthorizationCause::Review,
+            StagingError::Preview(error) => WorkbookAuthorizationCause::Preview(error.into()),
+            StagingError::Destination => WorkbookAuthorizationCause::Destination,
+        })
+    }
+
+    pub(super) fn mapping_rejected(error: PresetError) -> Self {
+        Self::MappingRejected(match error {
+            PresetError::Csv(error) => WorkbookMappingCause::Csv(error.into()),
+            PresetError::ChooseSourceOrMapping => WorkbookMappingCause::ChooseSourceOrMapping,
+            PresetError::HeaderMismatch => WorkbookMappingCause::HeaderMismatch,
+        })
+    }
+
+    #[cfg(test)]
+    fn columns_rejected(error: Failure) -> Self {
+        Self::MappingRejected(WorkbookMappingCause::Csv(error.into()))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -572,7 +642,7 @@ impl Sheet {
     #[cfg(test)]
     fn preview(&self, columns: &[Column<'_>]) -> Result<Vec<SheetCellPreview>, XlsxError> {
         let headers = self.headers()?;
-        validate_mapping(headers.len(), columns).map_err(|_| XlsxError::Mapping)?;
+        validate_mapping(headers.len(), columns).map_err(XlsxError::columns_rejected)?;
         let mut result = Vec::new();
         for &row in self.rows.range(2..) {
             for (index, column) in columns.iter().enumerate() {

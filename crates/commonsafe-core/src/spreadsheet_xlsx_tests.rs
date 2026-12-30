@@ -184,3 +184,26 @@ fn rejects_invalid_xml_with_redacted_typed_causes() -> Result<(), XlsxError> {
     assert_eq!(uint(&overflow), Err(XlsxError::Limit));
     Ok(())
 }
+
+#[test]
+fn review_diagnostics_keep_only_closed_workbook_categories() -> std::io::Result<()> {
+    assert_eq!(
+        XlsxError::authorization_rejected(StagingError::Destination),
+        XlsxError::AuthorizationRejected(WorkbookAuthorizationCause::Destination)
+    );
+    assert_eq!(
+        XlsxError::mapping_rejected(PresetError::Csv(Failure::Mapping)),
+        XlsxError::MappingRejected(WorkbookMappingCause::Csv(CsvReviewCause::Mapping))
+    );
+    let fictional = vec![b'x', 0xff];
+    let encoding = std::str::from_utf8(&fictional)
+        .err()
+        .ok_or_else(|| std::io::Error::other("Synthetic review encoding error unavailable"))?;
+    let failure = XlsxError::columns_rejected(Failure::Encoding(encoding));
+    assert_eq!(
+        failure,
+        XlsxError::MappingRejected(WorkbookMappingCause::Csv(CsvReviewCause::Encoding))
+    );
+    assert!(!format!("{failure:?}").contains("valid_up_to"));
+    Ok(())
+}
