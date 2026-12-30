@@ -433,14 +433,15 @@ fn abi_never_visits_stale_handles() {
 struct PausedReveal {
     entered: std::sync::mpsc::Sender<()>,
     resume: std::sync::mpsc::Receiver<()>,
+    channel_failed: std::cell::Cell<bool>,
 }
 
 extern "C" fn pause_reveal(context: *mut c_void, _: *const u8, _: usize) {
     // SAFETY: The worker creates a live PausedReveal context whose lifetime encloses the
-    // synchronous callback; it reads only its channel handles.
+    // synchronous callback; only its channels and thread-local failure flag are accessed.
     let paused = unsafe { &*context.cast::<PausedReveal>() };
-    if paused.entered.send(()).is_ok() {
-        let _ = paused.resume.recv();
+    if paused.entered.send(()).is_err() || paused.resume.recv().is_err() {
+        paused.channel_failed.set(true);
     }
 }
 
@@ -464,17 +465,24 @@ fn abi_lock_of_another_session_does_not_wait_for_reveal() -> std::io::Result<()>
                 let mut context = PausedReveal {
                     entered,
                     resume: paused,
+                    channel_failed: std::cell::Cell::new(false),
                 };
                 // SAFETY: The worker owns the initialized UUID and live stack context through the
                 // synchronous reveal; a separate test coordinator only uses the channels.
-                unsafe {
+                let status = unsafe {
                     commonsafe_reveal(
                         first,
                         id.as_ptr(),
                         (&mut context as *mut PausedReveal).cast(),
                         Some(pause_reveal),
                     )
+                };
+                if context.channel_failed.get() {
+                    return Err(std::io::Error::other(
+                        "Synthetic reveal callback channel failed",
+                    ));
                 }
+                Ok(status)
             });
             let timeout = Duration::from_secs(3);
             ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
@@ -487,7 +495,7 @@ fn abi_lock_of_another_session_does_not_wait_for_reveal() -> std::io::Result<()>
             let lock_finished = finished.recv_timeout(timeout);
             resume.send(()).map_err(std::io::Error::other)?;
             let reveal_status = match active_reveal.join() {
-                Ok(status) => status,
+                Ok(status) => status?,
                 Err(_) => return Err(std::io::Error::other("Synthetic reveal worker panicked")),
             };
             assert_eq!(reveal_status, 0);
