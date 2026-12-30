@@ -85,7 +85,9 @@ pub(super) struct ChildGuard(pub(super) Child);
 
 impl ChildGuard {
     pub(super) fn wait_bounded(&mut self) -> io::Result<ExitStatus> {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(15))
+            .ok_or_else(|| io::Error::other("Synthetic child wait deadline overflow"))?;
         loop {
             if let Some(status) = self.0.try_wait()? {
                 return Ok(status);
