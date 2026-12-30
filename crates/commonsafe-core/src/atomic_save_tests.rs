@@ -41,12 +41,19 @@ impl Drop for TestWorkspace {
     }
 }
 
-fn filenames(path: &Path, prefix: &str) -> Vec<PathBuf> {
-    fs::read_dir(path)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with(prefix))
-        .collect()
+fn filenames(path: &Path, prefix: &str) -> io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let text = name
+            .to_str()
+            .ok_or_else(|| io::Error::other("Synthetic fixture filename is not UTF-8"))?;
+        if text.starts_with(prefix) {
+            files.push(entry.path());
+        }
+    }
+    Ok(files)
 }
 
 #[test]
@@ -83,7 +90,7 @@ fn saves_and_restores_the_encrypted_backup() -> io::Result<()> {
     })?;
     assert_eq!(workspace.read(&edited_backup)?.bytes, candidate);
     assert_eq!(workspace.read(&backup)?.bytes, FIXTURE);
-    assert!(filenames(workspace.path(), "pending-").is_empty());
+    assert!(filenames(workspace.path(), "pending-")?.is_empty());
     Ok(())
 }
 
@@ -99,7 +106,7 @@ fn rejects_unreadable_stage_before_replacement() -> io::Result<()> {
     assert_eq!(failure.cause.kind(), io::ErrorKind::InvalidData);
     assert!(failure.pending.is_none() && failure.backup.is_none());
     assert_eq!(workspace.snapshot()?, source);
-    assert!(filenames(workspace.path(), "pending-").is_empty());
+    assert!(filenames(workspace.path(), "pending-")?.is_empty());
     Ok(())
 }
 
@@ -128,18 +135,18 @@ fn write_backup_and_rename_failures_keep_the_original() -> io::Result<()> {
         assert_eq!(workspace.snapshot()?, source);
         match failure.pending {
             Some(name) => assert_eq!(workspace.read(&name)?.bytes, candidate),
-            None => assert!(filenames(workspace.path(), "pending-").is_empty()),
+            None => assert!(filenames(workspace.path(), "pending-")?.is_empty()),
         }
         match failure.backup {
             Some(name) => assert_eq!(workspace.read(&name)?.bytes, FIXTURE),
-            None => assert!(filenames(workspace.path(), "backup-").is_empty()),
+            None => assert!(filenames(workspace.path(), "backup-")?.is_empty()),
         }
         assert_eq!(
-            filenames(workspace.path(), "pending-").len(),
+            filenames(workspace.path(), "pending-")?.len(),
             usize::from(point != Checkpoint::DuringStageWrite)
         );
         assert_eq!(
-            filenames(workspace.path(), "backup-").len(),
+            filenames(workspace.path(), "backup-")?.len(),
             usize::from(point == Checkpoint::Rename)
         );
     }
@@ -365,28 +372,59 @@ fn process_exits_before_replace_with_source_backup_and_pending_edit() {
         .output()
         .unwrap();
     assert_eq!(output.status.signal(), Some(libc::SIGKILL), "{output:?}");
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let path = PathBuf::from(
-        stdout
-            .lines()
-            .find_map(|l| l.strip_prefix("WORKSPACE="))
-            .unwrap(),
-    );
-    let dir = File::open(&path).unwrap();
-    let test = TestWorkspace(Workspace { path, dir });
-    let workspace = &test.0;
-    let source = workspace.snapshot().unwrap();
-    assert_eq!(source.bytes, FIXTURE);
-    let [backup] = filenames(workspace.path(), "backup-").try_into().unwrap();
-    let [pending] = filenames(workspace.path(), "pending-").try_into().unwrap();
-    assert_eq!(fs::read(backup).unwrap(), FIXTURE);
-    let pending_bytes = fs::read(pending).unwrap();
-    assert_ne!(pending_bytes, FIXTURE);
-    Vault::open(&pending_bytes, MASTER).unwrap();
+    let readback = (|| -> io::Result<()> {
+        let stdout = String::from_utf8(output.stdout)
+            .map_err(|error| io::Error::other(error.utf8_error()))?;
+        let path = PathBuf::from(
+            stdout
+                .lines()
+                .find_map(|l| l.strip_prefix("WORKSPACE="))
+                .ok_or_else(|| {
+                    io::Error::other("Synthetic child fixture did not report its workspace")
+                })?,
+        );
+        let dir = File::open(&path)?;
+        let test = TestWorkspace(Workspace { path, dir });
+        let workspace = &test.0;
+        let source = workspace.snapshot()?;
+        assert_eq!(source.bytes, FIXTURE);
+        let [backup] =
+            filenames(workspace.path(), "backup-")?
+                .try_into()
+                .map_err(|paths: Vec<PathBuf>| {
+                    io::Error::other(format!(
+                        "Expected one synthetic backup fixture, found {}",
+                        paths.len()
+                    ))
+                })?;
+        let [pending] = filenames(workspace.path(), "pending-")?
+            .try_into()
+            .map_err(|paths: Vec<PathBuf>| {
+                io::Error::other(format!(
+                    "Expected one synthetic pending fixture, found {}",
+                    paths.len()
+                ))
+            })?;
+        assert_eq!(fs::read(backup)?, FIXTURE);
+        let pending_bytes = fs::read(pending)?;
+        assert_ne!(pending_bytes, FIXTURE);
+        Vault::open(&pending_bytes, MASTER).map_err(|error| {
+            io::Error::other(format!("Open synthetic pending fixture: {error:?}"))
+        })?;
 
-    // The process exit released the advisory lock without any cleanup handler.
-    workspace.save(&source, &pending_bytes, |_| Ok(())).unwrap();
-    assert_eq!(workspace.snapshot().unwrap().bytes, pending_bytes);
+        // The process exit released the advisory lock without any cleanup handler.
+        workspace
+            .save(&source, &pending_bytes, |_| Ok(()))
+            .map_err(|error| {
+                io::Error::other(format!("Save synthetic recovery fixture: {error:?}"))
+            })?;
+        assert_eq!(workspace.snapshot()?.bytes, pending_bytes);
+        Ok(())
+    })();
+    assert!(
+        readback.is_ok(),
+        "Synthetic parent readback failed: {readback:?}"
+    );
 }
 
 #[test]
@@ -411,6 +449,6 @@ fn created_snapshot_publication_refuses_a_collision_and_preserves_previous_bytes
         .ok_or_else(|| io::Error::other("Expected a synthetic snapshot publication collision"))?;
     assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(workspace.0.read(target)?.bytes, previous);
-    assert!(filenames(workspace.0.path(), "sync-stage-").is_empty());
+    assert!(filenames(workspace.0.path(), "sync-stage-")?.is_empty());
     Ok(())
 }
