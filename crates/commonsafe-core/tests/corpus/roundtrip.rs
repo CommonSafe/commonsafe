@@ -263,100 +263,137 @@ fn duplicate_current_uuid_is_distinct_from_history_reusing_its_entry_uuid() {
     );
 }
 
-fn export_rich_specimen(name: &str, bytes: &[u8]) {
+fn export_rich_specimen(name: &str, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(directory) = std::env::var_os("COMMONSAFE_RICH_TEST_OUTPUT") {
-        File::create_new(Path::new(&directory).join(name))
-            .unwrap()
-            .write_all(bytes)
-            .unwrap();
+        File::create_new(Path::new(&directory).join(name))?.write_all(bytes)?;
     }
+    Ok(())
 }
 
 #[test]
-fn independent_standard_inner_key_qualifies_for_a_test_only_title_edit() {
+fn independent_standard_inner_key_qualifies_for_a_test_only_title_edit() -> std::io::Result<()> {
     check_independent_rich_edit(
         include_bytes!("../../../../fixtures/compatibility-rich/pykeepass-rich-standard-key.kdbx"),
         "commonsafe-edited-pykeepass-standard-key.kdbx",
-    );
+    )
 }
 
 #[test]
-fn independent_legacy_inner_key_qualifies_for_a_test_only_title_edit() {
+fn independent_legacy_inner_key_qualifies_for_a_test_only_title_edit() -> std::io::Result<()> {
     check_independent_rich_edit(
         include_bytes!("../../../../fixtures/compatibility-rich/pykeepass-rich.kdbx"),
         "commonsafe-edited-pykeepass.kdbx",
-    );
+    )
 }
 
 #[test]
-fn independent_passkey_fields_are_preserved_in_test_only_title_edit() {
+fn independent_passkey_fields_are_preserved_in_test_only_title_edit() -> std::io::Result<()> {
     check_independent_rich_edit(
         include_bytes!("../../../../fixtures/compatibility-rich/pykeepass-passkey.kdbx"),
         "commonsafe-edited-pykeepass-passkey.kdbx",
-    );
+    )
 }
 
-fn check_independent_rich_edit(source: &[u8], candidate_name: &str) {
+fn check_independent_rich_edit(source: &[u8], candidate_name: &str) -> std::io::Result<()> {
     const TITLE: &str = "Independent synthetic login";
     const EDIT: &str = "CommonSafe edited synthetic login";
     let id = EntryId::from_uuid(Uuid::from_u128(25));
     let original = source.to_vec();
 
-    let mut import = Vault::open(source, MASTER).unwrap();
+    let mut import = Vault::open(source, MASTER)
+        .map_err(|error| std::io::Error::other(format!("Open independent fixture: {error:?}")))?;
     assert_eq!(
         import.edit_entry(id, super::EntryField::Title, EDIT),
         Err(Error::ReadOnly)
     );
     assert_eq!(import.serialize(MASTER), Err(Error::ReadOnly));
 
-    let mut expected = Database::parse_kdbx41_for_write(source, key(), || false).unwrap();
-    let entry = expected.entry(id).unwrap();
+    let mut expected =
+        Database::parse_kdbx41_for_write(source, key(), || false).map_err(|error| {
+            std::io::Error::other(format!("Read expected fixture model: {error:?}"))
+        })?;
+    let entry = expected
+        .entry(id)
+        .ok_or_else(|| std::io::Error::other("Missing rich fixture entry"))?;
     assert_eq!(entry.get_title(), Some(TITLE));
     assert_eq!(entry.parent().name, "Services");
-    assert_eq!(entry.parent().parent().unwrap().name, "Household");
+    assert_eq!(
+        entry
+            .parent()
+            .parent()
+            .ok_or_else(|| std::io::Error::other("Missing fixture parent group"))?
+            .name,
+        "Household"
+    );
     assert_eq!(entry.get("Email"), Some("synthetic@example.invalid"));
     assert_eq!(
         entry.get("Recovery reference"),
         Some("private synthetic 東京")
     );
-    assert!(entry.fields["Recovery reference"].is_protected());
+    assert!(entry
+        .fields
+        .get("Recovery reference")
+        .ok_or_else(|| std::io::Error::other("Missing fixture reference field"))?
+        .is_protected());
     assert_eq!(entry.tags, ["family", "sample"]);
     assert_eq!(entry.times.expires, Some(true));
     assert_eq!(
-        entry.custom_icon().unwrap().name.as_deref(),
+        entry
+            .custom_icon()
+            .ok_or_else(|| std::io::Error::other("Missing rich fixture icon"))?
+            .name
+            .as_deref(),
         Some("Independent synthetic icon")
     );
-    let protected = entry.attachment_by_name("live.bin").unwrap();
+    let protected = entry
+        .attachment_by_name("live.bin")
+        .ok_or_else(|| std::io::Error::other("Missing live fixture attachment"))?;
     assert_eq!(protected.data.get().as_slice(), &[0, 255, 17, 0]);
     assert!(protected.data.is_protected());
     assert_eq!(
-        entry.attachment_by_name("alias.bin").unwrap().id(),
+        entry
+            .attachment_by_name("alias.bin")
+            .ok_or_else(|| std::io::Error::other("Missing fixture attachment alias"))?
+            .id(),
         protected.id()
     );
-    let history = entry.historical(0).unwrap();
+    let history = entry
+        .historical(0)
+        .ok_or_else(|| std::io::Error::other("Missing historical fixture entry"))?;
     assert_eq!(history.get_password(), Some("old synthetic password"));
     assert_eq!(
-        history.attachment_by_name("original.bin").unwrap().id(),
+        history
+            .attachment_by_name("original.bin")
+            .ok_or_else(|| std::io::Error::other("Missing historical fixture attachment"))?
+            .id(),
         protected.id()
     );
-    let plain = entry.attachment_by_name("plain.bin").unwrap();
+    let plain = entry
+        .attachment_by_name("plain.bin")
+        .ok_or_else(|| std::io::Error::other("Missing plain fixture attachment"))?;
     assert_eq!(plain.data.get().as_slice(), &[9, 0, 13]);
     assert!(!plain.data.is_protected());
 
     let mut writable = isolated_vault(source);
     writable
         .edit_entry(id, super::EntryField::Title, EDIT)
-        .unwrap();
-    let candidate = writable.save_snapshot().unwrap();
+        .map_err(|error| std::io::Error::other(format!("Edit fixture title: {error:?}")))?;
+    let candidate = writable
+        .save_snapshot()
+        .map_err(|error| std::io::Error::other(format!("Save fixture snapshot: {error:?}")))?;
     expected
         .entry_mut(id)
-        .unwrap()
+        .ok_or_else(|| std::io::Error::other("Missing expected fixture entry"))?
         .set_unprotected(fields::TITLE, EDIT);
-    let reopened = Database::parse_kdbx41_for_write(&candidate, key(), || false).unwrap();
+    let reopened = Database::parse_kdbx41_for_write(&candidate, key(), || false)
+        .map_err(|error| std::io::Error::other(format!("Read edited fixture model: {error:?}")))?;
     assert_eq!(reopened, expected);
     assert_eq!(source, original);
-    assert!(Vault::open(&candidate, MASTER).unwrap().save_key.is_none());
-    export_rich_specimen(candidate_name, &candidate);
+    assert!(Vault::open(&candidate, MASTER)
+        .map_err(|error| std::io::Error::other(format!("Reopen edited fixture: {error:?}")))?
+        .save_key
+        .is_none());
+    export_rich_specimen(candidate_name, &candidate)
 }
 
 #[test]
@@ -429,7 +466,7 @@ fn rich_created_vault_reopens_without_dropping_untouched_fields(
         std::io::Error::other(format!("Serialize edited rich fixture: {error:?}"))
     })?;
     assert_ne!(source, candidate);
-    export_rich_specimen("commonsafe-created-rich.kdbx", &candidate);
+    export_rich_specimen("commonsafe-created-rich.kdbx", &candidate)?;
 
     for (bytes, title) in [
         (source.as_slice(), "Synthetic service"),
