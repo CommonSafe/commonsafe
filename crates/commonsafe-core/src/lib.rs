@@ -949,8 +949,11 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_open_leaves_the_serial_parse_queue() {
-        let permit = OPEN_BUDGET.lock().unwrap();
+    fn cancelled_open_leaves_the_serial_parse_queue() -> std::io::Result<()> {
+        let permit = match OPEN_BUDGET.lock() {
+            Ok(permit) => permit,
+            Err(_) => return Err(std::io::Error::other("Synthetic open budget lock poisoned")),
+        };
         let (send, result) = mpsc::channel();
         let worker = thread::spawn(move || {
             let mut probes = 0;
@@ -958,12 +961,16 @@ mod tests {
                 probes += 1;
                 probes == 3
             });
-            let _ = send.send(matches!(open, Err(Error::InvalidDatabase)));
+            send.send(matches!(open, Err(Error::InvalidDatabase)))
         });
         let finished_while_waiting = result.recv_timeout(Duration::from_secs(3));
         drop(permit);
-        worker.join().unwrap();
+        match worker.join() {
+            Ok(result) => result.map_err(std::io::Error::other)?,
+            Err(_) => return Err(std::io::Error::other("Synthetic open worker panicked")),
+        }
         assert_eq!(finished_while_waiting, Ok(true));
+        Ok(())
     }
 
     struct PendingBrowse {
