@@ -2,13 +2,17 @@
 use commonsafe_core::{
     commonsafe_lock, commonsafe_open_cancellable, commonsafe_visit_entries_cancellable,
 };
-use keepass::{config::KdfConfig, db::fields, Database, DatabaseKey};
+use keepass::{
+    config::KdfConfig,
+    db::{fields, DatabaseSaveError},
+    Database, DatabaseKey,
+};
 use std::{ffi::c_void, ptr, sync::Mutex, time::Instant};
 
 const MASTER: &str = "synthetic-browse-test";
 static TEST_OPEN: Mutex<()> = Mutex::new(());
 
-fn fixture(entries: usize, title_padding: usize) -> Vec<u8> {
+fn fixture(entries: usize, title_padding: usize) -> Result<Vec<u8>, DatabaseSaveError> {
     let mut db = Database::new();
     db.config.kdf_config = KdfConfig::Aes { rounds: 1000 };
     let padding = "x".repeat(title_padding);
@@ -20,9 +24,8 @@ fn fixture(entries: usize, title_padding: usize) -> Vec<u8> {
         entry.set_unprotected(fields::TITLE, format!("{family} {index:04} {padding}"));
     }
     let mut encrypted = Vec::new();
-    db.save(&mut encrypted, DatabaseKey::new().with_password(MASTER))
-        .unwrap();
-    encrypted
+    db.save(&mut encrypted, DatabaseKey::new().with_password(MASTER))?;
+    Ok(encrypted)
 }
 
 struct Session(u64);
@@ -102,8 +105,8 @@ fn browse(session: &Session, query: &str, probe: &mut Probe) -> i32 {
 }
 
 #[test]
-fn cancelled_open_leaves_no_handle_at_each_observed_checkpoint() {
-    let encrypted = fixture(4, 20);
+fn cancelled_open_leaves_no_handle_at_each_observed_checkpoint() -> Result<(), DatabaseSaveError> {
+    let encrypted = fixture(4, 20)?;
     let mut baseline = Probe::default();
     let (status, original) = open(&encrypted, &mut baseline);
     assert_eq!(status, 0);
@@ -121,11 +124,12 @@ fn cancelled_open_leaves_no_handle_at_each_observed_checkpoint() {
     let (status, reopened) = open(&encrypted, &mut Probe::default());
     assert_eq!(status, 0);
     assert_ne!(original.0, reopened.0);
+    Ok(())
 }
 
 #[test]
-fn caps_browse_output_and_allows_narrow_search_near_the_budget() {
-    let encrypted = fixture(2049, 480);
+fn caps_browse_output_and_allows_narrow_search_near_the_budget() -> Result<(), DatabaseSaveError> {
+    let encrypted = fixture(2049, 480)?;
     let started = Instant::now();
     let (status, session) = open(&encrypted, &mut Probe::default());
     let open_time = started.elapsed();
@@ -154,11 +158,13 @@ fn caps_browse_output_and_allows_narrow_search_near_the_budget() {
         open_time.as_secs_f64() * 1000.0,
         browse_time.as_secs_f64() * 1000.0
     );
+    Ok(())
 }
 
 #[test]
-fn cancelled_visit_does_not_continue_and_next_query_has_fresh_results() {
-    let encrypted = fixture(4, 20);
+fn cancelled_visit_does_not_continue_and_next_query_has_fresh_results(
+) -> Result<(), DatabaseSaveError> {
+    let encrypted = fixture(4, 20)?;
     let (status, session) = open(&encrypted, &mut Probe::default());
     assert_eq!(status, 0);
     let mut interrupted = Probe {
@@ -172,11 +178,12 @@ fn cancelled_visit_does_not_continue_and_next_query_has_fresh_results() {
     assert_eq!(latest.visits, 1);
     commonsafe_lock(session.0);
     assert_ne!(browse(&session, "", &mut Probe::default()), 0);
+    Ok(())
 }
 
 #[test]
-fn rejects_projected_text_over_budget_before_the_row_limit() {
-    let encrypted = fixture(1800, 600);
+fn rejects_projected_text_over_budget_before_the_row_limit() -> Result<(), DatabaseSaveError> {
+    let encrypted = fixture(1800, 600)?;
     let (status, session) = open(&encrypted, &mut Probe::default());
     assert_eq!(status, 0);
     let mut probe = Probe::default();
@@ -186,4 +193,5 @@ fn rejects_projected_text_over_budget_before_the_row_limit() {
     let mut narrowed = Probe::default();
     assert_eq!(browse(&session, "Entry 1799", &mut narrowed), 0);
     assert_eq!(narrowed.visits, 1);
+    Ok(())
 }
