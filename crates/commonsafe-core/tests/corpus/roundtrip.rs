@@ -17,8 +17,9 @@ fn key() -> DatabaseKey {
     DatabaseKey::new().with_password(MASTER)
 }
 
-fn xml(mut bytes: &[u8]) -> String {
-    String::from_utf8(Database::get_xml(&mut bytes, key()).unwrap()).unwrap()
+fn xml(mut bytes: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
+    let xml = Database::get_xml(&mut bytes, key())?;
+    String::from_utf8(xml).map_err(|error| error.utf8_error().into())
 }
 
 fn target() -> EntryId {
@@ -182,7 +183,7 @@ fn kdbx40_preflight_refuses_to_edit_or_serialize_even_with_a_test_key() {
 fn modeled_equality_misses_namespaced_xml_and_force_once_metadata(
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Compare the actual embedded XML. The parsed model alone cannot detect these losses.
-    let before = xml(NAMESPACED);
+    let before = xml(NAMESPACED)?;
     assert_eq!(before.matches("<ext:Extension ").count(), 7);
     for location in [
         "file",
@@ -206,7 +207,7 @@ fn modeled_equality_misses_namespaced_xml_and_force_once_metadata(
     let mut output = Vec::new();
     db.save(&mut output, key())?;
     assert!(db == Database::parse(&output, key())?);
-    let after = xml(&output);
+    let after = xml(&output)?;
     for marker in [
         "urn:commonsafe:synthetic-extension",
         "unknown-",
@@ -218,55 +219,76 @@ fn modeled_equality_misses_namespaced_xml_and_force_once_metadata(
 }
 
 #[test]
-fn direct_group_extension_is_rejected_during_model_parse() {
-    assert!(xml(UNKNOWN_GROUP_CHILD).contains(">unknown-group-child</"));
-    let error = Database::parse(UNKNOWN_GROUP_CHILD, key()).unwrap_err();
+fn direct_group_extension_is_rejected_during_model_parse() -> Result<(), Box<dyn std::error::Error>>
+{
+    assert!(xml(UNKNOWN_GROUP_CHILD)?.contains(">unknown-group-child</"));
+    let error = Database::parse(UNKNOWN_GROUP_CHILD, key())
+        .err()
+        .ok_or("Expected synthetic group extension rejection")?;
     assert!(
         error.to_string().contains("expected `Group` or `Entry`"),
         "{error}"
     );
+    Ok(())
 }
 
 #[test]
-fn unknown_xml_extensions_are_lost_in_an_isolated_roundtrip() {
-    let before = xml(UNKNOWN);
+fn unknown_xml_extensions_are_lost_in_an_isolated_roundtrip(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let before = xml(UNKNOWN)?;
     for payload in ["unknown-meta", "unknown-entry"] {
         assert!(before.contains(&format!(
             "<CommonsafeFixtureExtension>{payload}</CommonsafeFixtureExtension>"
         )));
     }
     let mut vault = isolated_vault(UNKNOWN);
-    vault.change_password(target(), EDITED).unwrap();
-    let output = vault.save_snapshot().unwrap();
-    assert!(!xml(&output).contains("CommonsafeFixtureExtension"));
-    let reopened = Vault::open(&output, MASTER).unwrap();
+    vault.change_password(target(), EDITED).map_err(|error| {
+        std::io::Error::other(format!("Edit synthetic corpus fixture: {error:?}"))
+    })?;
+    let output = vault.save_snapshot().map_err(|error| {
+        std::io::Error::other(format!("Save synthetic corpus fixture: {error:?}"))
+    })?;
+    assert!(!xml(&output)?.contains("CommonsafeFixtureExtension"));
+    let reopened = Vault::open(&output, MASTER).map_err(|error| {
+        std::io::Error::other(format!("Read synthetic corpus fixture: {error:?}"))
+    })?;
     assert!(reopened.save_key.is_none());
     assert_eq!(
-        reopened.db.entry(target()).unwrap().get_password(),
+        reopened
+            .db
+            .entry(target())
+            .ok_or("Read expected synthetic corpus entry")?
+            .get_password(),
         Some(EDITED)
     );
+    Ok(())
 }
 
 #[test]
-fn duplicate_current_uuid_is_distinct_from_history_reusing_its_entry_uuid() {
+fn duplicate_current_uuid_is_distinct_from_history_reusing_its_entry_uuid(
+) -> Result<(), Box<dyn std::error::Error>> {
     let uuid = "<UUID>AAAAAAAAAAAAAAAAAAAACw==</UUID>";
     assert_eq!(
         MATRIX
             .first()
-            .map(|(_, bytes)| xml(bytes).matches(uuid).count()),
+            .map(|(_, bytes)| xml(bytes).map(|text| text.matches(uuid).count()))
+            .transpose()?,
         Some(2),
         "entry and history"
     );
     assert_eq!(
-        xml(DUPLICATE_UUID).matches(uuid).count(),
+        xml(DUPLICATE_UUID)?.matches(uuid).count(),
         3,
         "two current entries and history"
     );
-    let err = Database::parse(DUPLICATE_UUID, key()).unwrap_err();
+    let err = Database::parse(DUPLICATE_UUID, key())
+        .err()
+        .ok_or("Expected synthetic duplicate identity rejection")?;
     assert!(
         err.to_string().contains("already exists in the database"),
         "{err}"
     );
+    Ok(())
 }
 
 fn export_rich_specimen(name: &str, bytes: &[u8]) -> std::io::Result<()> {
@@ -480,7 +502,7 @@ fn rich_created_vault_reopens_without_dropping_untouched_fields(
     ] {
         // Verify the raw authenticated XML as well as values from the typed model.
         // In particular, the expected markers come from the fixture, not a second parse.
-        let embedded = xml(bytes);
+        let embedded = xml(bytes)?;
         for marker in [
             "<Key>Email</Key>",
             "<Value>synthetic@example.invalid</Value>",
@@ -667,7 +689,7 @@ fn attachment_reverse_links_cover_live_and_historical_versions(
         assert!(!distinct.data.is_protected());
         assert_eq!(distinct.entries(true).count(), 1);
         assert!(prior.attachment_by_name("distinct.bin").is_none());
-        let embedded = xml(bytes);
+        let embedded = xml(bytes)?;
         assert_eq!(
             embedded
                 .matches("<Key>shared.bin</Key><Value Ref=\"0\"")
