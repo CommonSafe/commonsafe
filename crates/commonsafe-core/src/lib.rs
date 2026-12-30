@@ -937,14 +937,26 @@ mod tests {
     struct PendingCode {
         entered: mpsc::Sender<()>,
         resume: mpsc::Receiver<()>,
+        channel_failed: std::cell::Cell<bool>,
+    }
+
+    impl PendingCode {
+        fn check_channel(&self) -> std::io::Result<()> {
+            if self.channel_failed.get() {
+                return Err(std::io::Error::other("Synthetic callback channel failed"));
+            }
+            Ok(())
+        }
     }
 
     extern "C" fn pause_code(context: *mut c_void, _: *const u8, _: usize, _: u64) {
         // SAFETY: Every test caller supplies a live, properly aligned PendingCode on its worker
         // stack, and the callback does not outlive that synchronous call.
         let pending = unsafe { &*context.cast::<PendingCode>() };
-        if pending.entered.send(()).is_ok() {
-            let _ = pending.resume.recv_timeout(Duration::from_secs(3));
+        if pending.entered.send(()).is_err()
+            || pending.resume.recv_timeout(Duration::from_secs(3)).is_err()
+        {
+            pending.channel_failed.set(true);
         }
     }
 
@@ -977,6 +989,7 @@ mod tests {
         entered: mpsc::Sender<()>,
         resume: mpsc::Receiver<()>,
         visits: usize,
+        callback_failed: bool,
     }
 
     extern "C" fn pause_browse(
@@ -990,9 +1003,16 @@ mod tests {
         // SAFETY: The only caller passes a unique live PendingBrowse on its worker stack; the ABI
         // invokes this visitor synchronously and sequentially.
         let pending = unsafe { &mut *context.cast::<PendingBrowse>() };
-        pending.visits += 1;
-        if pending.visits == 1 && pending.entered.send(()).is_ok() {
-            let _ = pending.resume.recv_timeout(Duration::from_secs(3));
+        let Some(visits) = pending.visits.checked_add(1) else {
+            pending.callback_failed = true;
+            return;
+        };
+        pending.visits = visits;
+        if visits == 1
+            && (pending.entered.send(()).is_err()
+                || pending.resume.recv_timeout(Duration::from_secs(3)).is_err())
+        {
+            pending.callback_failed = true;
         }
     }
 
@@ -1042,6 +1062,7 @@ mod tests {
                         entered,
                         resume: paused,
                         visits: 0,
+                        callback_failed: false,
                     };
                     // SAFETY: A null zero-length query is allowed; pending is a unique live PendingBrowse
                     // and the callback is synchronous.
@@ -1054,7 +1075,10 @@ mod tests {
                             Some(pause_browse),
                         )
                     };
-                    (status, pending.visits)
+                    if pending.callback_failed {
+                        return Err(std::io::Error::other("Synthetic browse callback failed"));
+                    }
+                    Ok((status, pending.visits))
                 });
                 ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
                 let close = scope.spawn(move || commonsafe_lock(handle));
@@ -1065,7 +1089,7 @@ mod tests {
                 }
                 resume.send(()).map_err(std::io::Error::other)?;
                 let read_result = match read.join() {
-                    Ok(result) => result,
+                    Ok(result) => result?,
                     Err(_) => {
                         return Err(std::io::Error::other("Synthetic browse reader panicked"))
                     }
@@ -1224,13 +1248,14 @@ mod tests {
                 let (resume, paused) = mpsc::channel();
                 thread::scope(|scope| -> std::io::Result<()> {
                     let resume = resume;
-                    let worker = scope.spawn(move || {
+                    let worker = scope.spawn(move || -> std::io::Result<i32> {
                         let mut pending = PendingCode {
                             entered,
                             resume: paused,
+                            channel_failed: std::cell::Cell::new(false),
                         };
                         let context = (&mut pending as *mut PendingCode).cast();
-                        if reveal {
+                        let status = if reveal {
                             // SAFETY: The UUID is a copied 16-byte array and the context points
                             // to the worker's live PendingCode for this synchronous callback.
                             unsafe {
@@ -1247,7 +1272,9 @@ mod tests {
                                     Some(pause_details),
                                 )
                             }
-                        }
+                        };
+                        pending.check_channel()?;
+                        Ok(status)
                     });
                     let timeout = Duration::from_secs(3);
                     ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
@@ -1260,7 +1287,7 @@ mod tests {
                     assert!(!close.is_finished());
                     resume.send(()).map_err(std::io::Error::other)?;
                     let worker_status = match worker.join() {
-                        Ok(status) => status,
+                        Ok(status) => status?,
                         Err(_) => {
                             return Err(std::io::Error::other("Synthetic details worker panicked"))
                         }
@@ -1342,14 +1369,15 @@ mod tests {
             let timeout = Duration::from_secs(3);
             thread::scope(|scope| -> std::io::Result<()> {
                 let resume = resume;
-                let read = scope.spawn(move || {
+                let read = scope.spawn(move || -> std::io::Result<i32> {
                     let mut pending = PendingCode {
                         entered,
                         resume: paused,
+                        channel_failed: std::cell::Cell::new(false),
                     };
                     // SAFETY: The UUID is a copied 16-byte array; pending is a live PendingCode on this
                     // worker stack until the callback returns.
-                    unsafe {
+                    let status = unsafe {
                         commonsafe_totp(
                             handle,
                             id.as_ptr(),
@@ -1357,7 +1385,9 @@ mod tests {
                             std::ptr::from_mut(&mut pending).cast(),
                             Some(pause_code),
                         )
-                    }
+                    };
+                    pending.check_channel()?;
+                    Ok(status)
                 });
                 ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
                 let close = scope.spawn(move || commonsafe_lock(handle));
@@ -1377,7 +1407,7 @@ mod tests {
                 assert!(!called.load(Ordering::Relaxed));
                 resume.send(()).map_err(std::io::Error::other)?;
                 let status = match read.join() {
-                    Ok(status) => status,
+                    Ok(status) => status?,
                     Err(_) => {
                         return Err(std::io::Error::other(
                             "Synthetic OTP reader worker panicked",
