@@ -42,13 +42,18 @@ struct Probe {
     cancel_at: Option<usize>,
     visits: usize,
     bytes: usize,
+    counter_overflow: bool,
 }
 
 extern "C" fn check(context: *mut c_void) -> i32 {
     // SAFETY: The caller passes a live exclusive Probe for the synchronous serial cancellation
     // callback; no other alias is accessed.
     let probe = unsafe { &mut *context.cast::<Probe>() };
-    probe.calls += 1;
+    let Some(calls) = probe.calls.checked_add(1) else {
+        probe.counter_overflow = true;
+        return 1;
+    };
+    probe.calls = calls;
     i32::from(probe.cancel_at == Some(probe.calls))
 }
 
@@ -63,8 +68,20 @@ extern "C" fn visit(
     // SAFETY: The same Probe context remains live and exclusively used by serial callbacks; this
     // visitor only updates counters.
     let probe = unsafe { &mut *context.cast::<Probe>() };
-    probe.visits += 1;
-    probe.bytes += path + title;
+    let Some(visits) = probe.visits.checked_add(1) else {
+        probe.counter_overflow = true;
+        return;
+    };
+    let Some(bytes) = probe
+        .bytes
+        .checked_add(path)
+        .and_then(|sum| sum.checked_add(title))
+    else {
+        probe.counter_overflow = true;
+        return;
+    };
+    probe.visits = visits;
+    probe.bytes = bytes;
 }
 
 fn open(encrypted: &[u8], probe: &mut Probe) -> std::io::Result<(i32, Session)> {
@@ -86,14 +103,25 @@ fn open(encrypted: &[u8], probe: &mut Probe) -> std::io::Result<(i32, Session)> 
             &mut handle,
         )
     };
-    Ok((status, Session(handle)))
+    let session = Session(handle);
+    check_counters(probe)?;
+    Ok((status, session))
 }
 
-fn browse(session: &Session, query: &str, probe: &mut Probe) -> i32 {
+fn check_counters(probe: &Probe) -> std::io::Result<()> {
+    if probe.counter_overflow {
+        return Err(std::io::Error::other(
+            "Synthetic callback counters overflowed",
+        ));
+    }
+    Ok(())
+}
+
+fn browse(session: &Session, query: &str, probe: &mut Probe) -> std::io::Result<i32> {
     let context = ptr::from_mut(probe).cast();
     // SAFETY: The live query span and exclusive Probe context remain valid through these serial
     // synchronous browse callbacks; none retains the pointer.
-    unsafe {
+    let status = unsafe {
         commonsafe_visit_entries_cancellable(
             session.0,
             query.as_ptr(),
@@ -103,7 +131,9 @@ fn browse(session: &Session, query: &str, probe: &mut Probe) -> i32 {
             context,
             Some(check),
         )
-    }
+    };
+    check_counters(probe)?;
+    Ok(status)
 }
 
 #[test]
@@ -123,7 +153,7 @@ fn cancelled_open_leaves_no_handle_at_each_observed_checkpoint(
         assert_ne!(status, 0, "checkpoint {checkpoint}");
         assert_eq!(cancelled.0, 0, "checkpoint {checkpoint}");
     }
-    assert_eq!(browse(&original, "", &mut Probe::default()), 0);
+    assert_eq!(browse(&original, "", &mut Probe::default())?, 0);
     let (status, reopened) = open(&encrypted, &mut Probe::default())?;
     assert_eq!(status, 0);
     assert_ne!(original.0, reopened.0);
@@ -140,19 +170,19 @@ fn caps_browse_output_and_allows_narrow_search_near_the_budget(
     assert_eq!(status, 0);
     let mut exact = Probe::default();
     let started = Instant::now();
-    assert_eq!(browse(&session, "eNtRy ", &mut exact), 0);
+    assert_eq!(browse(&session, "eNtRy ", &mut exact)?, 0);
     let browse_time = started.elapsed();
     assert_eq!(exact.visits, 2048);
     assert!((1024 * 1024 - 20_000..1024 * 1024).contains(&exact.bytes));
 
     let mut exceeded = Probe::default();
-    assert_ne!(browse(&session, "", &mut exceeded), 0);
+    assert_ne!(browse(&session, "", &mut exceeded)?, 0);
     assert_eq!(exceeded.visits, 2048, "no callback beyond the row budget");
     let mut narrowed = Probe::default();
-    assert_eq!(browse(&session, "Entry 2047", &mut narrowed), 0);
+    assert_eq!(browse(&session, "Entry 2047", &mut narrowed)?, 0);
     assert_eq!(narrowed.visits, 1);
     let mut oversized = Probe::default();
-    assert_ne!(browse(&session, &"é".repeat(129), &mut oversized), 0);
+    assert_ne!(browse(&session, &"é".repeat(129), &mut oversized)?, 0);
     assert_eq!(oversized.visits, 0);
     eprintln!(
         "synthetic encrypted_bytes={} rows={} callback_text_bytes={} open_ms={:.2} browse_ms={:.2}",
@@ -175,13 +205,13 @@ fn cancelled_visit_does_not_continue_and_next_query_has_fresh_results(
         cancel_at: Some(3),
         ..Probe::default()
     };
-    assert_ne!(browse(&session, "", &mut interrupted), 0);
+    assert_ne!(browse(&session, "", &mut interrupted)?, 0);
     assert_eq!(interrupted.visits, 1);
     let mut latest = Probe::default();
-    assert_eq!(browse(&session, "Entry 0003", &mut latest), 0);
+    assert_eq!(browse(&session, "Entry 0003", &mut latest)?, 0);
     assert_eq!(latest.visits, 1);
     commonsafe_lock(session.0);
-    assert_ne!(browse(&session, "", &mut Probe::default()), 0);
+    assert_ne!(browse(&session, "", &mut Probe::default())?, 0);
     Ok(())
 }
 
@@ -192,11 +222,11 @@ fn rejects_projected_text_over_budget_before_the_row_limit(
     let (status, session) = open(&encrypted, &mut Probe::default())?;
     assert_eq!(status, 0);
     let mut probe = Probe::default();
-    assert_ne!(browse(&session, "", &mut probe), 0);
+    assert_ne!(browse(&session, "", &mut probe)?, 0);
     assert!(probe.visits < 1800);
     assert!(probe.bytes <= 1024 * 1024);
     let mut narrowed = Probe::default();
-    assert_eq!(browse(&session, "Entry 1799", &mut narrowed), 0);
+    assert_eq!(browse(&session, "Entry 1799", &mut narrowed)?, 0);
     assert_eq!(narrowed.visits, 1);
     Ok(())
 }
