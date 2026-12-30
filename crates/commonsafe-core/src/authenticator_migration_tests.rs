@@ -640,7 +640,7 @@ fn auth_migration_process_interruption_preserves_the_committed_vault() -> std::i
             .stdout(Stdio::null())
             .spawn()?,
     );
-    assert_eq!(child.wait_bounded().signal(), Some(libc::SIGKILL));
+    assert_eq!(child.wait_bounded()?.signal(), Some(libc::SIGKILL));
     assert!(editor.workspace.load()? == base);
     assert!(editor.workspace.read_recovery(&base).is_err());
     let path =

@@ -507,7 +507,7 @@ fn recovery_adoption_restart_converges_on_old_or_new_manifest_across_replace() -
                 .stdout(Stdio::null())
                 .spawn()?,
         );
-        assert_eq!(child.wait_bounded().signal(), Some(libc::SIGKILL));
+        assert_eq!(child.wait_bounded()?.signal(), Some(libc::SIGKILL));
         let reopened = CreatedVault::open_store(unopened_store(&editor, &library)?, PASSWORD)?;
         let current = reopened.workspace.load()?;
         let (retained, _) = reopened.workspace.read_recovery(&current)?;

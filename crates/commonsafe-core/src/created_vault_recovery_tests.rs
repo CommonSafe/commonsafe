@@ -74,7 +74,7 @@ fn recovery_refuses_interrupted_publication_and_reopens_verified_draft() -> std:
             .stdout(Stdio::null())
             .spawn()?,
     );
-    assert_eq!(child.wait_bounded().signal(), Some(libc::SIGKILL));
+    assert_eq!(child.wait_bounded()?.signal(), Some(libc::SIGKILL));
     assert!(editor.workspace.load()? == base);
     assert!(!editor.workspace.path().join(RECOVERY_FILE).exists());
     let mut fresh = CreatedVault::open_owned(id, PASSWORD)?;

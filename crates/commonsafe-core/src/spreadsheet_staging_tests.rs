@@ -409,7 +409,7 @@ fn spreadsheet_staging_interruption_retains_only_a_verified_recovery_copy() -> s
         input.write_all(&candidate.bytes)?;
     }
     drop(input);
-    assert_eq!(worker.wait_bounded().signal(), Some(libc::SIGKILL));
+    assert_eq!(worker.wait_bounded()?.signal(), Some(libc::SIGKILL));
 
     let recovered = CreatedStore::open(stores[0].id())
         .fixture("Open recovered fictional candidate store")?

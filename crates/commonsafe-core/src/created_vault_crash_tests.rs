@@ -78,11 +78,11 @@ fn interrupt_created_vault_helper() {
 pub(super) struct ChildGuard(pub(super) Child);
 
 impl ChildGuard {
-    pub(super) fn wait_bounded(&mut self) -> ExitStatus {
+    pub(super) fn wait_bounded(&mut self) -> io::Result<ExitStatus> {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
-            if let Some(status) = self.0.try_wait().unwrap() {
-                return status;
+            if let Some(status) = self.0.try_wait()? {
+                return Ok(status);
             }
             assert!(Instant::now() < deadline, "interruption child did not exit");
             thread::sleep(Duration::from_millis(20));
@@ -92,8 +92,12 @@ impl ChildGuard {
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let killed = self.0.kill();
+        // A successful wait confirms the fixture child has exited even if kill was unnecessary.
+        if let Err(error) = self.0.wait() {
+            crate::report_fixture_cleanup(killed, "Synthetic child termination");
+            crate::report_fixture_cleanup(Err(error), "Synthetic child wait");
+        }
     }
 }
 
@@ -128,7 +132,9 @@ fn saved_context(child: &mut Child) -> io::Result<(PathBuf, String)> {
                 workspace = Some(PathBuf::from(path));
             } else if let Some(name) = line.strip_prefix("PRIOR=") {
                 if let Some(workspace) = workspace.take() {
-                    let _ = ready.send((workspace, name.to_owned()));
+                    if ready.send((workspace, name.to_owned())).is_err() {
+                        eprintln!("Synthetic fixture context receiver closed before readback");
+                    }
                 }
             }
         }
@@ -174,7 +180,7 @@ fn created_snapshots_survive_interruption() -> io::Result<()> {
             .ok_or_else(|| io::Error::other("Missing interruption subprocess input"))?
             .write_all(b"Y")?;
         assert_eq!(
-            child.wait_bounded().signal(),
+            child.wait_bounded()?.signal(),
             Some(libc::SIGKILL),
             "{label}"
         );
@@ -323,7 +329,7 @@ fn restart_child(role: &str, id: Option<Uuid>) -> io::Result<ChildGuard> {
 fn created_vault_reopens_in_a_new_process() -> io::Result<()> {
     let mut creator = restart_child("create", None)?;
     let (path, first_name) = saved_context(&mut creator.0)?;
-    assert!(creator.wait_bounded().success());
+    assert!(creator.wait_bounded()?.success());
     assert_eq!(path.parent(), Some(Path::new("/private/tmp")));
     let id = code_from_path(&path)?;
     let dir = DisposableDir(path);
@@ -332,10 +338,10 @@ fn created_vault_reopens_in_a_new_process() -> io::Result<()> {
     inspect(&first_bytes, &["First process"])?;
 
     let mut denied = restart_child("refuse", Some(id))?;
-    assert!(denied.wait_bounded().success());
+    assert!(denied.wait_bounded()?.success());
     let mut editing = restart_child("reopen", Some(id))?;
     let (reopened_path, second_name) = saved_context(&mut editing.0)?;
-    assert!(editing.wait_bounded().success());
+    assert!(editing.wait_bounded()?.success());
     assert_eq!(reopened_path, dir.0);
     let second = dir.0.join(second_name);
     assert_ne!(first, second);
