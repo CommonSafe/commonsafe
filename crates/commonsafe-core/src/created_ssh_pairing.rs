@@ -95,11 +95,11 @@ fn decode(bytes: &[u8]) -> Option<(Zeroizing<String>, bool)> {
         return None;
     }
     let (xml, utf16) = match bytes {
-        [0xff, 0xfe, tail @ ..] | [0xfe, 0xff, tail @ ..] => {
+        [first @ 0xff, 0xfe, tail @ ..] | [first @ 0xfe, 0xff, tail @ ..] => {
             if tail.len() % 2 != 0 {
                 return None;
             }
-            let little = bytes[0] == 0xff;
+            let little = *first == 0xff;
             let units = tail.as_chunks::<2>().0.iter().copied().map(|pair| {
                 if little {
                     u16::from_le_bytes(pair)
