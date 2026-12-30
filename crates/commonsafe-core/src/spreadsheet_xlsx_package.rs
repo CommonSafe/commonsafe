@@ -429,10 +429,11 @@ impl Sheet {
         editor: &crate::created_vault::CreatedVault,
     ) -> Result<super::super::staging::Stage, super::super::staging::StagingError> {
         use super::super::staging::{Decision, Review, StagingError};
-        self.preview(columns).map_err(|_| StagingError::Review)?;
+        self.preview(columns)
+            .map_err(|error| StagingError::WorkbookPreview(error.into()))?;
         let (table, projection) = self
             .project(columns, "")
-            .map_err(|_| StagingError::Review)?;
+            .map_err(|error| StagingError::WorkbookProjection(error.into()))?;
         if decisions.len() != projection.len() {
             return Err(StagingError::Review);
         }

@@ -103,6 +103,10 @@ impl XlsxError {
             StagingError::Review => WorkbookAuthorizationCause::Review,
             StagingError::Preview(error) => WorkbookAuthorizationCause::Preview(error.into()),
             StagingError::Destination => WorkbookAuthorizationCause::Destination,
+            #[cfg(test)]
+            StagingError::WorkbookPreview(_) | StagingError::WorkbookProjection(_) => {
+                WorkbookAuthorizationCause::Review
+            }
         })
     }
 
@@ -117,6 +121,50 @@ impl XlsxError {
     #[cfg(test)]
     fn columns_rejected(error: Failure) -> Self {
         Self::MappingRejected(WorkbookMappingCause::Csv(error.into()))
+    }
+}
+
+// Test-only stage reviews preserve the parser's closed class, never raw XML or error offsets.
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WorkbookReviewCause {
+    Package,
+    PartNameEncoding,
+    Deflate,
+    DeflateDictionary,
+    Selection,
+    AuthorizationRejected,
+    Limit,
+    Xml,
+    XmlEncoding,
+    XmlRead,
+    XmlAttribute,
+    Unsupported,
+    Coordinates,
+    Mapping,
+    MappingRejected,
+}
+
+#[cfg(test)]
+impl From<XlsxError> for WorkbookReviewCause {
+    fn from(error: XlsxError) -> Self {
+        match error {
+            XlsxError::Package => Self::Package,
+            XlsxError::PartNameEncoding(_) => Self::PartNameEncoding,
+            XlsxError::Deflate => Self::Deflate,
+            XlsxError::DeflateDictionary => Self::DeflateDictionary,
+            XlsxError::Selection => Self::Selection,
+            XlsxError::AuthorizationRejected(_) => Self::AuthorizationRejected,
+            XlsxError::Limit => Self::Limit,
+            XlsxError::Xml => Self::Xml,
+            XlsxError::XmlEncoding(_) => Self::XmlEncoding,
+            XlsxError::XmlRead(_) => Self::XmlRead,
+            XlsxError::XmlAttribute(_) => Self::XmlAttribute,
+            XlsxError::Unsupported => Self::Unsupported,
+            XlsxError::Coordinates => Self::Coordinates,
+            XlsxError::Mapping => Self::Mapping,
+            XlsxError::MappingRejected(_) => Self::MappingRejected,
+        }
     }
 }
 

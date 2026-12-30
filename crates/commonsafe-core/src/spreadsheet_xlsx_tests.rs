@@ -207,3 +207,24 @@ fn review_diagnostics_keep_only_closed_workbook_categories() -> std::io::Result<
     assert!(!format!("{failure:?}").contains("valid_up_to"));
     Ok(())
 }
+
+#[test]
+fn stage_review_diagnostics_distinguish_preview_and_projection_without_offsets(
+) -> std::io::Result<()> {
+    let fictional = vec![b'x', 0xff];
+    let encoding = std::str::from_utf8(&fictional)
+        .err()
+        .ok_or_else(|| std::io::Error::other("Synthetic workbook encoding error unavailable"))?;
+    let preview = StagingError::WorkbookPreview(XlsxError::XmlEncoding(encoding).into());
+    let projection = StagingError::WorkbookProjection(XlsxError::Mapping.into());
+    assert_eq!(
+        preview,
+        StagingError::WorkbookPreview(WorkbookReviewCause::XmlEncoding)
+    );
+    assert_eq!(
+        projection,
+        StagingError::WorkbookProjection(WorkbookReviewCause::Mapping)
+    );
+    assert!(!format!("{preview:?}").contains("valid_up_to"));
+    Ok(())
+}
