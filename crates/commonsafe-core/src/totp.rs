@@ -321,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_rfc_6238_appendix_b() {
+    fn matches_rfc_6238_appendix_b() -> Result<(), OtpError> {
         let mut db = Database::new();
         let mut root = db.root_mut();
         let mut entry = root.add_entry();
@@ -360,15 +360,16 @@ mod tests {
                 20_000_000_000,
             ];
             for (time, expected) in times.into_iter().zip(expected) {
-                let (code, expires) = generate(&entry, time).unwrap();
+                let (code, expires) = generate(&entry, time)?;
                 assert_eq!(code.as_str(), expected);
                 assert_eq!(expires, (time / 30 + 1) * 30);
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn accepts_standard_encodings_and_custom_period() {
+    fn accepts_standard_encodings_and_custom_period() -> Result<(), OtpError> {
         let mut db = Database::new();
         let mut root = db.root_mut();
         let mut entry = root.add_entry();
@@ -382,7 +383,7 @@ mod tests {
             ("TimeOtp-Secret-Base64", "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="),
         ] {
             entry.set_protected(field, seed);
-            let (code, expires) = generate(&entry, 60).unwrap();
+            let (code, expires) = generate(&entry, 60)?;
             assert_eq!((code.as_str(), expires), ("287082", 120));
             entry.fields.remove(field);
         }
@@ -392,7 +393,8 @@ mod tests {
             "OTP",
             "otpauth://totp/Synthetic?secret=MY%3D%3D%3D%3D%3D%3D",
         );
-        assert_eq!(generate(&uri_entry, 60).unwrap().0.len(), 6);
+        assert_eq!(generate(&uri_entry, 60)?.0.len(), 6);
+        Ok(())
     }
 
     #[test]
