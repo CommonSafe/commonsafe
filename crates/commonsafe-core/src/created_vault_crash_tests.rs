@@ -335,8 +335,8 @@ fn created_vault_reopens_in_a_new_process() -> io::Result<()> {
 }
 
 #[test]
-fn changed_manifest_directory_and_snapshot_are_refused() {
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+fn changed_manifest_directory_and_snapshot_are_refused() -> std::io::Result<()> {
+    let mut editor = CreatedVault::new(PASSWORD)?;
     let id = editor.workspace.id();
     let dir = DisposableDir(editor.workspace.path().to_owned());
     assert!(
@@ -344,32 +344,38 @@ fn changed_manifest_directory_and_snapshot_are_refused() {
         "a directory is not provenance"
     );
     assert_eq!(editor.add("Saved"), 0);
-    editor.save().unwrap();
+    editor.save()?;
     let commit_file = dir.0.join("committed-vault");
-    let manifest = fs::read(&commit_file).unwrap();
-    fs::set_permissions(&commit_file, fs::Permissions::from_mode(0o644)).unwrap();
+    let manifest = fs::read(&commit_file)?;
+    fs::set_permissions(&commit_file, fs::Permissions::from_mode(0o644))?;
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    fs::set_permissions(&commit_file, fs::Permissions::from_mode(0o600)).unwrap();
-    fs::write(&commit_file, [&manifest[..], &[0u8]].concat()).unwrap();
+    fs::set_permissions(&commit_file, fs::Permissions::from_mode(0o600))?;
+    fs::write(&commit_file, [&manifest[..], &[0u8]].concat())?;
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    fs::write(&commit_file, manifest).unwrap();
-    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&commit_file, manifest)?;
+    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o755))?;
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o700))?;
     assert!(CreatedVault::open_owned(id, PASSWORD).is_ok());
 
-    let saved = editor.latest.as_ref().unwrap();
-    let snapshot_path = dir.0.join(saved.name.to_str().unwrap());
+    let saved = editor
+        .latest
+        .as_ref()
+        .ok_or_else(|| std::io::Error::other("Read synthetic fixture snapshot metadata"))?;
+    let snapshot_path = dir.0.join(saved.name.to_str().map_err(|error| {
+        std::io::Error::other(format!("Read synthetic fixture filename: {error}"))
+    })?);
     let moved = dir.0.join("moved.kdbx");
-    fs::rename(&snapshot_path, &moved).unwrap();
-    symlink(&moved, &snapshot_path).unwrap();
+    fs::rename(&snapshot_path, &moved)?;
+    symlink(&moved, &snapshot_path)?;
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    fs::remove_file(&snapshot_path).unwrap();
-    fs::copy(&moved, &snapshot_path).unwrap();
+    fs::remove_file(&snapshot_path)?;
+    fs::copy(&moved, &snapshot_path)?;
     // Bytes can still open read-only by the generic entry point, but the changed
     // version identity can no longer grant access through the committed workspace.
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    inspect(&fs::read(snapshot_path).unwrap(), &["Saved"]);
+    inspect(&fs::read(snapshot_path)?, &["Saved"]);
+    Ok(())
 }
 
 #[test]
