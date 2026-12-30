@@ -9,19 +9,20 @@ const MARKER: &str = "fictional reuse marker";
 struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        crate::report_fixture_cleanup(fs::remove_dir_all(&self.0), module_path!());
     }
 }
 
-fn workspace() -> (CreatedVault, Scratch) {
-    let editor = CreatedVault::new(KEY).unwrap();
+#[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+fn workspace() -> std::io::Result<(CreatedVault, Scratch)> {
+    let editor = CreatedVault::new(KEY).fixture("Create checkup fixture workspace")?;
     let cleanup = Scratch(editor.workspace.path().to_owned());
-    (editor, cleanup)
+    Ok((editor, cleanup))
 }
 
 #[test]
 fn checkup_groups_exact_logins_and_reports_only_advisory_ids() -> std::io::Result<()> {
-    let (mut editor, _cleanup) = workspace();
+    let (mut editor, _cleanup) = workspace()?;
     let ids = with_session_result(editor.session(), |vault| {
         let mut root = vault.db.root_mut();
         [
@@ -150,10 +151,10 @@ fn checkup_groups_exact_logins_and_reports_only_advisory_ids() -> std::io::Resul
 #[test]
 fn checkup_refuses_wrong_workspace_lock_read_only_uncommitted_and_stale_sessions(
 ) -> std::io::Result<()> {
-    let (mut editor, _cleanup) = workspace();
+    let (mut editor, _cleanup) = workspace()?;
     assert!(Scope::bind(&editor).is_none());
     editor.save().fixture("Save Checkup source fixture")?;
-    let (mut other, _other) = workspace();
+    let (mut other, _other) = workspace()?;
     other.save().fixture("Save other fixture")?;
     let scope = Scope::bind(&editor).fixture("Bind committed scope")?;
     assert!(scope.run(&other, 0, MAX_EXPIRY_WINDOW, || false).is_none());
@@ -211,14 +212,15 @@ fn checkup_refuses_over_budget_and_distinguishes_account_forms() -> std::io::Res
 }
 
 #[test]
-fn checkup_abi_refuses_a_workspace_outside_the_named_test_library() {
+#[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+fn checkup_abi_refuses_a_workspace_outside_the_named_test_library() -> std::io::Result<()> {
     extern "C" fn count(context: *mut c_void, _: u32, _: u32, _: *const u8, _: u32) {
         // SAFETY: The test passes a live exclusive stack usize to this synchronous callback; no
         // pointer escapes.
         unsafe { *context.cast::<usize>() += 1 };
     }
-    let (mut editor, _cleanup) = workspace();
-    editor.save().unwrap();
+    let (mut editor, _cleanup) = workspace()?;
+    editor.save()?;
     let mut revision = u64::MAX;
     let mut callbacks = 0usize;
     assert_eq!(
@@ -240,6 +242,7 @@ fn checkup_abi_refuses_a_workspace_outside_the_named_test_library() {
     );
     assert_eq!(revision, u64::MAX);
     assert_eq!(callbacks, 0);
+    Ok(())
 }
 
 #[test]
@@ -372,7 +375,8 @@ fn checkup_expiry_window_partition_and_unknown_fields_are_exact() -> std::io::Re
 }
 
 #[test]
-fn checkup_abi_cancelled_callback_never_acknowledges_partial_results() {
+#[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+fn checkup_abi_cancelled_callback_never_acknowledges_partial_results() -> std::io::Result<()> {
     extern "C" fn count(context: *mut c_void, _: u32, _: u32, _: *const u8, _: u32) {
         // SAFETY: The test passes a live exclusive stack usize to this synchronous callback; no
         // pointer escapes.
@@ -383,16 +387,18 @@ fn checkup_abi_cancelled_callback_never_acknowledges_partial_results() {
         // between visitor calls; no concurrent access occurs.
         i32::from(unsafe { *context.cast::<usize>() } != 0)
     }
-    let library = Arc::new(CreatedLibrary::new_test().unwrap());
+    let library = Arc::new(CreatedLibrary::new_test()?);
     let _scratch = Scratch(PathBuf::from(format!(
         "/private/tmp/commonsafe-library-test.{}",
-        library.test_id().unwrap()
+        library
+            .test_id()
+            .fixture("Find checkup fixture library ID")?
     )));
     let mut editor = CreatedVault::new_with(
         || CreatedStore::initialize_in_library(library, "Fictional Checkup cancel"),
         KEY,
     )
-    .unwrap();
+    .fixture("Create named checkup fixture")?;
     with_session_result(editor.session(), |vault| {
         let mut group = vault.db.root_mut();
         let mut entry = group.add_entry();
@@ -401,9 +407,9 @@ fn checkup_abi_cancelled_callback_never_acknowledges_partial_results() {
         entry.set_protected(fields::PASSWORD, "abababab");
         Some(())
     })
-    .unwrap();
-    editor.save().unwrap();
-    let saved = editor.workspace.load().unwrap();
+    .fixture("Seed checkup fixture entry")?;
+    editor.save()?;
+    let saved = editor.workspace.load()?;
     let mut revision = u64::MAX;
     let mut callbacks = 0usize;
     // SAFETY: The editor is live, revision is separate exclusive stack storage and both callbacks
@@ -421,5 +427,6 @@ fn checkup_abi_cancelled_callback_never_acknowledges_partial_results() {
         )
     };
     assert_eq!((code, revision, callbacks), (1, u64::MAX, 1));
-    assert_eq!(editor.workspace.load().unwrap(), saved);
+    assert_eq!(editor.workspace.load()?, saved);
+    Ok(())
 }

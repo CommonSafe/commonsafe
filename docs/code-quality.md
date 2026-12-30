@@ -20,6 +20,19 @@ Do not lower the warning threshold to land ordinary changes. Fix the source. Any
 
 The Apple application targets require complete Swift strict-concurrency checking and treat compiler warnings as errors. These flags apply to ordinary and experimental app builds; UI test targets require separate qualification. SwiftLint 0.61.0 is currently being hardened in stages. Run `./ci/check-swift-style.sh` to require the currently clean rules listed in the script, including exact notification observer detachment and the test file-length gate. Also run the complete unfiltered audit using `cd apple && swiftlint lint --strict App Tests`. The macOS Rust quality CI job also enforces this targeted gate using the official SwiftLint 0.61.0 portable archive verified against a pinned SHA-256 digest. The full audit is not yet clean, and the targeted gate is not a substitute for it. Keep remaining warnings visible and eliminate them through focused refactors; don't rebaseline or disable broad rules.
 
+## Source timestamp diagnostics
+
+Browser import review keeps source timestamp errors private. For Firefox timestamp
+metadata, the parser distinguishes non-decimal input from integer conversion
+failure using an error type that carries no source text. The row review presents
+both as the existing source-time issue. Empty and zero values still count as
+unknown. The accepted values and imported metadata stay the same.
+
+Preserve useful typed causes internally when the cause cannot contain input data.
+Normalize at the caller-facing boundary where the existing contract calls for a
+stable category. Review deliberate error normalization against that contract
+before treating a lint finding as a defect.
+
 ## Assisted development acceptance
 
 Code from any worker, including an alternate coding model, is an untrusted proposal until an independent review and local gates pass. Use an isolated branch; do not give an experimental worker credentials, live data, publication or production access. For high-risk changes, require focused test-first negative cases, the full regression suite, an independent source review, and platform-specific checks. Apply the lint rules uniformly to all contributors. No worker may add unreviewed dependencies, broad suppressions, weakened tests or altered release gates to obtain a green result. The remaining safety-comment, SwiftLint, static analysis and fuzz/sanitizer work stays an explicit acceptance backlog.

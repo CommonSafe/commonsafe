@@ -8,16 +8,18 @@ use std::{fs::File, io::Write, path::Path};
 use uuid::Uuid;
 
 #[path = "fixtures.rs"]
-#[allow(dead_code)] // The unit and ABI harnesses share fixture declarations.
 mod fixtures;
 use fixtures::*;
+
+const ATTACHMENT: &[u8] = &[0, 255, 10, 128, 0, 65, 13];
 
 fn key() -> DatabaseKey {
     DatabaseKey::new().with_password(MASTER)
 }
 
-fn xml(mut bytes: &[u8]) -> String {
-    String::from_utf8(Database::get_xml(&mut bytes, key()).unwrap()).unwrap()
+fn xml(mut bytes: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
+    let xml = Database::get_xml(&mut bytes, key())?;
+    String::from_utf8(xml).map_err(|error| error.utf8_error().into())
 }
 
 fn target() -> EntryId {
@@ -26,18 +28,20 @@ fn target() -> EntryId {
 
 // This private constructor is compiled only into the unit-test executable.
 // Inputs are fixed synthetic fixture bytes. Nothing is registered with the ABI.
-fn isolated_vault(bytes: &[u8]) -> Vault {
-    let mut vault = Vault::open(bytes, MASTER).unwrap();
+fn isolated_vault(bytes: &[u8]) -> std::io::Result<Vault> {
+    let mut vault = Vault::open(bytes, MASTER).map_err(|error| {
+        std::io::Error::other(format!("Open synthetic corpus fixture: {error:?}"))
+    })?;
     assert!(vault.save_key.is_none());
     vault.save_key = Some(key());
-    vault
+    Ok(vault)
 }
 
 #[test]
 fn one_edit_preserves_the_modeled_kdbx41_matrix() -> Result<(), Box<dyn std::error::Error>> {
     let output = std::env::var_os("COMMONSAFE_CORPUS_OUTPUT");
     for &(name, bytes) in MATRIX {
-        let mut vault = isolated_vault(bytes);
+        let mut vault = isolated_vault(bytes)?;
         let mut expected = Database::parse(bytes, key())?;
         assert_eq!(expected.config.version, DatabaseVersion::KDB4(1), "{name}");
 
@@ -152,8 +156,9 @@ fn one_edit_preserves_the_modeled_kdbx41_matrix() -> Result<(), Box<dyn std::err
 }
 
 #[test]
-fn kdbx40_preflight_refuses_to_edit_or_serialize_even_with_a_test_key() {
-    let mut vault = isolated_vault(V4_0);
+fn kdbx40_preflight_refuses_to_edit_or_serialize_even_with_a_test_key(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut vault = isolated_vault(V4_0)?;
     assert_eq!(vault.db.config.version, DatabaseVersion::KDB4(0));
     let mut output = Vec::new();
     assert!(matches!(
@@ -168,19 +173,25 @@ fn kdbx40_preflight_refuses_to_edit_or_serialize_even_with_a_test_key() {
     assert_eq!(vault.save_snapshot(), Err(Error::ReadOnly));
     assert_eq!(vault.serialize(MASTER), Err(Error::ReadOnly));
     assert_eq!(
-        vault.db.entry(target()).unwrap().get_password(),
+        vault
+            .db
+            .entry(target())
+            .ok_or("Read expected synthetic corpus entry")?
+            .get_password(),
         Some(" original 🔑 ")
     );
     assert_eq!(
-        Database::parse(LEGACY, key()).unwrap().config.version,
+        Database::parse(LEGACY, key())?.config.version,
         DatabaseVersion::KDB3(1)
     );
+    Ok(())
 }
 
 #[test]
-fn modeled_equality_misses_namespaced_xml_and_force_once_metadata() {
+fn modeled_equality_misses_namespaced_xml_and_force_once_metadata(
+) -> Result<(), Box<dyn std::error::Error>> {
     // Compare the actual embedded XML. The parsed model alone cannot detect these losses.
-    let before = xml(NAMESPACED);
+    let before = xml(NAMESPACED)?;
     assert_eq!(before.matches("<ext:Extension ").count(), 7);
     for location in [
         "file",
@@ -198,12 +209,13 @@ fn modeled_equality_misses_namespaced_xml_and_force_once_metadata() {
     }
     assert!(before.contains("<MasterKeyChangeForceOnce>True</MasterKeyChangeForceOnce>"));
 
-    let db = Database::parse(NAMESPACED, key()).unwrap();
-    assert!(db == Database::parse(MATRIX[0].1, key()).unwrap());
+    let db = Database::parse(NAMESPACED, key())?;
+    let &(_, reference) = MATRIX.first().ok_or("Missing reference corpus fixture")?;
+    assert!(db == Database::parse(reference, key())?);
     let mut output = Vec::new();
-    db.save(&mut output, key()).unwrap();
-    assert!(db == Database::parse(&output, key()).unwrap());
-    let after = xml(&output);
+    db.save(&mut output, key())?;
+    assert!(db == Database::parse(&output, key())?);
+    let after = xml(&output)?;
     for marker in [
         "urn:commonsafe:synthetic-extension",
         "unknown-",
@@ -211,152 +223,213 @@ fn modeled_equality_misses_namespaced_xml_and_force_once_metadata() {
     ] {
         assert!(!after.contains(marker), "unexpectedly retained {marker}");
     }
+    Ok(())
 }
 
 #[test]
-fn direct_group_extension_is_rejected_during_model_parse() {
-    assert!(xml(UNKNOWN_GROUP_CHILD).contains(">unknown-group-child</"));
-    let error = Database::parse(UNKNOWN_GROUP_CHILD, key()).unwrap_err();
+fn direct_group_extension_is_rejected_during_model_parse() -> Result<(), Box<dyn std::error::Error>>
+{
+    assert!(xml(UNKNOWN_GROUP_CHILD)?.contains(">unknown-group-child</"));
+    let error = Database::parse(UNKNOWN_GROUP_CHILD, key())
+        .err()
+        .ok_or("Expected synthetic group extension rejection")?;
     assert!(
         error.to_string().contains("expected `Group` or `Entry`"),
         "{error}"
     );
+    Ok(())
 }
 
 #[test]
-fn unknown_xml_extensions_are_lost_in_an_isolated_roundtrip() {
-    let before = xml(UNKNOWN);
+fn unknown_xml_extensions_are_lost_in_an_isolated_roundtrip(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let before = xml(UNKNOWN)?;
     for payload in ["unknown-meta", "unknown-entry"] {
         assert!(before.contains(&format!(
             "<CommonsafeFixtureExtension>{payload}</CommonsafeFixtureExtension>"
         )));
     }
-    let mut vault = isolated_vault(UNKNOWN);
-    vault.change_password(target(), EDITED).unwrap();
-    let output = vault.save_snapshot().unwrap();
-    assert!(!xml(&output).contains("CommonsafeFixtureExtension"));
-    let reopened = Vault::open(&output, MASTER).unwrap();
+    let mut vault = isolated_vault(UNKNOWN)?;
+    vault.change_password(target(), EDITED).map_err(|error| {
+        std::io::Error::other(format!("Edit synthetic corpus fixture: {error:?}"))
+    })?;
+    let output = vault.save_snapshot().map_err(|error| {
+        std::io::Error::other(format!("Save synthetic corpus fixture: {error:?}"))
+    })?;
+    assert!(!xml(&output)?.contains("CommonsafeFixtureExtension"));
+    let reopened = Vault::open(&output, MASTER).map_err(|error| {
+        std::io::Error::other(format!("Read synthetic corpus fixture: {error:?}"))
+    })?;
     assert!(reopened.save_key.is_none());
     assert_eq!(
-        reopened.db.entry(target()).unwrap().get_password(),
+        reopened
+            .db
+            .entry(target())
+            .ok_or("Read expected synthetic corpus entry")?
+            .get_password(),
         Some(EDITED)
     );
+    Ok(())
 }
 
 #[test]
-fn duplicate_current_uuid_is_distinct_from_history_reusing_its_entry_uuid() {
+fn duplicate_current_uuid_is_distinct_from_history_reusing_its_entry_uuid(
+) -> Result<(), Box<dyn std::error::Error>> {
     let uuid = "<UUID>AAAAAAAAAAAAAAAAAAAACw==</UUID>";
     assert_eq!(
-        xml(MATRIX[0].1).matches(uuid).count(),
-        2,
+        MATRIX
+            .first()
+            .map(|(_, bytes)| xml(bytes).map(|text| text.matches(uuid).count()))
+            .transpose()?,
+        Some(2),
         "entry and history"
     );
     assert_eq!(
-        xml(DUPLICATE_UUID).matches(uuid).count(),
+        xml(DUPLICATE_UUID)?.matches(uuid).count(),
         3,
         "two current entries and history"
     );
-    let err = Database::parse(DUPLICATE_UUID, key()).unwrap_err();
+    let err = Database::parse(DUPLICATE_UUID, key())
+        .err()
+        .ok_or("Expected synthetic duplicate identity rejection")?;
     assert!(
         err.to_string().contains("already exists in the database"),
         "{err}"
     );
+    Ok(())
 }
 
-fn export_rich_specimen(name: &str, bytes: &[u8]) {
+fn export_rich_specimen(name: &str, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(directory) = std::env::var_os("COMMONSAFE_RICH_TEST_OUTPUT") {
-        File::create_new(Path::new(&directory).join(name))
-            .unwrap()
-            .write_all(bytes)
-            .unwrap();
+        File::create_new(Path::new(&directory).join(name))?.write_all(bytes)?;
     }
+    Ok(())
 }
 
 #[test]
-fn independent_standard_inner_key_qualifies_for_a_test_only_title_edit() {
+fn independent_standard_inner_key_qualifies_for_a_test_only_title_edit() -> std::io::Result<()> {
     check_independent_rich_edit(
         include_bytes!("../../../../fixtures/compatibility-rich/pykeepass-rich-standard-key.kdbx"),
         "commonsafe-edited-pykeepass-standard-key.kdbx",
-    );
+    )
 }
 
 #[test]
-fn independent_legacy_inner_key_qualifies_for_a_test_only_title_edit() {
+fn independent_legacy_inner_key_qualifies_for_a_test_only_title_edit() -> std::io::Result<()> {
     check_independent_rich_edit(
         include_bytes!("../../../../fixtures/compatibility-rich/pykeepass-rich.kdbx"),
         "commonsafe-edited-pykeepass.kdbx",
-    );
+    )
 }
 
 #[test]
-fn independent_passkey_fields_are_preserved_in_test_only_title_edit() {
+fn independent_passkey_fields_are_preserved_in_test_only_title_edit() -> std::io::Result<()> {
     check_independent_rich_edit(
         include_bytes!("../../../../fixtures/compatibility-rich/pykeepass-passkey.kdbx"),
         "commonsafe-edited-pykeepass-passkey.kdbx",
-    );
+    )
 }
 
-fn check_independent_rich_edit(source: &[u8], candidate_name: &str) {
+fn check_independent_rich_edit(source: &[u8], candidate_name: &str) -> std::io::Result<()> {
     const TITLE: &str = "Independent synthetic login";
     const EDIT: &str = "CommonSafe edited synthetic login";
     let id = EntryId::from_uuid(Uuid::from_u128(25));
     let original = source.to_vec();
 
-    let mut import = Vault::open(source, MASTER).unwrap();
+    let mut import = Vault::open(source, MASTER)
+        .map_err(|error| std::io::Error::other(format!("Open independent fixture: {error:?}")))?;
     assert_eq!(
         import.edit_entry(id, super::EntryField::Title, EDIT),
         Err(Error::ReadOnly)
     );
     assert_eq!(import.serialize(MASTER), Err(Error::ReadOnly));
 
-    let mut expected = Database::parse_kdbx41_for_write(source, key(), || false).unwrap();
-    let entry = expected.entry(id).unwrap();
+    let mut expected =
+        Database::parse_kdbx41_for_write(source, key(), || false).map_err(|error| {
+            std::io::Error::other(format!("Read expected fixture model: {error:?}"))
+        })?;
+    let entry = expected
+        .entry(id)
+        .ok_or_else(|| std::io::Error::other("Missing rich fixture entry"))?;
     assert_eq!(entry.get_title(), Some(TITLE));
     assert_eq!(entry.parent().name, "Services");
-    assert_eq!(entry.parent().parent().unwrap().name, "Household");
+    assert_eq!(
+        entry
+            .parent()
+            .parent()
+            .ok_or_else(|| std::io::Error::other("Missing fixture parent group"))?
+            .name,
+        "Household"
+    );
     assert_eq!(entry.get("Email"), Some("synthetic@example.invalid"));
     assert_eq!(
         entry.get("Recovery reference"),
         Some("private synthetic 東京")
     );
-    assert!(entry.fields["Recovery reference"].is_protected());
+    assert!(entry
+        .fields
+        .get("Recovery reference")
+        .ok_or_else(|| std::io::Error::other("Missing fixture reference field"))?
+        .is_protected());
     assert_eq!(entry.tags, ["family", "sample"]);
     assert_eq!(entry.times.expires, Some(true));
     assert_eq!(
-        entry.custom_icon().unwrap().name.as_deref(),
+        entry
+            .custom_icon()
+            .ok_or_else(|| std::io::Error::other("Missing rich fixture icon"))?
+            .name
+            .as_deref(),
         Some("Independent synthetic icon")
     );
-    let protected = entry.attachment_by_name("live.bin").unwrap();
+    let protected = entry
+        .attachment_by_name("live.bin")
+        .ok_or_else(|| std::io::Error::other("Missing live fixture attachment"))?;
     assert_eq!(protected.data.get().as_slice(), &[0, 255, 17, 0]);
     assert!(protected.data.is_protected());
     assert_eq!(
-        entry.attachment_by_name("alias.bin").unwrap().id(),
+        entry
+            .attachment_by_name("alias.bin")
+            .ok_or_else(|| std::io::Error::other("Missing fixture attachment alias"))?
+            .id(),
         protected.id()
     );
-    let history = entry.historical(0).unwrap();
+    let history = entry
+        .historical(0)
+        .ok_or_else(|| std::io::Error::other("Missing historical fixture entry"))?;
     assert_eq!(history.get_password(), Some("old synthetic password"));
     assert_eq!(
-        history.attachment_by_name("original.bin").unwrap().id(),
+        history
+            .attachment_by_name("original.bin")
+            .ok_or_else(|| std::io::Error::other("Missing historical fixture attachment"))?
+            .id(),
         protected.id()
     );
-    let plain = entry.attachment_by_name("plain.bin").unwrap();
+    let plain = entry
+        .attachment_by_name("plain.bin")
+        .ok_or_else(|| std::io::Error::other("Missing plain fixture attachment"))?;
     assert_eq!(plain.data.get().as_slice(), &[9, 0, 13]);
     assert!(!plain.data.is_protected());
 
-    let mut writable = isolated_vault(source);
+    let mut writable = isolated_vault(source)?;
     writable
         .edit_entry(id, super::EntryField::Title, EDIT)
-        .unwrap();
-    let candidate = writable.save_snapshot().unwrap();
+        .map_err(|error| std::io::Error::other(format!("Edit fixture title: {error:?}")))?;
+    let candidate = writable
+        .save_snapshot()
+        .map_err(|error| std::io::Error::other(format!("Save fixture snapshot: {error:?}")))?;
     expected
         .entry_mut(id)
-        .unwrap()
+        .ok_or_else(|| std::io::Error::other("Missing expected fixture entry"))?
         .set_unprotected(fields::TITLE, EDIT);
-    let reopened = Database::parse_kdbx41_for_write(&candidate, key(), || false).unwrap();
+    let reopened = Database::parse_kdbx41_for_write(&candidate, key(), || false)
+        .map_err(|error| std::io::Error::other(format!("Read edited fixture model: {error:?}")))?;
     assert_eq!(reopened, expected);
     assert_eq!(source, original);
-    assert!(Vault::open(&candidate, MASTER).unwrap().save_key.is_none());
-    export_rich_specimen(candidate_name, &candidate);
+    assert!(Vault::open(&candidate, MASTER)
+        .map_err(|error| std::io::Error::other(format!("Reopen edited fixture: {error:?}")))?
+        .save_key
+        .is_none());
+    export_rich_specimen(candidate_name, &candidate)
 }
 
 #[test]
@@ -419,7 +492,7 @@ fn rich_created_vault_reopens_without_dropping_untouched_fields(
 
     let mut source = Vec::new();
     db.save(&mut source, create_key())?;
-    let mut writable = isolated_vault(&source);
+    let mut writable = isolated_vault(&source)?;
     writable
         .edit_entry(target(), super::EntryField::Title, "Edited service")
         .map_err(|error| {
@@ -429,7 +502,7 @@ fn rich_created_vault_reopens_without_dropping_untouched_fields(
         std::io::Error::other(format!("Serialize edited rich fixture: {error:?}"))
     })?;
     assert_ne!(source, candidate);
-    export_rich_specimen("commonsafe-created-rich.kdbx", &candidate);
+    export_rich_specimen("commonsafe-created-rich.kdbx", &candidate)?;
 
     for (bytes, title) in [
         (source.as_slice(), "Synthetic service"),
@@ -437,7 +510,7 @@ fn rich_created_vault_reopens_without_dropping_untouched_fields(
     ] {
         // Verify the raw authenticated XML as well as values from the typed model.
         // In particular, the expected markers come from the fixture, not a second parse.
-        let embedded = xml(bytes);
+        let embedded = xml(bytes)?;
         for marker in [
             "<Key>Email</Key>",
             "<Value>synthetic@example.invalid</Value>",
@@ -624,7 +697,7 @@ fn attachment_reverse_links_cover_live_and_historical_versions(
         assert!(!distinct.data.is_protected());
         assert_eq!(distinct.entries(true).count(), 1);
         assert!(prior.attachment_by_name("distinct.bin").is_none());
-        let embedded = xml(bytes);
+        let embedded = xml(bytes)?;
         assert_eq!(
             embedded
                 .matches("<Key>shared.bin</Key><Value Ref=\"0\"")
@@ -640,7 +713,7 @@ fn attachment_reverse_links_cover_live_and_historical_versions(
         Ok(())
     };
     check(&source, "Live synthetic")?;
-    let mut writable = isolated_vault(&source);
+    let mut writable = isolated_vault(&source)?;
     writable
         .edit_entry(target(), super::EntryField::Title, "Edited synthetic")
         .map_err(|error| {
@@ -656,14 +729,26 @@ fn attachment_reverse_links_cover_live_and_historical_versions(
 }
 
 #[test]
-fn strict_write_open_refuses_authenticated_xml_that_the_read_model_loses() {
+fn strict_write_open_refuses_authenticated_xml_that_the_read_model_loses(
+) -> Result<(), Box<dyn std::error::Error>> {
     for bytes in [UNKNOWN, NAMESPACED] {
-        let read = Vault::open(bytes, MASTER).unwrap();
-        assert_eq!(read.db.entry(target()).unwrap().get_title(), Some(TITLE));
+        let read = Vault::open(bytes, MASTER).map_err(|error| {
+            std::io::Error::other(format!("Read synthetic corpus fixture: {error:?}"))
+        })?;
+        assert_eq!(
+            read.db
+                .entry(target())
+                .ok_or("Read expected synthetic corpus entry")?
+                .get_title(),
+            Some(TITLE)
+        );
         assert!(read.save_key.is_none());
         let result = Database::parse_kdbx41_for_write(bytes, key(), || false);
         assert_eq!(
-            result.unwrap_err().to_string(),
+            result
+                .err()
+                .ok_or("Expected synthetic fixture write refusal")?
+                .to_string(),
             "Authenticated KDBX XML is outside the lossless write profile"
         );
     }
@@ -676,4 +761,5 @@ fn strict_write_open_refuses_authenticated_xml_that_the_read_model_loses() {
         || false,
     )
     .is_err());
+    Ok(())
 }

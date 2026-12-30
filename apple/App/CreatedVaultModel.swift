@@ -76,8 +76,13 @@ private final class CreatedVault {
     let editor: OpaquePointer
 
     #if os(macOS)
-    init?(password: String) {
-        guard let editor = Self.withBytes(password, { commonsafe_created_vault_new($0, $1) }) else { return nil }
+    init?(password: String, cleanupFailed: inout Bool) {
+        var cleanupStatus: UInt8 = 0
+        let handle = Self.withBytes(password) {
+            commonsafe_created_vault_new_with_cleanup_status($0, $1, &cleanupStatus)
+        }
+        cleanupFailed = cleanupStatus == 1
+        guard let editor = handle else { return nil }
         self.editor = editor
     }
 
@@ -1150,8 +1155,9 @@ final class CreatedVaultModel: ObservableObject {
         let label = vaultLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let created: CreatedVault?
         #if os(macOS)
+        var cleanupFailed = false
         if temporaryFixtures {
-            created = CreatedVault(password: password)
+            created = CreatedVault(password: password, cleanupFailed: &cleanupFailed)
         } else {
             created = library.flatMap { CreatedVault(library: $0, label: label, password: password) }
         }
@@ -1159,7 +1165,13 @@ final class CreatedVaultModel: ObservableObject {
         created = library.flatMap { CreatedVault(library: $0, label: label, password: password) }
         #endif
         guard let created else {
+            #if os(macOS)
+            status = cleanupFailed
+                ? "Could not create a new vault. Temporary workspace cleanup could not be confirmed."
+                : "Could not create a new vault."
+            #else
             status = "Could not create a new vault."
+            #endif
             return
         }
         vault = created

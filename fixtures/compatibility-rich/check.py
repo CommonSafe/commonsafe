@@ -2,7 +2,7 @@
 import argparse
 from base64 import b64encode
 from copy import deepcopy
-from importlib.metadata import version
+from importlib.metadata import version as package_version
 from io import BytesIO
 from pathlib import Path
 from secrets import token_bytes
@@ -485,7 +485,7 @@ def main():
     parser.add_argument("operation", choices=("generate", "verify", "verify-entry-fields", "verify-icons", "verify-keeagent", "generate-passkeys", "verify-passkeys"))
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
-    assert version("pykeepass") == "4.1.1.post1"
+    assert package_version("pykeepass") == "4.1.1.post1"
     {
         "generate": generate,
         "verify": verify,

@@ -100,10 +100,13 @@ fn browser_csv_scope_and_firefox_metadata_are_conservative() {
     assert_eq!(millis("000"), Ok(None));
     assert_eq!(millis("0001"), Ok(Some(1)));
     assert_eq!(millis("9223372036854775807"), Ok(Some(i64::MAX)));
-    assert!(millis("9223372036854775808").is_err());
-    assert!(millis("-5").is_err());
-    assert!(millis("1.5").is_err());
-    assert!(millis(" 5").is_err());
+    assert!(matches!(
+        millis("9223372036854775808"),
+        Err(SourceTimeError::Integer(error)) if error.kind() == &std::num::IntErrorKind::PosOverflow
+    ));
+    assert_eq!(millis("-5"), Err(SourceTimeError::NonDecimal));
+    assert_eq!(millis("1.5"), Err(SourceTimeError::NonDecimal));
+    assert_eq!(millis(" 5"), Err(SourceTimeError::NonDecimal));
     let metadata = [
         (FIREFOX_GUID, "not-a-guid", Issue::SourceId),
         (FIREFOX_USED, "9223372036854775808", Issue::SourceTime),
@@ -150,7 +153,7 @@ struct Cleanup(std::path::PathBuf);
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        crate::report_fixture_cleanup(std::fs::remove_dir_all(&self.0), module_path!());
     }
 }
 

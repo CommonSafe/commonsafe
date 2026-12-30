@@ -9,7 +9,7 @@ use std::{
 struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        crate::report_fixture_cleanup(std::fs::remove_dir_all(&self.0), module_path!());
     }
 }
 
@@ -61,37 +61,54 @@ impl Fixture {
     }
 
     fn bindings(&self) -> [LiveBinding<'_>; 3] {
-        std::array::from_fn(|index| LiveBinding {
-            editor: &self.editors[index],
-            session: self.editors[index].session(),
-            group: self.groups[index],
+        let [first, second, third] = self.editors.each_ref();
+        let [first_group, second_group, third_group] = self.groups;
+        [
+            (first, first_group),
+            (second, second_group),
+            (third, third_group),
+        ]
+        .map(|(editor, group)| LiveBinding {
+            editor,
+            session: editor.session(),
+            group,
         })
     }
 
-    fn heads(&self) -> [Committed; 3] {
-        self.editors
-            .each_ref()
-            .map(|editor| editor.workspace.load().unwrap())
+    fn heads(&self) -> std::io::Result<[Committed; 3]> {
+        let [first, second, third] = self.editors.each_ref();
+        let load = |editor: &CreatedVault| {
+            editor
+                .workspace
+                .load()
+                .fixture("Read synthetic fixture head")
+        };
+        Ok([load(first)?, load(second)?, load(third)?])
     }
 
-    fn earlier_draft(&self, heads: &[Committed; 3]) -> Vec<u8> {
-        self.editors[0]
+    fn earlier_draft(&self, heads: &[Committed; 3]) -> std::io::Result<Vec<u8>> {
+        let (draft, _) = self.editors[0]
             .workspace
             .read_current_recovery(&heads[0])
-            .unwrap()
-            .0
-            .bytes
+            .fixture("Read earlier synthetic draft")?;
+        Ok(draft.bytes)
     }
 
-    fn verify(&self, heads: [Committed; 3], earlier: Vec<u8>, reports: Vec<(usize, u32)>) {
+    fn verify(
+        &self,
+        heads: [Committed; 3],
+        earlier: Vec<u8>,
+        reports: Vec<(usize, u32)>,
+    ) -> std::io::Result<()> {
         assert_eq!(reports, [(0, 1), (1, 2)]);
-        assert_eq!(self.heads(), heads);
-        assert_eq!(self.earlier_draft(&heads), earlier);
-        for index in [1, 2] {
-            assert!(self.editors[index]
-                .workspace
-                .recovery_slot_empty(&heads[index]));
+        assert_eq!(self.heads()?, heads);
+        assert_eq!(self.earlier_draft(&heads)?, earlier);
+        let [_, second, third] = self.editors.each_ref();
+        let [_, second_head, third_head] = &heads;
+        for (editor, head) in [(second, second_head), (third, third_head)] {
+            assert!(editor.workspace.recovery_slot_empty(head));
         }
+        Ok(())
     }
 }
 
@@ -102,12 +119,15 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
 ) -> std::io::Result<()> {
     for dirty in [0, 1] {
         let fixture = Fixture::new()?;
-        let heads = fixture.heads();
+        let heads = fixture.heads()?;
         let bindings = fixture.bindings();
         let mut batch = Batch::open(&bindings, 1).fixture("Open route fixture batch")?;
         let mut reports = Vec::new();
-        let mut earlier = Vec::new();
-        let handle = bindings[dirty].session;
+        let mut earlier = None;
+        let handle = bindings
+            .get(dirty)
+            .fixture("Find synthetic fixture binding")?
+            .session;
         let revision = with_session_result(handle, |live| live.app_owned_revision);
         let result = batch.stage(
             &bindings,
@@ -116,7 +136,7 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
             |index, status| {
                 reports.push((index, status));
                 if (index, status) == (0, 1) {
-                    earlier = fixture.earlier_draft(&heads);
+                    earlier = Some(fixture.earlier_draft(&heads));
                     assert_eq!(crate::created_model::add(handle, "Fictional dirty edit"), 0);
                     assert_eq!(
                         with_session_result(handle, |live| live.app_owned_revision),
@@ -127,7 +147,11 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
             |_| {},
         );
         assert!(result.is_none());
-        fixture.verify(heads, earlier, reports);
+        fixture.verify(
+            heads,
+            earlier.fixture("Capture earlier synthetic draft")??,
+            reports,
+        )?;
     }
     Ok(())
 }
@@ -136,7 +160,7 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
 fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() -> std::io::Result<()>
 {
     let fixture = Fixture::new()?;
-    let heads = fixture.heads();
+    let heads = fixture.heads()?;
     let bindings = fixture.bindings();
     let source_handle = bindings[0].session;
     let source = Arc::clone(
@@ -149,7 +173,7 @@ fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() -
     );
     let mut batch = Batch::open(&bindings, 1).fixture("Open route fixture batch")?;
     let mut reports = Vec::new();
-    let mut earlier = Vec::new();
+    let mut earlier = None;
     std::thread::scope(|threads| {
         let result = batch.stage(
             &bindings,
@@ -158,7 +182,7 @@ fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() -
             |index, status| {
                 reports.push((index, status));
                 if (index, status) == (0, 1) {
-                    earlier = fixture.earlier_draft(&heads);
+                    earlier = Some(fixture.earlier_draft(&heads));
                 }
             },
             |index| {
@@ -174,6 +198,10 @@ fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() -
         );
         assert!(result.is_none());
     });
-    fixture.verify(heads, earlier, reports);
+    fixture.verify(
+        heads,
+        earlier.fixture("Capture earlier synthetic draft")??,
+        reports,
+    )?;
     Ok(())
 }

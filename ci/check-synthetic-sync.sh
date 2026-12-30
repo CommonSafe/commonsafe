@@ -21,6 +21,7 @@ rustup run 1.100.0 cargo build --locked --offline --lib --features synthetic-edi
         apple/App/CreatedVaultImportPanel.swift \
         apple/App/CreatedVaultMergePanel.swift
     cat apple/Tests/SyntheticSyncHeadless.swift \
+        apple/Tests/SyntheticSyncLifecycleHeadless.swift \
         apple/Tests/CreatedVaultHeadless.swift \
         apple/Tests/CreatedEmailHeadless.swift \
         apple/Tests/CreatedOrganizationHeadless.swift \

@@ -4,7 +4,7 @@
 
 use crate::{valid_edit_value, with_session_result, BytesVisitor, EntryField};
 use keepass::db::{fields, Entry, EntryId, Value};
-use std::{collections::HashMap, ffi::c_void};
+use std::{cell::Cell, collections::HashMap, ffi::c_void};
 use uuid::Uuid;
 use zeroize::Zeroize;
 
@@ -240,6 +240,65 @@ fn edit_needed<'a>(entry: &'a Entry, edits: &[Edit<'a>]) -> Option<bool> {
     Some(plan != original)
 }
 
+type FieldSlot = Cell<Option<Value<String>>>;
+
+// Each exact name touched by the batch has one slot. An empty slot represents
+// an absent field before, between, or after the edits.
+fn edit_slots<'a>(edits: &[Edit<'a>]) -> HashMap<&'a str, FieldSlot> {
+    let mut slots = HashMap::new();
+    for edit in edits {
+        match *edit {
+            Edit::Insert(name, ..) | Edit::Replace(name, ..) | Edit::Delete(name) => {
+                slots.entry(name).or_default();
+            }
+            Edit::Rename(old, new) => {
+                slots.entry(old).or_default();
+                slots.entry(new).or_default();
+            }
+        }
+    }
+    slots
+}
+
+enum SlotEdit<'a> {
+    Set(&'a FieldSlot, &'a str, bool),
+    Rename(&'a FieldSlot, &'a FieldSlot),
+    Delete(&'a FieldSlot),
+}
+
+impl<'a> SlotEdit<'a> {
+    fn bind(edit: &Edit<'a>, slots: &'a HashMap<&str, FieldSlot>) -> Option<Self> {
+        Some(match *edit {
+            Edit::Insert(name, value, protect) | Edit::Replace(name, value, protect) => {
+                Self::Set(slots.get(name)?, value, protect)
+            }
+            Edit::Rename(old, new) => Self::Rename(slots.get(old)?, slots.get(new)?),
+            Edit::Delete(name) => Self::Delete(slots.get(name)?),
+        })
+    }
+
+    fn commit(self) {
+        let displaced = match self {
+            Self::Set(slot, value, protect) => {
+                let value = if protect {
+                    Value::protected(value.to_owned())
+                } else {
+                    Value::unprotected(value.to_owned())
+                };
+                slot.replace(Some(value))
+            }
+            Self::Rename(source, destination) => {
+                let value = source.take();
+                destination.replace(value)
+            }
+            Self::Delete(slot) => slot.take(),
+        };
+        if let Some(Value::Unprotected(mut value)) = displaced {
+            value.zeroize();
+        }
+    }
+}
+
 /// # Safety
 /// The non-null ID spans 16 initialized bytes. Non-null changes must be a properly
 /// aligned array of initialized CustomEdit records in one allocation. Those
@@ -276,25 +335,25 @@ pub(crate) unsafe fn apply(
         if !edit_needed(&entry, &edits)? {
             return Some(());
         }
+        let slots = edit_slots(&edits);
+        let plan = edits
+            .iter()
+            .map(|edit| SlotEdit::bind(edit, &slots))
+            .collect::<Option<Vec<_>>>()?;
         let mut entry = super::history::checkpoint_for_edit(vault, id)?;
-        for edit in edits {
-            let displaced = match edit {
-                Edit::Insert(name, value, protect) | Edit::Replace(name, value, protect) => {
-                    let value = if protect {
-                        Value::protected(value.to_owned())
-                    } else {
-                        Value::unprotected(value.to_owned())
-                    };
-                    entry.fields.insert(name.to_owned(), value)
-                }
-                Edit::Rename(old, new) => {
-                    let value = entry.fields.remove(old).expect("validated rename source");
-                    entry.fields.insert(new.to_owned(), value)
-                }
-                Edit::Delete(name) => entry.fields.remove(name),
-            };
-            if let Some(Value::Unprotected(mut value)) = displaced {
-                value.zeroize();
+
+        // The checkpoint snapshots the original fields. Under the same session
+        // lock, move touched values into the slots the plan already references.
+        // The validated edit order determines each move and displacement.
+        for (name, slot) in &slots {
+            slot.set(entry.fields.remove(*name));
+        }
+        for edit in plan {
+            edit.commit();
+        }
+        for (name, slot) in slots {
+            if let Some(value) = slot.into_inner() {
+                entry.fields.insert(name.to_owned(), value);
             }
         }
         Some(())
@@ -333,9 +392,99 @@ mod tests {
         *output = Some(String::from_utf8_lossy(value).into_owned());
     }
 
+    #[test]
+    fn custom_batches_checkpoint_only_complete_changes() -> std::io::Result<()> {
+        struct FixtureSession(u64);
+        impl Drop for FixtureSession {
+            fn drop(&mut self) {
+                crate::commonsafe_lock(self.0);
+            }
+        }
+
+        let mut vault = super::super::create("Synthetic custom batch")?;
+        let id = {
+            let mut root = vault.db.root_mut();
+            let mut entry = root.add_entry();
+            entry.set_unprotected(fields::TITLE, "Fixture title");
+            entry.set_protected("Reference", "fixture original");
+            entry.id()
+        };
+        let key = id.uuid().into_bytes();
+        let session = FixtureSession(
+            crate::register_session(vault)
+                .ok_or_else(|| std::io::Error::other("Register synthetic custom batch fixture"))?,
+        );
+        let commit = |edits: &[CustomEdit]| {
+            // SAFETY: The UUID and initialized descriptors remain readable for the call.
+            // The descriptors point to static fictional strings.
+            unsafe { apply(session.0, key.as_ptr(), edits.as_ptr(), edits.len()) }
+        };
+        let current_revision =
+            || crate::with_session_result(session.0, |vault| vault.app_owned_revision);
+        let before = current_revision()
+            .ok_or_else(|| std::io::Error::other("Read original custom batch revision"))?;
+
+        assert_eq!(
+            commit(&[
+                operation(3, 0, "Reference", "Working"),
+                operation(3, 0, "Working", "Reference"),
+            ]),
+            0
+        );
+        assert_eq!(current_revision(), Some(before));
+        assert_eq!(
+            commit(&[
+                operation(3, 0, "Reference", "Working"),
+                operation(1, 0, "working", "fixture duplicate"),
+            ]),
+            1
+        );
+        assert_eq!(current_revision(), Some(before));
+        assert!(crate::with_session_result(session.0, |vault| {
+            let entry = vault.live_entry(id)?;
+            assert_eq!(entry.get("Reference"), Some("fixture original"));
+            assert_eq!(entry.get("Working"), None);
+            assert!(entry.historical(0).is_none());
+            Some(())
+        })
+        .is_some());
+
+        assert_eq!(
+            commit(&[
+                operation(3, 0, "Reference", "Working"),
+                operation(2, 0, "Working", "fixture intermediate"),
+                operation(3, 0, "Working", "Final"),
+                operation(2, 1, "Final", "fixture replacement"),
+                operation(1, 0, "Reference", "fixture fresh"),
+                operation(3, 0, "Final", "final"),
+                operation(3, 0, "final", "final"),
+            ]),
+            0
+        );
+        assert_eq!(current_revision(), before.checked_add(1));
+        assert!(crate::with_session_result(session.0, |vault| {
+            let entry = vault.live_entry(id)?;
+            assert_eq!(entry.get_title(), Some("Fixture title"));
+            assert_eq!(entry.get("Reference"), Some("fixture fresh"));
+            assert!(!entry.fields.get("Reference")?.is_protected());
+            assert_eq!(entry.get("Working"), None);
+            assert_eq!(entry.get("Final"), None);
+            assert_eq!(entry.get("final"), Some("fixture replacement"));
+            assert!(entry.fields.get("final")?.is_protected());
+            let previous = entry.historical(0)?;
+            assert_eq!(previous.get("Reference"), Some("fixture original"));
+            assert!(previous.fields.get("Reference")?.is_protected());
+            assert_eq!(previous.get("final"), None);
+            assert!(entry.historical(1).is_none());
+            Some(())
+        })
+        .is_some());
+        Ok(())
+    }
+
     #[cfg(feature = "windows-created-draft")]
     #[test]
-    fn draft_passkey_fields_never_visit_generic_callbacks() {
+    fn draft_passkey_fields_never_visit_generic_callbacks() -> std::io::Result<()> {
         use crate::created_draft::*;
         let password = b"Fictional passkey draft test";
         // SAFETY: The test password is a static slice borrowed only for creation.
@@ -352,7 +501,7 @@ mod tests {
             entry.set_unprotected("Ordinary field", "test control");
             Some(entry.id().uuid().into_bytes())
         })
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("Read synthetic draft fixture entry"))?;
         let mut seen: Vec<(String, u32)> = Vec::new();
         assert_eq!(
             // SAFETY: The editor and UUID are live; collect_name receives exclusive vector storage.
@@ -389,17 +538,23 @@ mod tests {
             unsafe { commonsafe_draft_custom_apply(&editor, id.as_ptr(), &edit, 1) },
             1
         );
+        Ok(())
     }
 
     #[test]
-    fn custom_batches_validate_limits_before_emitting_or_mutating() {
-        let vault = super::super::create("Synthetic custom limits").unwrap();
-        let handle = crate::register_session(vault).unwrap();
+    fn custom_batches_validate_limits_before_emitting_or_mutating() -> std::io::Result<()> {
+        let vault = super::super::create("Synthetic custom limits")?;
+        let handle = crate::register_session(vault)
+            .ok_or_else(|| std::io::Error::other("Register synthetic custom-field fixture"))?;
         assert_eq!(super::super::add(handle, "Synthetic selected entry"), 0);
-        let id = crate::with_session_result(handle, |vault| {
+        let Some(id) = crate::with_session_result(handle, |vault| {
             Some(vault.db.iter_all_entries().next()?.id())
-        })
-        .unwrap();
+        }) else {
+            crate::commonsafe_lock(handle);
+            return Err(std::io::Error::other(
+                "Read synthetic custom-field fixture entry",
+            ));
+        };
         let key = id.uuid().into_bytes();
         let commit = |edits: &[CustomEdit]| {
             // SAFETY: Test edits point into their still-live fixture strings. The copied UUID
@@ -434,7 +589,10 @@ mod tests {
             0
         );
         assert_eq!(listed.len(), MAX_FIELDS);
-        assert_eq!(listed[1], ("Field 01".into(), 0));
+        assert_eq!(
+            listed.get(1).map(|(name, state)| (name.as_str(), *state)),
+            Some(("Field 01", 0))
+        );
 
         // Simulate an authored file that predates this metadata budget. The
         // visitor must reject the complete list rather than stream a partial one.
@@ -457,11 +615,13 @@ mod tests {
         );
         assert!(listed.is_empty());
         crate::commonsafe_lock(handle);
+        Ok(())
     }
 
     #[cfg(feature = "windows-created-draft")]
     #[test]
-    fn draft_custom_crud_roundtrips_with_untouched_rich_data() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn draft_custom_crud_roundtrips_with_untouched_rich_data() -> std::io::Result<()> {
         use crate::created_draft::*;
         use keepass::db::{GroupId, Times};
         let password = b"Synthetic app-owned customs";
@@ -489,7 +649,7 @@ mod tests {
                 .add_entry(past);
             Some(entry.id())
         })
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("Seed draft custom fixture entry"))?;
         let key = id.uuid().into_bytes();
         let commit = |editor: &DraftEditor, edits: &[CustomEdit]| {
             // SAFETY: This call borrows the editor, copied UUID and an aligned slice. Every span
@@ -657,7 +817,7 @@ mod tests {
             assert_eq!(entry.parent().id(), expected_group);
             assert_eq!(entry.parent().tags, ["keep-tag"]);
             assert_eq!(entry.get(fields::NOTES), Some("retain\nnotes"));
-            assert!(entry.fields[fields::NOTES].is_protected());
+            assert!(entry.fields.get(fields::NOTES)?.is_protected());
             assert_eq!(entry.times.expires, Some(true));
             assert_eq!(entry.times.expiry, Times::epoch());
             assert_eq!(entry.history.as_ref()?.get_entries().len(), 3);
@@ -665,7 +825,7 @@ mod tests {
                 entry.historical(0)?.get("Email"),
                 Some("synthetic@example.invalid")
             );
-            assert!(entry.historical(0)?.fields[unicode].is_protected());
+            assert!(entry.historical(0)?.fields.get(unicode)?.is_protected());
             assert_eq!(entry.historical(1)?.get("Empty"), None);
             Some(())
         })
@@ -696,5 +856,6 @@ mod tests {
         })
         .is_some());
         assert_eq!(fetch(&older, &key, "Remove"), (0, Some("before".into())));
+        Ok(())
     }
 }

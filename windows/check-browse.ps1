@@ -32,8 +32,8 @@ function Find-Control($parent, $property, $value) {
     $condition = [Windows.Automation.PropertyCondition]::new($property, $value)
     $parent.FindFirst($scope, $condition)
 }
-function ById($parent, $id) { Find-Control $parent ([Windows.Automation.AutomationElement]::AutomationIdProperty) ([string]$id) }
-function ByName($parent, $name) { Find-Control $parent ([Windows.Automation.AutomationElement]::NameProperty) $name }
+function ById($parent, $id) { Find-Control -parent $parent -property ([Windows.Automation.AutomationElement]::AutomationIdProperty) -value ([string]$id) }
+function ByName($parent, $name) { Find-Control -parent $parent -property ([Windows.Automation.AutomationElement]::NameProperty) -value $name }
 function Await-State($check, $message) {
     $until = [datetime]::UtcNow.AddSeconds(10)
     do {
@@ -47,7 +47,7 @@ function Set-Edit($control,$text) {
     if (!$control.Current.NativeWindowHandle) { throw 'Missing native edit handle' }
     [void][BrowseFocus]::SendMessage($control.Current.NativeWindowHandle, 12, 0, $text)
 }
-function Command($dialog,$id) {
+function Invoke-DialogCommand($dialog,$id) {
     [void][BrowseFocus]::PostMessage($dialog.Current.NativeWindowHandle, 0x111, $id, 0)
 }
 function Control-Text($control) { [BrowseFocus]::Text($control.Current.NativeWindowHandle) }
@@ -163,29 +163,29 @@ try {
         [void][BrowseFocus]::PostMessage($main.Current.NativeWindowHandle, 0x111, 1002, $open.Current.NativeWindowHandle)
         Write-Output "Testing $attempt"
         $picker = Await-State { ByName $main 'Open' } 'File picker missing'
-        $edit = Await-State { Find-Control $picker ([Windows.Automation.AutomationElement]::ClassNameProperty) 'Edit' } 'Filename edit missing'
+        $edit = Await-State { Find-Control -parent $picker -property ([Windows.Automation.AutomationElement]::ClassNameProperty) -value 'Edit' } 'Filename edit missing'
         Set-Edit $edit $file
-        Command $picker 1
+        Invoke-DialogCommand $picker 1
         $dialog = Await-State { ByName $main 'Unlock vault' } 'Password dialog missing'
         $pw = Await-State { ById $dialog 1003 } 'Password field missing'
         if (![BrowseFocus]::Query($pw.Current.NativeWindowHandle,0xD2,0,0).ToInt64()) { throw 'Password masking is off' }
-        if ($attempt -eq 'cancel') { Command $dialog 2; continue }
+        if ($attempt -eq 'cancel') { Invoke-DialogCommand $dialog 2; continue }
         if ($attempt -eq 'wrong') {
             Set-Edit $pw 'incorrect'
-            Command $dialog 1
+            Invoke-DialogCommand $dialog 1
             [void](Await-State { ByName $main 'Unlock failed. Check the vault file and master password.' } 'Missing failure feedback')
             continue
         }
         Set-Edit $pw 'commonsafe-test'
         & $probe $pw.Current.NativeWindowHandle
         if ($LASTEXITCODE) { throw 'Native UI Automation password check failed' }
-        Command $dialog 1
+        Invoke-DialogCommand $dialog 1
     }
     $search = Await-State { $s = ById $main 1005; if ($s.Current.IsEnabled) { $s } } 'Search did not receive focus'
     $tree = ById $main 1006
     function Count-Rows { [BrowseFocus]::Query($tree.Current.NativeWindowHandle,0x1105,0,0).ToInt64() }
     if ($Duplicates) {
-        Check-DuplicateEntries $main $search $tree
+        Check-DuplicateEntries -main $main -search $search -tree $tree
         if ((Get-FileHash $file).Hash -ne $hash) { throw 'Duplicate fixture changed' }
         'PASS: duplicate fixture SHA-256 unchanged'
         return

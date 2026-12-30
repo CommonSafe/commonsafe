@@ -36,8 +36,14 @@ def main():
         cwd=ROOT,
         capture_output=True,
         text=True,
+        check=False,
     )
-    paths = dict(line.split("=", 1) for line in run.stdout.splitlines())
+    try:
+        paths = dict(line.split("=", 1) for line in run.stdout.splitlines())
+    except ValueError:
+        if run.returncode:
+            raise SystemExit(run.stderr) from None
+        raise
     try:
         if run.returncode:
             raise SystemExit(run.stderr)

@@ -37,7 +37,8 @@ for group, title, username, secret, notes, code in [
     assert len(old.entries) == 1 and len(new.entries) == 2
     [old_entry] = old.tree.xpath("Root/Group/Entry")
     [retained] = new.tree.xpath("Root/Group/Entry")
-    clean = lambda element: etree.tostring(element, method="c14n")
+    def clean(element):
+        return etree.tostring(element, method="c14n")
     assert clean(old_entry) == clean(retained)
     [entry] = new.tree.xpath("Root/Group/Group[Name=$name]/Entry", name=group)
     assert field(entry, "Title") == (title, False)

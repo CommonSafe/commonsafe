@@ -16,15 +16,61 @@ const PREFIX: &str = "otpauth-migration://offline?data=";
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Error {
     Wire,
+    WireCause(WireCause),
     Limit,
     Unsupported,
+    UnsupportedOtp(crate::totp::OtpError),
     ConflictingBatch,
     DuplicateRecord,
     Incomplete,
     Destination,
+    DestinationIo(std::io::ErrorKind),
+    DestinationVault(crate::redacted_vault_error::VaultFailureCategory),
     Review,
     Cancelled,
     Storage,
+    StorageIo(std::io::ErrorKind),
+}
+
+/// Intentionally payload-free wire diagnostics: never retain bytes, offsets, or decoded values.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WireCause {
+    EncodingLength,
+    EncodingSymbol,
+    EncodingTrailing,
+    EncodingPadding,
+    IntegerRange,
+    TextEncoding,
+}
+
+impl From<data_encoding::DecodeError> for Error {
+    fn from(error: data_encoding::DecodeError) -> Self {
+        use data_encoding::DecodeKind;
+        Self::WireCause(match error.kind {
+            DecodeKind::Length => WireCause::EncodingLength,
+            DecodeKind::Symbol => WireCause::EncodingSymbol,
+            DecodeKind::Trailing => WireCause::EncodingTrailing,
+            DecodeKind::Padding => WireCause::EncodingPadding,
+        })
+    }
+}
+
+impl From<data_encoding::DecodePartial> for Error {
+    fn from(error: data_encoding::DecodePartial) -> Self {
+        error.error.into()
+    }
+}
+
+impl From<std::num::TryFromIntError> for Error {
+    fn from(_: std::num::TryFromIntError) -> Self {
+        Self::WireCause(WireCause::IntegerRange)
+    }
+}
+
+impl From<std::str::Utf8Error> for Error {
+    fn from(_: std::str::Utf8Error) -> Self {
+        Self::WireCause(WireCause::TextEncoding)
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -56,7 +102,7 @@ impl Batch {
         if self.identity.is_some_and(|old| old != identity) {
             return Err(Error::ConflictingBatch);
         }
-        if let Some(old) = &self.parts[part.index] {
+        if let Some(old) = self.parts.get(part.index).ok_or(Error::Wire)? {
             return if *old == part.records {
                 Ok(())
             } else {
@@ -64,21 +110,31 @@ impl Batch {
             };
         }
         let prior = self.parts.iter().flatten().flatten();
-        if prior.clone().count() + part.records.len() > MAX_RECORDS {
+        let total = prior
+            .clone()
+            .count()
+            .checked_add(part.records.len())
+            .ok_or(Error::Limit)?;
+        if total > MAX_RECORDS {
             return Err(Error::Limit);
         }
         for (index, record) in part.records.iter().enumerate() {
-            if part.records[..index].contains(record) || prior.clone().any(|old| old == record) {
+            let earlier = part.records.get(..index).ok_or(Error::Wire)?;
+            if earlier.contains(record) || prior.clone().any(|old| old == record) {
                 return Err(Error::DuplicateRecord);
             }
         }
+        let slot = self.parts.get_mut(part.index).ok_or(Error::Wire)?;
         self.identity = Some(identity);
-        self.parts[part.index] = Some(part.records);
+        *slot = Some(part.records);
         Ok(())
     }
 
     pub(super) fn progress(&self) -> (u32, u32) {
-        let count = self.identity.map_or(0, |(_, count)| count as u32);
+        let count = self
+            .identity
+            .and_then(|(_, count)| u32::try_from(count).ok())
+            .unwrap_or_default();
         let mask = self
             .parts
             .iter()
@@ -91,10 +147,11 @@ impl Batch {
 
     pub(super) fn complete(&self) -> Result<Vec<&Record>, Error> {
         let (_, count) = self.identity.ok_or(Error::Incomplete)?;
-        if self.parts[..count].iter().any(Option::is_none) {
+        let parts = self.parts.get(..count).ok_or(Error::Incomplete)?;
+        if parts.iter().any(Option::is_none) {
             return Err(Error::Incomplete);
         }
-        Ok(self.parts[..count].iter().flatten().flatten().collect())
+        Ok(parts.iter().flatten().flatten().collect())
     }
 }
 
@@ -110,7 +167,8 @@ fn decode(uri: &str) -> Result<Part, Error> {
         || text.match_indices('%').any(|(offset, _)| {
             !text
                 .as_bytes()
-                .get(offset + 1..offset + 3)
+                .get(offset..)
+                .and_then(|suffix| suffix.get(1..3))
                 .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
         })
     {
@@ -118,15 +176,15 @@ fn decode(uri: &str) -> Result<Part, Error> {
     }
     let mut base64 = Zeroizing::new(Vec::with_capacity(text.len()));
     base64.extend(percent_decode_str(text));
-    let capacity = BASE64.decode_len(base64.len()).map_err(|_| Error::Wire)?;
+    let capacity = BASE64.decode_len(base64.len()).map_err(Error::from)?;
     if capacity > MAX_PROTOBUF {
         return Err(Error::Limit);
     }
     let mut bytes = Zeroizing::new(vec![0; capacity]);
     let used = BASE64
         .decode_mut(&base64, &mut bytes)
-        .map_err(|_| Error::Wire)?;
-    part(&bytes[..used])
+        .map_err(Error::from)?;
+    part(bytes.get(..used).ok_or(Error::Wire)?)
 }
 
 struct Wire<'a>(&'a [u8]);
@@ -149,7 +207,7 @@ impl<'a> Wire<'a> {
     }
 
     fn bytes(&mut self) -> Result<&'a [u8], Error> {
-        let size = usize::try_from(self.number()?).map_err(|_| Error::Wire)?;
+        let size = usize::try_from(self.number()?).map_err(Error::from)?;
         let (value, tail) = self.0.split_at_checked(size).ok_or(Error::Wire)?;
         self.0 = tail;
         Ok(value)
@@ -186,14 +244,14 @@ fn part(input: &[u8]) -> Result<Part, Error> {
         .and_then(|size| usize::try_from(size).ok())
         .filter(|size| (1..=MAX_PARTS).contains(size))
         .ok_or(Error::Limit)?;
-    let index = usize::try_from(index.unwrap_or_default()).map_err(|_| Error::Wire)?;
+    let index = usize::try_from(index.unwrap_or_default()).map_err(Error::from)?;
+    // Negative protobuf int32 values are sign-extended into the wire varint.
     let raw_id = id.unwrap_or_default();
-    let id = raw_id as i32;
-    if index >= count
-        || (id as i64 as u64 != raw_id)
-        || (count > 1 && id == 0)
-        || records.is_empty()
-    {
+    let signed_id = i64::from_ne_bytes(raw_id.to_ne_bytes());
+    let Ok(id) = i32::try_from(signed_id) else {
+        return Err(Error::Wire);
+    };
+    if index >= count || (count > 1 && id == 0) || records.is_empty() {
         return Err(Error::Wire);
     }
     Ok(Part {
@@ -208,7 +266,7 @@ fn label(bytes: &[u8]) -> Result<&str, Error> {
     if bytes.len() > MAX_LABEL {
         return Err(Error::Limit);
     }
-    let value = std::str::from_utf8(bytes).map_err(|_| Error::Wire)?;
+    let value = std::str::from_utf8(bytes).map_err(Error::from)?;
     if value.chars().any(char::is_control)
         || !crate::valid_edit_value(crate::EntryField::Notes, value)
     {
