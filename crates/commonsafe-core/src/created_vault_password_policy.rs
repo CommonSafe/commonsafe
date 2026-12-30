@@ -128,7 +128,9 @@ impl Policy {
 
 fn unbiased_index(byte: u8, alphabet_len: usize) -> Option<usize> {
     let count = usize::from(byte);
-    (count < 256 - 256 % alphabet_len).then(|| count % alphabet_len)
+    let remainder = 256usize.checked_rem(alphabet_len)?;
+    let limit = 256usize.checked_sub(remainder)?;
+    (count < limit).then_some(count)?.checked_rem(alphabet_len)
 }
 
 /// Generate and apply only to a selected editable synthetic entry's in-memory draft.
@@ -180,7 +182,7 @@ pub unsafe extern "C" fn commonsafe_synthetic_password_policy_apply(
         vault.write_key()?;
         vault.live_entry(entry)?;
         let bytes = policy.generate(|dst| getrandom::fill(dst).ok(), cancelled)?;
-        let password = std::str::from_utf8(&bytes[..length]).ok()?;
+        let password = std::str::from_utf8(bytes.get(..length)?).ok()?;
         if cancelled() {
             return None;
         }
