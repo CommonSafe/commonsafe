@@ -989,8 +989,24 @@ mod tests {
         }
     }
 
+    fn synthetic_test_session(handle: u64) -> std::io::Result<Arc<Session>> {
+        let sessions = match SESSIONS.lock() {
+            Ok(sessions) => sessions,
+            Err(_) => {
+                return Err(std::io::Error::other(
+                    "Synthetic session registry lock poisoned",
+                ))
+            }
+        };
+        sessions
+            .open
+            .get(&handle)
+            .cloned()
+            .ok_or_else(|| std::io::Error::other("Find synthetic test session"))
+    }
+
     #[test]
-    fn lock_stops_a_browse_after_its_in_flight_callback() {
+    fn lock_stops_a_browse_after_its_in_flight_callback() -> std::io::Result<()> {
         let mut handle = 0;
         let key = b"commonsafe-test";
         assert_eq!(
@@ -1007,40 +1023,68 @@ mod tests {
             },
             0
         );
-        let session = Arc::clone(SESSIONS.lock().unwrap().open.get(&handle).unwrap());
-        let (entered, ready) = mpsc::channel();
-        let (resume, paused) = mpsc::channel();
-        let timeout = Duration::from_secs(3);
-        let read = thread::spawn(move || {
-            let mut pending = PendingBrowse {
-                entered,
-                resume: paused,
-                visits: 0,
-            };
-            // SAFETY: A null zero-length query is allowed; pending is a unique live PendingBrowse
-            // and the callback is synchronous.
-            let status = unsafe {
-                commonsafe_visit_entries(
-                    handle,
-                    std::ptr::null(),
-                    0,
-                    std::ptr::from_mut(&mut pending).cast(),
-                    Some(pause_browse),
-                )
-            };
-            (status, pending.visits)
-        });
-        ready.recv_timeout(timeout).unwrap();
-        let close = thread::spawn(move || commonsafe_lock(handle));
-        let deadline = Instant::now() + timeout;
-        while !session.closing.load(Ordering::Acquire) {
-            assert!(Instant::now() < deadline, "lock never began");
-            thread::yield_now();
+        let outcome = (|| -> std::io::Result<()> {
+            let session = synthetic_test_session(handle)?;
+            let (entered, ready) = mpsc::channel();
+            let (resume, paused) = mpsc::channel();
+            let timeout = Duration::from_secs(3);
+            thread::scope(|scope| -> std::io::Result<()> {
+                let resume = resume;
+                let read = scope.spawn(move || {
+                    let mut pending = PendingBrowse {
+                        entered,
+                        resume: paused,
+                        visits: 0,
+                    };
+                    // SAFETY: A null zero-length query is allowed; pending is a unique live PendingBrowse
+                    // and the callback is synchronous.
+                    let status = unsafe {
+                        commonsafe_visit_entries(
+                            handle,
+                            std::ptr::null(),
+                            0,
+                            std::ptr::from_mut(&mut pending).cast(),
+                            Some(pause_browse),
+                        )
+                    };
+                    (status, pending.visits)
+                });
+                ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
+                let close = scope.spawn(move || commonsafe_lock(handle));
+                let deadline = Instant::now() + timeout;
+                while !session.closing.load(Ordering::Acquire) {
+                    assert!(Instant::now() < deadline, "lock never began");
+                    thread::yield_now();
+                }
+                resume.send(()).map_err(std::io::Error::other)?;
+                let read_result = match read.join() {
+                    Ok(result) => result,
+                    Err(_) => {
+                        return Err(std::io::Error::other("Synthetic browse reader panicked"))
+                    }
+                };
+                assert_eq!(read_result, (1, 1));
+                if close.join().is_err() {
+                    return Err(std::io::Error::other(
+                        "Synthetic browse lock worker panicked",
+                    ));
+                }
+                let sessions = match SESSIONS.lock() {
+                    Ok(sessions) => sessions,
+                    Err(_) => {
+                        return Err(std::io::Error::other(
+                            "Synthetic session registry lock poisoned",
+                        ))
+                    }
+                };
+                assert!(!sessions.open.contains_key(&handle));
+                Ok(())
+            })
+        })();
+        if outcome.is_err() {
+            commonsafe_lock(handle);
         }
-        resume.send(()).unwrap();
-        assert_eq!(read.join().unwrap(), (1, 1));
-        close.join().unwrap();
-        assert!(!SESSIONS.lock().unwrap().open.contains_key(&handle));
+        outcome
     }
 
     #[test]
@@ -1138,7 +1182,7 @@ mod tests {
     }
 
     #[test]
-    fn lock_discards_in_flight_details_and_reveal_results() {
+    fn lock_discards_in_flight_details_and_reveal_results() -> std::io::Result<()> {
         extern "C" fn pause_reveal(context: *mut c_void, _: *const u8, _: usize) {
             pause_code(context, std::ptr::null(), 0, 0);
         }
@@ -1153,42 +1197,85 @@ mod tests {
         }
 
         for reveal in [false, true] {
-            let vault = Vault::open(DUPLICATES_FIXTURE, "commonsafe-test").unwrap();
-            let id = *vault.entries().next().unwrap().0.uuid().as_bytes();
-            let handle = register_session(vault).unwrap();
-            let session = Arc::clone(SESSIONS.lock().unwrap().open.get(&handle).unwrap());
-            let (entered, ready) = mpsc::channel();
-            let (resume, paused) = mpsc::channel();
-            let worker = thread::spawn(move || {
-                let mut pending = PendingCode {
-                    entered,
-                    resume: paused,
-                };
-                let context = (&mut pending as *mut PendingCode).cast();
-                // SAFETY: The UUID is a copied 16-byte array; context points to the worker's live
-                // PendingCode for either synchronous callback.
-                unsafe {
-                    if reveal {
-                        commonsafe_reveal(handle, id.as_ptr(), context, Some(pause_reveal))
-                    } else {
-                        commonsafe_details(handle, id.as_ptr(), context, Some(pause_details))
+            let vault = Vault::open(DUPLICATES_FIXTURE, "commonsafe-test").map_err(|error| {
+                std::io::Error::other(format!("Open synthetic fixture: {error:?}"))
+            })?;
+            let id = *vault
+                .entries()
+                .next()
+                .ok_or_else(|| std::io::Error::other("Find synthetic entry"))?
+                .0
+                .uuid()
+                .as_bytes();
+            let handle = register_session(vault)
+                .ok_or_else(|| std::io::Error::other("Register synthetic test session"))?;
+            let outcome = (|| -> std::io::Result<()> {
+                let session = synthetic_test_session(handle)?;
+                let (entered, ready) = mpsc::channel();
+                let (resume, paused) = mpsc::channel();
+                thread::scope(|scope| -> std::io::Result<()> {
+                    let resume = resume;
+                    let worker = scope.spawn(move || {
+                        let mut pending = PendingCode {
+                            entered,
+                            resume: paused,
+                        };
+                        let context = (&mut pending as *mut PendingCode).cast();
+                        // SAFETY: The UUID is a copied 16-byte array; context points to the worker's live
+                        // PendingCode for either synchronous callback.
+                        unsafe {
+                            if reveal {
+                                commonsafe_reveal(handle, id.as_ptr(), context, Some(pause_reveal))
+                            } else {
+                                commonsafe_details(
+                                    handle,
+                                    id.as_ptr(),
+                                    context,
+                                    Some(pause_details),
+                                )
+                            }
+                        }
+                    });
+                    let timeout = Duration::from_secs(3);
+                    ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
+                    let close = scope.spawn(move || commonsafe_lock(handle));
+                    let deadline = Instant::now() + timeout;
+                    while !session.closing.load(Ordering::Acquire) {
+                        assert!(Instant::now() < deadline, "lock never began");
+                        thread::yield_now();
                     }
-                }
-            });
-            let timeout = Duration::from_secs(3);
-            ready.recv_timeout(timeout).unwrap();
-            let close = thread::spawn(move || commonsafe_lock(handle));
-            let deadline = Instant::now() + timeout;
-            while !session.closing.load(Ordering::Acquire) {
-                assert!(Instant::now() < deadline, "lock never began");
-                thread::yield_now();
+                    assert!(!close.is_finished());
+                    resume.send(()).map_err(std::io::Error::other)?;
+                    let worker_status = match worker.join() {
+                        Ok(status) => status,
+                        Err(_) => {
+                            return Err(std::io::Error::other("Synthetic details worker panicked"))
+                        }
+                    };
+                    assert_eq!(worker_status, 1);
+                    if close.join().is_err() {
+                        return Err(std::io::Error::other(
+                            "Synthetic details lock worker panicked",
+                        ));
+                    }
+                    let state = match session.vault.lock() {
+                        Ok(state) => state,
+                        Err(_) => {
+                            return Err(std::io::Error::other(
+                                "Synthetic session state lock poisoned",
+                            ))
+                        }
+                    };
+                    assert!(state.is_none());
+                    Ok(())
+                })
+            })();
+            if outcome.is_err() {
+                commonsafe_lock(handle);
             }
-            assert!(!close.is_finished());
-            resume.send(()).unwrap();
-            assert_eq!(worker.join().unwrap(), 1);
-            close.join().unwrap();
-            assert!(session.vault.lock().unwrap().is_none());
+            outcome?;
         }
+        Ok(())
     }
 
     #[test]
