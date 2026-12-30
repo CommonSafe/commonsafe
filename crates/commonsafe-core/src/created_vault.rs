@@ -21,6 +21,9 @@ use std::{ffi::c_void, io, ptr};
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 use uuid::Uuid;
 
+#[cfg(any(target_os = "macos", test))]
+use crate::atomic_save::created_store::WorkspaceCleanup;
+
 #[cfg(test)]
 #[path = "created_vault_crash_tests.rs"]
 mod crash_tests;
@@ -76,9 +79,23 @@ pub struct CreatedVault {
 }
 
 impl CreatedVault {
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(test)]
     fn new(password: &str) -> io::Result<Self> {
-        Self::new_with(CreatedStore::new, password)
+        Self::new_with_cleanup(password).0
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn new_with_cleanup(password: &str) -> (io::Result<Self>, WorkspaceCleanup) {
+        let mut cleanup = WorkspaceCleanup::NoFailureReported;
+        let result = Self::new_with(
+            || {
+                let (result, outcome) = CreatedStore::new_with_cleanup();
+                cleanup = outcome;
+                result
+            },
+            password,
+        );
+        (result, cleanup)
     }
 
     fn new_with(
@@ -226,20 +243,46 @@ pub unsafe extern "C" fn commonsafe_created_vault_new(
     password: *const u8,
     size: usize,
 ) -> *mut CreatedVault {
-    if VISITING.get() {
-        return ptr::null_mut();
+    // SAFETY: The caller supplies the password span under the same contract.
+    // The legacy entry point has no diagnostic output.
+    unsafe { commonsafe_created_vault_new_with_cleanup_status(password, size, None) }
+}
+
+/// Create a temporary fixture workspace and optionally return its cleanup status.
+///
+/// # Safety
+/// Password and returned-editor ownership follow [commonsafe_created_vault_new].
+/// A non-null output points to one initialized byte exclusively writable for
+/// this call, disjoint from the password span. It is overwritten on every return.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub unsafe extern "C" fn commonsafe_created_vault_new_with_cleanup_status(
+    password: *const u8,
+    size: usize,
+    cleanup_status: Option<&mut u8>,
+) -> *mut CreatedVault {
+    let outcome = if VISITING.get() {
+        None
+    } else {
+        std::panic::catch_unwind(|| {
+            // SAFETY: The caller supplies the immutable password span; input
+            // rejects null, size out of bounds and invalid UTF-8.
+            let password = unsafe { input(password, size) }?;
+            let (result, cleanup) = CreatedVault::new_with_cleanup(password);
+            let editor = result
+                .ok()
+                .map_or(ptr::null_mut(), |editor| Box::into_raw(Box::new(editor)));
+            Some((editor, cleanup))
+        })
+        .ok()
+        .flatten()
+    };
+    let (editor, cleanup) =
+        outcome.unwrap_or((ptr::null_mut(), WorkspaceCleanup::NoFailureReported));
+    if let Some(output) = cleanup_status {
+        *output = u8::from(cleanup == WorkspaceCleanup::Failed);
     }
-    std::panic::catch_unwind(|| {
-        // SAFETY: The caller supplies the immutable password span; input rejects null, size out
-        // of bounds and invalid UTF-8.
-        let password = unsafe { input(password, size) }?;
-        CreatedVault::new(password)
-            .ok()
-            .map(|editor| Box::into_raw(Box::new(editor)))
-    })
-    .ok()
-    .flatten()
-    .unwrap_or(ptr::null_mut())
+    editor
 }
 
 /// # Safety
@@ -3813,6 +3856,22 @@ mod tests {
         // SAFETY: The 4097-byte temporary array is initialized and readable through the call,
         // deliberately beyond the size limit.
         assert!(unsafe { commonsafe_created_vault_new([b'a'; 4097].as_ptr(), 4097) }.is_null());
+    }
+
+    #[test]
+    fn refused_fixture_creation_clears_previous_cleanup_status() {
+        let mut cleanup_status = 1;
+        // SAFETY: A null password is a supported refusal input. The output is an
+        // exclusive byte valid for the whole synchronous call.
+        let editor = unsafe {
+            commonsafe_created_vault_new_with_cleanup_status(
+                ptr::null(),
+                0,
+                Some(&mut cleanup_status),
+            )
+        };
+        assert!(editor.is_null());
+        assert_eq!(cleanup_status, 0);
     }
 }
 

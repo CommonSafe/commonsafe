@@ -60,12 +60,41 @@ fn location(id: Uuid) -> PathBuf {
     Path::new(ROOT).join(format!("{PREFIX}{id}"))
 }
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WorkspaceCleanup {
+    NoFailureReported,
+    Failed,
+}
+
+/// After a new directory is owned, an initialization error calls for one
+/// cleanup attempt. Keep that result separate from the original error.
+#[cfg(any(target_os = "macos", test))]
+fn finish_initialization<T>(
+    result: io::Result<T>,
+    cleanup: impl FnOnce() -> io::Result<()>,
+) -> (io::Result<T>, WorkspaceCleanup) {
+    let outcome = if result.is_err() && cleanup().is_err() {
+        WorkspaceCleanup::Failed
+    } else {
+        WorkspaceCleanup::NoFailureReported
+    };
+    (result, outcome)
+}
+
 impl CreatedStore {
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(test)]
     pub(crate) fn new() -> io::Result<Self> {
+        Self::new_with_cleanup().0
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn new_with_cleanup() -> (io::Result<Self>, WorkspaceCleanup) {
         let id = Uuid::new_v4();
         let path = location(id);
-        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        if let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(&path) {
+            return (Err(error), WorkspaceCleanup::NoFailureReported);
+        }
         let result = (|| {
             let store = Self::open_directory(id)?;
             store.workspace.create(LOCK)?.sync_all()?;
@@ -73,10 +102,7 @@ impl CreatedStore {
             File::open(ROOT)?.sync_all()?;
             Ok(store)
         })();
-        if result.is_err() {
-            let _ = std::fs::remove_dir_all(&path);
-        }
-        result
+        finish_initialization(result, || std::fs::remove_dir_all(&path))
     }
 
     #[cfg(any(target_os = "macos", test))]
@@ -382,4 +408,44 @@ fn snapshot_name(id: Uuid) -> io::Result<CString> {
     CString::new(format!("created-{id}.kdbx"))
         .ok()
         .ok_or_else(invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_initialization_keeps_primary_error_after_cleanup() -> io::Result<()> {
+        for cleanup in [
+            Ok(()),
+            Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+        ] {
+            let expected = if cleanup.is_err() {
+                WorkspaceCleanup::Failed
+            } else {
+                WorkspaceCleanup::NoFailureReported
+            };
+            let original = io::Error::from_raw_os_error(libc::EIO);
+            let (result, outcome) = finish_initialization(Err::<(), _>(original), || cleanup);
+            assert_eq!(outcome, expected);
+            let primary = result
+                .err()
+                .ok_or_else(|| io::Error::other("Expected primary error"))?;
+            assert_eq!(primary.raw_os_error(), Some(libc::EIO));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn successful_store_initialization_leaves_cleanup_unattempted() -> io::Result<()> {
+        let mut attempted = false;
+        let (result, outcome) = finish_initialization(Ok(17), || {
+            attempted = true;
+            Ok(())
+        });
+        assert_eq!(result?, 17);
+        assert!(!attempted);
+        assert_eq!(outcome, WorkspaceCleanup::NoFailureReported);
+        Ok(())
+    }
 }
