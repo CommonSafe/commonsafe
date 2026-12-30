@@ -625,13 +625,18 @@ static INT_PTR CALLBACK PasswordProc(HWND dialog, UINT message, WPARAM wParam, L
 
 static void OpenVault(HWND dialog, DialogState& state)
 {
-    wchar_t path[32768] = {};
+    constexpr DWORD pathCapacity = 32768;
+    std::unique_ptr<wchar_t[]> path(new (std::nothrow) wchar_t[pathCapacity]{});
+    if (!path) {
+        MessageBoxW(dialog, L"Windows could not open the file picker.", L"Commonsafe", MB_ICONERROR);
+        return;
+    }
     OPENFILENAMEW picker = {};
     picker.lStructSize = sizeof(picker);
     picker.hwndOwner = dialog;
     picker.lpstrFilter = L"KeePass vaults (*.kdbx)\0*.kdbx\0All files\0*.*\0";
-    picker.lpstrFile = path;
-    picker.nMaxFile = ARRAYSIZE(path);
+    picker.lpstrFile = path.get();
+    picker.nMaxFile = pathCapacity;
     picker.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
                    OFN_DONTADDTORECENT | OFN_EXPLORER;
     if (GetOpenFileNameW(&picker)) {
@@ -642,7 +647,7 @@ static void OpenVault(HWND dialog, DialogState& state)
                                              dialog, PasswordProc, reinterpret_cast<LPARAM>(&request));
             state.passwordPrompt = nullptr;
             if (result == IDOK && GetActiveWindow() == dialog) {
-                auto file = std::filesystem::path(path);
+                auto file = std::filesystem::path(path.get());
                 std::thread([work, file = std::move(file)] {
                     try {
                         auto vault = std::make_unique<Vault>();
@@ -2205,7 +2210,7 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
     return FALSE;
 }
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
+int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
 {
     INITCOMMONCONTROLSEX controls{sizeof(INITCOMMONCONTROLSEX), ICC_TREEVIEW_CLASSES};
     if (!InitCommonControlsEx(&controls)) return 1;
