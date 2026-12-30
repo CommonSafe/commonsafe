@@ -58,6 +58,41 @@ fn uri(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn staging_diagnostics_keep_closed_causes_and_cancellation_precedence() {
+    use crate::redacted_vault_error::VaultFailureCategory;
+    use crate::totp::{OtpError, OtpFailureCause};
+    use std::io::{Error as IoError, ErrorKind};
+
+    let destination =
+        Error::destination_io(IoError::new(ErrorKind::NotFound, "fictional raw path"));
+    assert_eq!(destination, Error::DestinationIo(ErrorKind::NotFound));
+    assert!(!format!("{destination:?}").contains("fictional raw path"));
+    assert_eq!(
+        Error::destination_vault(crate::Error::InvalidDatabase, false),
+        Error::DestinationVault(VaultFailureCategory::InvalidDatabase)
+    );
+    assert_eq!(
+        Error::destination_vault(crate::Error::InvalidDatabase, true),
+        Error::Cancelled
+    );
+    let storage = Error::storage_io(
+        IoError::new(ErrorKind::PermissionDenied, "fictional raw path"),
+        false,
+    );
+    assert_eq!(storage, Error::StorageIo(ErrorKind::PermissionDenied));
+    assert!(!format!("{storage:?}").contains("fictional raw path"));
+    assert_eq!(
+        Error::storage_io(IoError::other("fictional raw detail"), true),
+        Error::Cancelled
+    );
+    let unsupported = OtpError::Invalid(OtpFailureCause::ProvisioningEncoding);
+    assert_eq!(
+        Error::UnsupportedOtp(unsupported),
+        Error::UnsupportedOtp(OtpError::Invalid(OtpFailureCause::ProvisioningEncoding))
+    );
+}
+
+#[test]
 fn wire_diagnostics_retain_only_closed_cause_categories() -> std::io::Result<()> {
     use data_encoding::{DecodeError, DecodeKind, DecodePartial};
     for (kind, cause) in [
@@ -460,7 +495,7 @@ fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries(
     assert!(matches!(second.access, Access::Viewing(current) if current == handle));
     assert_eq!(
         complete(&editor, group)?.stage(&editor, &APPROVED, true, || false, || {}),
-        Err(Error::Storage)
+        Err(Error::StorageIo(std::io::ErrorKind::AlreadyExists))
     );
     assert!(
         editor

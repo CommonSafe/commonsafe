@@ -19,13 +19,17 @@ pub(super) enum Error {
     WireCause(WireCause),
     Limit,
     Unsupported,
+    UnsupportedOtp(crate::totp::OtpError),
     ConflictingBatch,
     DuplicateRecord,
     Incomplete,
     Destination,
+    DestinationIo(std::io::ErrorKind),
+    DestinationVault(crate::redacted_vault_error::VaultFailureCategory),
     Review,
     Cancelled,
     Storage,
+    StorageIo(std::io::ErrorKind),
 }
 
 /// Intentionally payload-free wire diagnostics: never retain bytes, offsets, or decoded values.
