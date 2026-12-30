@@ -67,10 +67,11 @@ fn interrupt_created_vault_helper() -> io::Result<()> {
     assert_eq!(editor.add("New candidate"), 0);
     editor.save_checked(|checkpoint| {
         if checkpoint == step {
-            // SAFETY: The synthetic interrupted-write subprocess signals only itself at the
-            // test checkpoint. PID and signal are plain values with no user pointer
-            // arguments.
-            assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
+            // SAFETY: getpid takes no arguments and returns this synthetic subprocess's PID.
+            let pid = unsafe { libc::getpid() };
+            // SAFETY: The target is only this synthetic subprocess; the same existing test signal
+            // is valid and no user pointer is passed.
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
             loop {
                 thread::park();
             }
