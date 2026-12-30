@@ -44,6 +44,54 @@ final class CreatedVaultMobileSmoke: XCTestCase {
     }
 
     @MainActor
+    func testOrdinaryNotesSurviveTwoRestarts() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let label = "Notes only \(UUID().uuidString.prefix(8))"
+        let password = "Sandbox-only 42!"
+        let original = "Fictional first note\nSecond line"
+        let revised = "Fictional revised note\nAnother line"
+
+        app.launch()
+        press(app.buttons["Open test vault library"], in: app)
+        enter(password, in: app.secureTextFields["createdVaultPassword"], app: app)
+        enter(label, in: app.textFields["createdVaultName"], app: app)
+        enter(password, in: app.secureTextFields["createdVaultConfirmation"], app: app)
+        press(app.buttons["Create empty vault"], in: app)
+        for title in ["Fictional notes entry", "Untouched fictional entry"] {
+            enter(title, in: app.textFields["createdVaultNewTitle"], app: app)
+            press(app.buttons["Add entry"], in: app)
+        }
+        press(app.buttons["Fictional notes entry"], in: app)
+        applyNotes(original, in: app)
+        save(in: app)
+
+        app.terminate()
+        app.launch()
+        open(label, passwordText: password, in: app)
+        press(app.buttons["Fictional notes entry"], in: app)
+        assertNotes(original, in: app)
+        applyNotes(revised, in: app)
+        save(in: app)
+
+        app.terminate()
+        app.launch()
+        open(label, passwordText: password, in: app)
+        press(app.buttons["Fictional notes entry"], in: app)
+        assertNotes(revised, in: app)
+        press(app.buttons["Untouched fictional entry"], in: app)
+        XCTAssertFalse(app.staticTexts["createdVaultNotesValue"].exists)
+    }
+
+    @MainActor
+    private func applyNotes(_ text: String, in app: XCUIApplication) {
+        chooseField("Notes", in: app)
+        enter(text, in: app.descendants(matching: .any)["createdVaultNotesInput"].firstMatch, app: app)
+        press(app.buttons["Apply edit"], in: app)
+        assertNotes(text, in: app)
+    }
+
+    @MainActor
     func testNotesAndTwoFactorAfterRestart() {
         continueAfterFailure = false
         let app = XCUIApplication()
