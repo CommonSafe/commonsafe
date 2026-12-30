@@ -903,7 +903,13 @@ pub extern "C" fn commonsafe_lock(handle: u64) {
 
 // Test-only cleanup: a missing fixture is already removed; report other failures
 // without disclosing temporary paths or fixture contents and without panicking in Drop.
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        all(target_os = "macos", feature = "synthetic-editor"),
+        all(target_os = "ios", feature = "mobile-created-vault")
+    )
+))]
 pub(crate) fn report_fixture_cleanup(result: std::io::Result<()>, fixture: &str) {
     if let Err(error) = result {
         if error.kind() != std::io::ErrorKind::NotFound {
