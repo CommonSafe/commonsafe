@@ -25,10 +25,10 @@ fn pending() -> Pending {
 
 struct Scratch(Workspace, PathBuf);
 impl Scratch {
-    fn create() -> Self {
-        let workspace = Workspace::new().unwrap();
+    fn create() -> std::io::Result<Self> {
+        let workspace = Workspace::new()?;
         let path = workspace.path().to_owned();
-        Self(workspace, path)
+        Ok(Self(workspace, path))
     }
 }
 impl Drop for Scratch {
@@ -39,7 +39,7 @@ impl Drop for Scratch {
 
 #[test]
 fn restart_loads_exact_operation_and_conflict_from_disk() -> std::io::Result<()> {
-    let scratch = Scratch::create();
+    let scratch = Scratch::create()?;
     let journal = Journal::new(&scratch.0);
     journal.stage(&pending())?;
     let status = Command::new(std::env::current_exe()?)
@@ -128,7 +128,7 @@ fn restart_child() {
 
 #[test]
 fn partial_stage_recovers_on_retry_only_for_the_same_base() -> std::io::Result<()> {
-    let scratch = Scratch::create();
+    let scratch = Scratch::create()?;
     let journal = Journal::new(&scratch.0);
     std::fs::write(scratch.1.join("sync-recovery.kdbx"), &pending().base.bytes)?;
     assert_eq!(
@@ -149,7 +149,7 @@ fn partial_stage_recovers_on_retry_only_for_the_same_base() -> std::io::Result<(
 
 #[test]
 fn journal_refuses_binding_mismatch_overwrite_and_corruption() -> std::io::Result<()> {
-    let scratch = Scratch::create();
+    let scratch = Scratch::create()?;
     let journal = Journal::new(&scratch.0);
     journal.stage(&pending())?;
     assert!(journal
@@ -169,7 +169,7 @@ fn journal_refuses_binding_mismatch_overwrite_and_corruption() -> std::io::Resul
 
 #[test]
 fn journal_refuses_conflict_update_that_would_erase_an_existing_branch() -> std::io::Result<()> {
-    let scratch = Scratch::create();
+    let scratch = Scratch::create()?;
     let journal = Journal::new(&scratch.0);
     journal.stage(&pending())?;
     let first = Snapshot::new(id(11), Some(id(1)), b"first".to_vec())?;
@@ -185,7 +185,7 @@ fn journal_refuses_conflict_update_that_would_erase_an_existing_branch() -> std:
 
 #[test]
 fn failed_commit_never_replaces_the_previous_journal_record() -> std::io::Result<()> {
-    let scratch = Scratch::create();
+    let scratch = Scratch::create()?;
     let journal = Journal::new(&scratch.0);
     journal.stage(&pending())?;
     assert!(scratch
@@ -203,21 +203,22 @@ fn failed_commit_never_replaces_the_previous_journal_record() -> std::io::Result
 }
 
 #[test]
-fn damaged_journal_metadata_cannot_silently_change_the_operation() {
-    let scratch = Scratch::create();
+fn damaged_journal_metadata_cannot_silently_change_the_operation() -> std::io::Result<()> {
+    let scratch = Scratch::create()?;
     let journal = Journal::new(&scratch.0);
-    journal.stage(&pending()).unwrap();
+    journal.stage(&pending())?;
     let path = scratch.1.join("sync-pending.bin");
-    let mut raw = std::fs::read(&path).unwrap();
+    let mut raw = std::fs::read(&path)?;
     raw[40] ^= 1;
-    std::fs::write(path, raw).unwrap();
+    std::fs::write(path, raw)?;
     assert!(journal.load(binding()).is_err());
+    Ok(())
 }
 
 #[test]
 fn restored_candidate_and_recovery_retain_all_confirmed_conflicts() -> std::io::Result<()> {
-    let original = Scratch::create();
-    let restored = Scratch::create();
+    let original = Scratch::create()?;
+    let restored = Scratch::create()?;
     let journal = Journal::new(&original.0);
     journal.stage(&pending())?;
     let peers = [
@@ -240,7 +241,7 @@ fn restored_candidate_and_recovery_retain_all_confirmed_conflicts() -> std::io::
 #[test]
 #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
 fn legacy_restore_requires_conflict_record_and_upgrades_on_next_conflict_write() -> io::Result<()> {
-    let scratch = Scratch::create();
+    let scratch = Scratch::create()?;
     let journal = Journal::new(&scratch.0);
     let pending = pending();
     let first = Snapshot::new(id(11), Some(id(1)), b"first".to_vec())?;
@@ -275,7 +276,7 @@ fn legacy_restore_requires_conflict_record_and_upgrades_on_next_conflict_write()
 
 #[test]
 fn interrupted_conflict_publish_leaves_the_previous_candidate_and_sibling() -> std::io::Result<()> {
-    let scratch = Scratch::create();
+    let scratch = Scratch::create()?;
     let journal = Journal::new(&scratch.0);
     journal.stage(&pending())?;
     let first = Snapshot::new(id(11), Some(id(1)), b"first".to_vec())?;
@@ -303,7 +304,7 @@ fn interrupted_conflict_publish_leaves_the_previous_candidate_and_sibling() -> s
 
 #[test]
 fn largest_allowed_conflict_set_restores_and_extra_peer_is_refused() -> std::io::Result<()> {
-    let scratch = Scratch::create();
+    let scratch = Scratch::create()?;
     let journal = Journal::new(&scratch.0);
     let pending = Pending::new(
         binding(),
