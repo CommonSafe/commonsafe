@@ -201,13 +201,15 @@ fn unopened_store(editor: &CreatedVault, library: &Arc<CreatedLibrary>) -> Creat
 }
 
 #[test]
-fn recovery_adoption_checks_scope_single_use_and_retains_both_encrypted_copies() {
+fn recovery_adoption_checks_scope_single_use_and_retains_both_encrypted_copies(
+) -> std::io::Result<()> {
     let (editor, _cleanup) = fixture(PASSWORD);
     let mut editor = save_draft(editor);
     let (mut foreign, _foreign_cleanup) = fixture(PASSWORD);
-    let head = editor.workspace.load().unwrap();
-    let (draft, offset) = editor.workspace.read_current_recovery(&head).unwrap();
-    let mut review = Review::open(&editor, editor.session()).unwrap();
+    let head = editor.workspace.load()?;
+    let (draft, offset) = editor.workspace.read_current_recovery(&head)?;
+    let mut review = Review::open(&editor, editor.session())
+        .ok_or_else(|| std::io::Error::other("Open synthetic recovery fixture review"))?;
     assert_eq!(
         review.adopt(&mut editor, true, || false, |_| Ok(())),
         Adoption::Refused
@@ -232,15 +234,29 @@ fn recovery_adoption_checks_scope_single_use_and_retains_both_encrypted_copies()
         review.adopt(&mut editor, true, || false, |_| Ok(())),
         Adoption::Refused
     );
-    let new = editor.workspace.load().unwrap();
-    assert!(new.name != head.name && new.snapshot.bytes == draft.bytes[offset..]);
-    let original = editor.workspace.path().join(head.name.to_str().unwrap());
-    assert!(fs::read(original).unwrap() == head.snapshot.bytes);
-    let (retained, _) = editor.workspace.read_recovery(&new).unwrap();
+    let new = editor.workspace.load()?;
+    assert!(
+        new.name != head.name
+            && new.snapshot.bytes
+                == *draft
+                    .bytes
+                    .get(offset..)
+                    .ok_or_else(|| std::io::Error::other("Locate synthetic recovery fixture"))?
+    );
+    let original =
+        editor
+            .workspace
+            .path()
+            .join(head.name.to_str().map_err(|error| {
+                std::io::Error::other(format!("Read synthetic fixture name: {error}"))
+            })?);
+    assert!(fs::read(original)? == head.snapshot.bytes);
+    let (retained, _) = editor.workspace.read_recovery(&new)?;
     assert!(retained == draft);
     assert_ne!(editor.resume_editing(PASSWORD), 0);
     assert!(retained_draft_matches_head(&editor));
     assert!(Review::open(&editor, editor.session()).is_none());
+    Ok(())
 }
 
 #[test]
