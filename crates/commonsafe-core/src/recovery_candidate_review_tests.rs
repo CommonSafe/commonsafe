@@ -271,13 +271,14 @@ fn recovery_adoption_checks_scope_single_use_and_retains_both_encrypted_copies(
 }
 
 #[test]
-fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boundary() {
+fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boundary(
+) -> std::io::Result<()> {
     use std::sync::atomic::AtomicBool;
     let (editor, _cleanup) = fixture(PASSWORD);
     let mut editor = save_draft(editor);
-    let head = editor.workspace.load().unwrap();
+    let head = editor.workspace.load()?;
     let draft_path = editor.workspace.path().join("recoverable-draft");
-    let bytes = fs::read(&draft_path).unwrap();
+    let bytes = fs::read(&draft_path)?;
     let stopped = AtomicBool::new(false);
     let mut cancelled = ready(&editor);
     assert_eq!(
@@ -295,8 +296,8 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
         Adoption::Refused
     );
     assert!(stopped.load(Ordering::Acquire));
-    assert!(editor.workspace.load().unwrap() == head);
-    assert!(fs::read(&draft_path).unwrap() == bytes);
+    assert!(editor.workspace.load()? == head);
+    assert!(fs::read(&draft_path)? == bytes);
 
     let mut dirty = ready(&editor);
     assert_eq!(editor.add("Fictional dirty state"), 0);
@@ -317,10 +318,9 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
     assert_ne!(editor.resume_editing(PASSWORD), 0);
 
     let workspace_path = editor.workspace.path().to_owned();
-    let known: std::collections::BTreeSet<_> = fs::read_dir(&workspace_path)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
+    let known: std::collections::BTreeSet<_> = fs::read_dir(&workspace_path)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<std::io::Result<_>>()?;
     let mut candidate_replaced = ready(&editor);
     assert_eq!(
         candidate_replaced.adopt(
@@ -345,8 +345,8 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
         ),
         Adoption::Refused
     );
-    assert!(editor.workspace.load().unwrap() == head);
-    assert!(fs::read(&draft_path).unwrap() == bytes);
+    assert!(editor.workspace.load()? == head);
+    assert!(fs::read(&draft_path)? == bytes);
 
     let mut substituted = ready(&editor);
     let former = editor.workspace.path().join("fixture-original-draft");
@@ -366,19 +366,20 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
         ),
         Adoption::Refused
     );
-    assert!(editor.workspace.load().unwrap() == head);
-    assert!(fs::read(&draft_path).unwrap() == bytes);
-    assert!(fs::read(&former).unwrap() == bytes);
+    assert!(editor.workspace.load()? == head);
+    assert!(fs::read(&draft_path)? == bytes);
+    assert!(fs::read(&former)? == bytes);
 
     let mut stale = ready(&editor);
     assert_eq!(editor.add("Fictional later save"), 0);
-    editor.save().unwrap();
-    let latest = editor.workspace.load().unwrap();
+    editor.save()?;
+    let latest = editor.workspace.load()?;
     assert_eq!(
         stale.adopt(&mut editor, true, || false, |_| Ok(())),
         Adoption::Refused
     );
-    assert!(editor.workspace.load().unwrap() == latest);
+    assert!(editor.workspace.load()? == latest);
+    Ok(())
 }
 
 #[test]
