@@ -388,8 +388,8 @@ impl Workspace {
             if staged.bytes != bytes {
                 return Err(io::Error::other("staged ciphertext differs"));
             }
-            Vault::open(&staged.bytes, MASTER).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "staged KDBX could not reopen")
+            Vault::open(&staged.bytes, MASTER).map_err(|error| {
+                crate::redacted_vault_error::invalid_data("staged KDBX could not reopen", error)
             })?;
             Ok(())
         })();

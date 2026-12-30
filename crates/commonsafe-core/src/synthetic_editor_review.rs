@@ -3,6 +3,7 @@ use super::{
     *,
 };
 use crate::{
+    redacted_vault_error::invalid_data as invalid_vault,
     sync::{journal::Journal, State},
     with_session, EntryField, Vault,
 };
@@ -22,71 +23,6 @@ enum Change {
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
-}
-
-// A closed, payload-free classification boundary: only known vault error categories cross
-// into the synthetic review diagnostic, never a raw parser error or fixture contents.
-#[derive(Debug, PartialEq, Eq)]
-enum ReviewVaultCause {
-    InvalidDatabase,
-    ReadOnly,
-    MissingEntry,
-    InvalidEdit,
-    Serialization,
-}
-
-impl From<crate::Error> for ReviewVaultCause {
-    fn from(error: crate::Error) -> Self {
-        match error {
-            crate::Error::InvalidDatabase => Self::InvalidDatabase,
-            crate::Error::ReadOnly => Self::ReadOnly,
-            crate::Error::MissingEntry => Self::MissingEntry,
-            crate::Error::InvalidEdit => Self::InvalidEdit,
-            crate::Error::Serialization => Self::Serialization,
-        }
-    }
-}
-
-impl std::fmt::Display for ReviewVaultCause {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::InvalidDatabase => "invalid database",
-            Self::ReadOnly => "read-only vault",
-            Self::MissingEntry => "missing entry",
-            Self::InvalidEdit => "invalid edit",
-            Self::Serialization => "serialization failed",
-        })
-    }
-}
-
-impl std::error::Error for ReviewVaultCause {}
-
-#[derive(Debug)]
-struct ReviewVaultFailure {
-    message: &'static str,
-    cause: ReviewVaultCause,
-}
-
-impl std::fmt::Display for ReviewVaultFailure {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.message)
-    }
-}
-
-impl std::error::Error for ReviewVaultFailure {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.cause)
-    }
-}
-
-fn invalid_vault(message: &'static str, error: crate::Error) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        ReviewVaultFailure {
-            message,
-            cause: error.into(),
-        },
-    )
 }
 
 fn pair<'a>(
@@ -329,28 +265,35 @@ pub extern "C" fn commonsafe_synthetic_sync_recover(
 #[cfg(test)]
 mod merge_tests {
     use super::*;
+    use crate::redacted_vault_error::{VaultFailure, VaultFailureCategory};
 
     #[test]
     fn redacted_review_failure_preserves_only_safe_cause_and_description() -> io::Result<()> {
         for (error, expected) in [
             (
                 crate::Error::InvalidDatabase,
-                ReviewVaultCause::InvalidDatabase,
+                VaultFailureCategory::InvalidDatabase,
             ),
-            (crate::Error::ReadOnly, ReviewVaultCause::ReadOnly),
-            (crate::Error::MissingEntry, ReviewVaultCause::MissingEntry),
-            (crate::Error::InvalidEdit, ReviewVaultCause::InvalidEdit),
-            (crate::Error::Serialization, ReviewVaultCause::Serialization),
+            (crate::Error::ReadOnly, VaultFailureCategory::ReadOnly),
+            (
+                crate::Error::MissingEntry,
+                VaultFailureCategory::MissingEntry,
+            ),
+            (crate::Error::InvalidEdit, VaultFailureCategory::InvalidEdit),
+            (
+                crate::Error::Serialization,
+                VaultFailureCategory::Serialization,
+            ),
         ] {
             let failure = invalid_vault("synthetic review refused", error);
             assert_eq!(failure.kind(), io::ErrorKind::InvalidData);
             assert_eq!(failure.to_string(), "synthetic review refused");
             let detail = failure
                 .get_ref()
-                .and_then(|source| source.downcast_ref::<ReviewVaultFailure>())
+                .and_then(|source| source.downcast_ref::<VaultFailure>())
                 .ok_or_else(|| io::Error::other("Synthetic review category unavailable"))?;
             let cause = std::error::Error::source(detail)
-                .and_then(|source| source.downcast_ref::<ReviewVaultCause>())
+                .and_then(|source| source.downcast_ref::<VaultFailureCategory>())
                 .ok_or_else(|| io::Error::other("Synthetic review cause unavailable"))?;
             assert_eq!(*cause, expected);
         }
