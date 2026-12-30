@@ -147,10 +147,12 @@ impl<'a, S: RecordStore> Journal<'a, S> {
         let operation = read_array(&mut record)?;
         let base_revision = read_array(&mut record)?;
         let digest = read_array::<32>(&mut record)?;
-        let recovery = self
-            .store
-            .read_record(RECOVERY)
-            .map_err(|_| invalid("pending operation has no readable recovery copy"))?;
+        let recovery = self.store.read_record(RECOVERY).map_err(|error| {
+            crate::redacted_io_error::invalid_data(
+                "pending operation has no readable recovery copy",
+                error,
+            )
+        })?;
         let base = Snapshot::new(base_revision, None, recovery)?;
         if base.digest != digest {
             return Err(invalid("recovery checksum mismatch"));

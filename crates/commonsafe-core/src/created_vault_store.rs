@@ -235,7 +235,12 @@ impl CreatedStore {
             .workspace
             .read_checked(&name, |name| self.open_private(name))
             // A missing committed snapshot is corruption, never an empty workspace.
-            .map_err(|_| invalid())?;
+            .map_err(|error| {
+                crate::redacted_io_error::invalid_data(
+                    "created-vault workspace or commit did not verify",
+                    error,
+                )
+            })?;
         if self.encode(id, &snapshot)? != data {
             return Err(invalid());
         }

@@ -32,6 +32,12 @@ pub mod atomic_save;
 ))]
 mod created_vault;
 #[cfg(any(
+    test,
+    all(target_os = "macos", feature = "synthetic-editor"),
+    all(target_os = "ios", feature = "mobile-created-vault")
+))]
+mod redacted_io_error;
+#[cfg(any(
     all(target_os = "macos", feature = "synthetic-editor"),
     all(target_os = "ios", feature = "mobile-created-vault")
 ))]
