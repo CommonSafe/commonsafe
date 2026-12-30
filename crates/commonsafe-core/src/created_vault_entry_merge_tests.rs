@@ -24,16 +24,18 @@ fn workspace(count: usize) -> (CreatedVault, Scratch, Vec<EntryId>) {
 #[test]
 fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() -> std::io::Result<()> {
     let (editor, _scratch, ids) = workspace(3);
-    let (entries, _) = ids
-        .split_first_chunk::<2>()
+    let first_two = ids
+        .first_chunk::<2>()
         .fixture("Expected two merge fixture entries")?;
-    let [survivor_id, donor_id] = *entries;
+    let [survivor_id, donor_id] = *first_two;
     let base = editor.workspace.load().fixture("Read merge source head")?;
     let source =
         Vault::open(&base.snapshot.bytes, PASSWORD).fixture("Open original merge fixture")?;
     let planned =
         MergeReview::bind(&editor, &ids, survivor_id).fixture("Bind selected merge fixtures")?;
-    assert!(planned.stage(&editor, choices(&ids), || false).is_some());
+    assert!(planned
+        .stage(&editor, choices(first_two), || false)
+        .is_some());
     let (record, offset) = editor
         .workspace
         .read_recovery(&base)
@@ -69,7 +71,7 @@ fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() -> s
         .get(fields::NOTES)
         .fixture("Find protected survivor field")?
         .is_protected());
-    assert_eq!(survivor.get(fields::NOTES), choices(&ids).notes);
+    assert_eq!(survivor.get(fields::NOTES), choices(first_two).notes);
     assert_eq!(survivor.get("Other field"), Some("plain metadata"));
     assert!(survivor.tags.contains(&"Favorite".to_owned()));
     assert_eq!(survivor.tags.len(), 4);
@@ -151,32 +153,41 @@ fn merge_candidate_refuses_stale_locked_cross_workspace_and_cancelled_reviews(
 ) -> std::io::Result<()> {
     let (mut editor, _scratch, ids) = workspace(2);
     let (other, _other, _) = workspace(2);
-    let survivor = *ids.first().fixture("Missing merge fixture survivor")?;
+    let first_two = ids
+        .first_chunk::<2>()
+        .fixture("Expected two merge fixture entries")?;
+    let [survivor, _] = *first_two;
     let base = editor.workspace.load().fixture("Read merge fixture head")?;
     let review =
         MergeReview::bind(&editor, &ids, survivor).fixture("Bind original merge review")?;
-    assert!(review.stage(&other, choices(&ids), || false).is_none());
-    assert!(review.stage(&editor, choices(&ids), || true).is_none());
+    assert!(review.stage(&other, choices(first_two), || false).is_none());
+    assert!(review.stage(&editor, choices(first_two), || true).is_none());
     assert!(review
         .stage(&editor, Choices::default(), || false)
         .is_none());
     assert_eq!(editor.add("Uncommitted fixture change"), 0);
-    assert!(review.stage(&editor, choices(&ids), || false).is_none());
+    assert!(review
+        .stage(&editor, choices(first_two), || false)
+        .is_none());
     assert!(editor.workspace.read_recovery(&base).is_err());
     editor.lock();
-    assert!(review.stage(&editor, choices(&ids), || false).is_none());
+    assert!(review
+        .stage(&editor, choices(first_two), || false)
+        .is_none());
     assert_ne!(editor.reopen_read_only(PASSWORD), 0);
     assert!(MergeReview::bind(&editor, &ids, survivor).is_none());
     editor.lock();
     assert_ne!(editor.resume_editing(PASSWORD), 0);
-    assert!(review.stage(&editor, choices(&ids), || false).is_none());
+    assert!(review
+        .stage(&editor, choices(first_two), || false)
+        .is_none());
     let stale =
         MergeReview::bind(&editor, &ids, survivor).fixture("Bind review before competing save")?;
     let mut competitor = CreatedVault::open_owned(editor.workspace.id(), PASSWORD)
         .fixture("Open competing fixture editor")?;
     assert_eq!(competitor.add("Competing committed entry"), 0);
     competitor.save().fixture("Save competing fixture edit")?;
-    assert!(stale.stage(&editor, choices(&ids), || false).is_none());
+    assert!(stale.stage(&editor, choices(first_two), || false).is_none());
     assert!(
         fs::read(
             editor.workspace.path().join(
@@ -204,10 +215,15 @@ fn merge_candidate_refuses_stale_locked_cross_workspace_and_cancelled_reviews(
 fn merge_candidate_seals_two_and_eight_explicit_entries() -> std::io::Result<()> {
     for count in [2, 8] {
         let (editor, _scratch, ids) = workspace(count);
-        let survivor = *ids.first().fixture("Missing merge fixture survivor")?;
+        let first_two = ids
+            .first_chunk::<2>()
+            .fixture("Expected two merge fixture entries")?;
+        let [survivor, _] = *first_two;
         let base = editor.workspace.load().fixture("Read fixture head")?;
         let review = MergeReview::bind(&editor, &ids, survivor).fixture("Bind fixture review")?;
-        assert!(review.stage(&editor, choices(&ids), || false).is_some());
+        assert!(review
+            .stage(&editor, choices(first_two), || false)
+            .is_some());
         let (record, offset) = editor
             .workspace
             .read_recovery(&base)

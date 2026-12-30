@@ -40,10 +40,10 @@ pub(crate) fn seed(vault: &mut Vault, count: usize) -> Vec<EntryId> {
         .collect()
 }
 
-pub(crate) fn choices(ids: &[EntryId]) -> Choices<'static> {
+pub(crate) fn choices(&[first, second]: &[EntryId; 2]) -> Choices<'static> {
     Choices {
-        credentials: Some(ids[1]),
-        fields: BTreeMap::from([("Reference".to_owned(), ids[0])]),
+        credentials: Some(second),
+        fields: BTreeMap::from([("Reference".to_owned(), first)]),
         notes: Some("User-reviewed combined notes\nwith exact whitespace "),
     }
 }
@@ -85,18 +85,18 @@ fn merge_plan_requires_exact_choices_for_two_three_and_eight_entries() -> std::i
         );
         assert_eq!(row_choice.fields.get("Reference"), Some(&first));
         assert!(plan.resolve(Choices::default()).is_err());
-        let mut missing = choices(&ids);
+        let mut missing = choices(first_two);
         missing.credentials = None;
         assert!(plan.resolve(missing).is_err());
-        let mut wrong = choices(&ids);
+        let mut wrong = choices(first_two);
         wrong.fields.insert("Reference".into(), EntryId::new());
         assert!(plan.resolve(wrong).is_err());
-        let resolved = plan.resolve(choices(&ids)).map_err(|error| {
+        let resolved = plan.resolve(choices(first_two)).map_err(|error| {
             std::io::Error::other(format!("Could not resolve merge fixture: {error:?}"))
         })?;
         assert_eq!(resolved.credentials, Some(second));
         assert_eq!(resolved.fields.get("Reference"), Some(&first));
-        assert_eq!(resolved.notes, choices(&ids).notes);
+        assert_eq!(resolved.notes, choices(first_two).notes);
         assert_eq!(resolved.note_source, Some(first));
         assert!(plan.protected_notes && plan.tags.contains(&"Favorite".to_owned()));
         assert_eq!(plan.attachments.len(), if count == 2 { 2 } else { 3 });
