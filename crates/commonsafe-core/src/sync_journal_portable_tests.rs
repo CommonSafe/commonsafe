@@ -52,7 +52,7 @@ impl RecordStore for FixtureStore {
         let _lease = self
             .lease
             .try_lock()
-            .map_err(|_| io::Error::from(io::ErrorKind::WouldBlock))?;
+            .map_err(|error| io::Error::new(io::ErrorKind::WouldBlock, error.to_string()))?;
         operation()
     }
 
