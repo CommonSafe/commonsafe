@@ -138,10 +138,11 @@ pub(super) fn address(text: &str, firefox: bool, chrome: bool) -> Option<Address
     let facet = text.strip_prefix("android://")?;
     let (signer, package) = facet.strip_suffix('/').unwrap_or(facet).split_once('@')?;
     let token = signer.trim_end_matches('=');
+    let padding = signer.len().checked_sub(token.len())?;
     (!firefox
         && chrome
         && !token.is_empty()
-        && signer.len() - token.len() <= 2
+        && padding <= 2
         && token
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
@@ -441,48 +442,52 @@ impl BoundBrowserCsv {
         with_session_result(editor.session(), |live| {
             let group = live.db.group(self.route.group)?;
             let entries: Vec<_> = group.entries().collect();
-            let mut identities = BTreeMap::new();
+            let mut competing_identities = BTreeMap::new();
             for entry in &entries {
                 if let Some(user) = entry.get_username() {
                     for key in [fields::URL, FIREFOX_ADDRESS, ANDROID_FACET] {
                         if let Some(value) = entry.get(key) {
-                            *identities
+                            competing_identities
                                 .entry((user, address_key(value)))
-                                .or_insert(0usize) += 1;
+                                .and_modify(|competing| *competing = true)
+                                .or_insert(false);
                         }
                     }
                 }
             }
             for row in &csv.table.rows {
-                *identities
-                    .entry((row[username].as_str(), address_key(&row[uri])))
-                    .or_insert(0) += 1;
+                let user = row.get(username)?.as_str();
+                let value = row.get(uri)?;
+                competing_identities
+                    .entry((user, address_key(value)))
+                    .and_modify(|competing| *competing = true)
+                    .or_insert(false);
             }
-            Some(
-                csv.table
-                    .rows
-                    .iter()
-                    .zip(preview)
-                    .map(|(row, mut review)| {
-                        let class = address(
-                            &row[uri],
-                            csv.source == Source::Firefox,
-                            csv.source == Source::Chrome,
-                        );
-                        let (issue, unknown_source_times) = row_issue(row, &csv.mapping, class);
-                        review.cells[uri].protected = class != Some(Address::Web);
-                        let competing_account =
-                            identities[&(row[username].as_str(), address_key(&row[uri]))] > 1;
-                        BrowserPreview {
-                            review,
-                            address: class,
-                            issue,
-                            unknown_source_times,
-                            competing_account,
-                        }
+            csv.table
+                .rows
+                .iter()
+                .zip(preview)
+                .map(|(row, mut review)| {
+                    let user = row.get(username)?.as_str();
+                    let value = row.get(uri)?;
+                    let class = address(
+                        value,
+                        csv.source == Source::Firefox,
+                        csv.source == Source::Chrome,
+                    );
+                    let (issue, unknown_source_times) = row_issue(row, &csv.mapping, class);
+                    review.cells.get_mut(uri)?.protected = class != Some(Address::Web);
+                    let competing_account =
+                        *competing_identities.get(&(user, address_key(value)))?;
+                    Some(BrowserPreview {
+                        review,
+                        address: class,
+                        issue,
+                        unknown_source_times,
+                        competing_account,
                     })
-                    .collect(),
-            )
+                })
+                .collect()
         })
         .ok_or(StagingError::Destination)
     }
@@ -560,7 +565,7 @@ fn row_issue(
             return (Some(Issue::UnsafeScope), 0);
         }
     }
-    let mut unknown = 0;
+    let mut unknown = 0u8;
     for (value, column) in row.iter().zip(mapping) {
         let issue = match column {
             Column::OtpAuth if !value.is_empty() => crate::totp::validate_created_uri(value)
@@ -581,7 +586,7 @@ fn row_issue(
             } => match millis(value) {
                 Ok(Some(_)) => None,
                 Ok(None) => {
-                    unknown += 1;
+                    unknown = unknown.saturating_add(1);
                     None
                 }
                 Err(()) => Some(Issue::SourceTime),
