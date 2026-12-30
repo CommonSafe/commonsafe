@@ -135,11 +135,19 @@ fn auth_migration_wire_rejects_malformed_unsupported_and_oversized_data() {
 }
 
 #[test]
-fn auth_migration_batch_deduplicates_parts_and_rejects_conflicts_and_gaps() {
+fn auth_migration_batch_deduplicates_parts_and_rejects_conflicts_and_gaps() -> std::io::Result<()> {
     let mut batch = Batch::default();
-    batch.receive(PART_1.trim_end()).unwrap();
+    batch.receive(PART_1.trim_end()).map_err(|error| {
+        std::io::Error::other(format!(
+            "Prepare first synthetic fixture segment: {error:?}"
+        ))
+    })?;
     assert!(matches!(batch.complete(), Err(Error::Incomplete)));
-    batch.receive(PART_1.trim_end()).unwrap();
+    batch.receive(PART_1.trim_end()).map_err(|error| {
+        std::io::Error::other(format!(
+            "Read repeated synthetic fixture segment: {error:?}"
+        ))
+    })?;
     let other = sample(b"other fictional bytes", b"Other", 1, 1, 2);
     for (count, index, id) in [(2, 0, 8), (3, 0, 69021), (2, 1, 69021)] {
         assert_eq!(
@@ -147,11 +155,22 @@ fn auth_migration_batch_deduplicates_parts_and_rejects_conflicts_and_gaps() {
             Err(Error::ConflictingBatch)
         );
     }
-    batch.receive(PART_0.trim_end()).unwrap();
-    let records = batch.complete().unwrap();
+    batch.receive(PART_0.trim_end()).map_err(|error| {
+        std::io::Error::other(format!(
+            "Prepare remaining synthetic fixture segment: {error:?}"
+        ))
+    })?;
+    let records = batch.complete().map_err(|error| {
+        std::io::Error::other(format!("Read completed synthetic fixture: {error:?}"))
+    })?;
     assert_eq!(records.len(), 4);
-    assert!(records[0].name.as_str() == COMMON_LABEL && records[2].name == records[0].name);
-    assert!(records[0].seed == records[3].seed && records[0].seed != records[2].seed);
+    let [first, _, third, fourth] = records.as_slice() else {
+        return Err(std::io::Error::other(
+            "Expected four synthetic fixture records",
+        ));
+    };
+    assert!(first.name.as_str() == COMMON_LABEL && third.name == first.name);
+    assert!(first.seed == fourth.seed && first.seed != third.seed);
 
     let mut duplicate = Batch::default();
     assert_eq!(
@@ -160,7 +179,9 @@ fn auth_migration_batch_deduplicates_parts_and_rejects_conflicts_and_gaps() {
     );
     duplicate
         .receive(&uri(&payload(&[&other], 1, 2, 0, 1)))
-        .unwrap();
+        .map_err(|error| {
+            std::io::Error::other(format!("Prepare synthetic comparison fixture: {error:?}"))
+        })?;
     assert_eq!(
         duplicate.receive(&uri(&payload(&[&other], 1, 2, 1, 1))),
         Err(Error::DuplicateRecord)
@@ -188,6 +209,7 @@ fn auth_migration_batch_deduplicates_parts_and_rejects_conflicts_and_gaps() {
         }
     }
     assert!(matches!(bounded.complete(), Err(Error::Incomplete)));
+    Ok(())
 }
 
 struct Cleanup(PathBuf);
