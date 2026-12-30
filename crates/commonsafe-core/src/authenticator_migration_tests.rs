@@ -198,17 +198,18 @@ impl Drop for Cleanup {
     }
 }
 
-fn fixture() -> (CreatedVault, Arc<CreatedLibrary>, Cleanup, GroupId) {
-    let library = Arc::new(CreatedLibrary::new_test().unwrap());
+fn fixture() -> std::io::Result<(CreatedVault, Arc<CreatedLibrary>, Cleanup, GroupId)> {
+    let library = Arc::new(CreatedLibrary::new_test()?);
     let cleanup = Cleanup(PathBuf::from(format!(
         "/private/tmp/commonsafe-library-test.{}",
-        library.test_id().unwrap()
+        library
+            .test_id()
+            .ok_or_else(|| std::io::Error::other("Read synthetic import fixture library ID"))?
     )));
     let mut editor = CreatedVault::new_with(
         || CreatedStore::initialize_in_library(library.clone(), "Fictional Authenticator fixture"),
         PASSWORD,
-    )
-    .unwrap();
+    )?;
     let group = with_session_result(editor.session(), |vault| {
         let mut root = vault.db.root_mut();
         let mut group = root.add_group();
@@ -220,16 +221,26 @@ fn fixture() -> (CreatedVault, Arc<CreatedLibrary>, Cleanup, GroupId) {
         entry.set_protected(fields::OTP, "otpauth://totp/Fictional?secret=MY");
         Some(group.id())
     })
-    .unwrap();
-    editor.save().unwrap();
-    (editor, library, cleanup, group)
+    .ok_or_else(|| std::io::Error::other("Seed synthetic import fixture group"))?;
+    editor.save()?;
+    Ok((editor, library, cleanup, group))
 }
 
-fn complete(editor: &CreatedVault, group: GroupId) -> Intake {
-    let mut intake = Intake::bind(editor, editor.session(), group).unwrap();
-    intake.receive(editor, PART_1.trim_end()).unwrap();
-    intake.receive(editor, PART_0.trim_end()).unwrap();
-    intake
+fn complete(editor: &CreatedVault, group: GroupId) -> std::io::Result<Intake> {
+    let mut intake = Intake::bind(editor, editor.session(), group).map_err(|error| {
+        std::io::Error::other(format!("Bind synthetic import fixture: {error:?}"))
+    })?;
+    intake.receive(editor, PART_1.trim_end()).map_err(|error| {
+        std::io::Error::other(format!(
+            "Prepare first synthetic import fixture segment: {error:?}"
+        ))
+    })?;
+    intake.receive(editor, PART_0.trim_end()).map_err(|error| {
+        std::io::Error::other(format!(
+            "Prepare second synthetic import fixture segment: {error:?}"
+        ))
+    })?;
+    Ok(intake)
 }
 
 const ADD: Decision = Decision::Import {
@@ -245,8 +256,8 @@ const APPROVED: [Decision; 4] = [ACK, ADD, ACK, ACK];
 fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries(
 ) -> std::io::Result<()> {
     use super::super::spreadsheet_import::tests::FixtureResult;
-    let (editor, library, _cleanup, group) = fixture();
-    let mut intake = complete(&editor, group);
+    let (editor, library, _cleanup, group) = fixture()?;
+    let mut intake = complete(&editor, group)?;
     let findings = intake
         .preview(&editor)
         .fixture("Preview synthetic import fixture")?;
@@ -365,7 +376,7 @@ fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries(
     assert_ne!(handle, 0);
     assert!(matches!(second.access, Access::Viewing(current) if current == handle));
     assert_eq!(
-        complete(&editor, group).stage(&editor, &APPROVED, true, || false, || {}),
+        complete(&editor, group)?.stage(&editor, &APPROVED, true, || false, || {}),
         Err(Error::Storage)
     );
     assert!(
@@ -396,8 +407,8 @@ fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries(
 #[test]
 fn auth_migration_aborts_stale_locked_unreviewed_and_interrupted_stages() -> std::io::Result<()> {
     use std::sync::atomic::AtomicBool;
-    let (mut editor, _library, _cleanup, group) = fixture();
-    let (other, _other_library, _other_cleanup, _) = fixture();
+    let (mut editor, _library, _cleanup, group) = fixture()?;
+    let (other, _other_library, _other_cleanup, _) = fixture()?;
     let base = editor.workspace.load()?;
     assert!(matches!(
         Intake::bind(&editor, other.session(), group),
@@ -423,31 +434,31 @@ fn auth_migration_aborts_stale_locked_unreviewed_and_interrupted_stages() -> std
         partial.stage(&editor, &APPROVED, true, || false, || {}),
         Err(Error::Incomplete)
     );
-    let mut failed = complete(&editor, group);
+    let mut failed = complete(&editor, group)?;
     assert_eq!(
         failed.receive(&editor, "otpauth-migration://offline?data=%4"),
         Err(Error::Wire)
     );
     assert!(matches!(failed.preview(&editor), Err(Error::Cancelled)));
     assert_eq!(
-        complete(&editor, group).stage(&other, &APPROVED, true, || false, || {}),
+        complete(&editor, group)?.stage(&other, &APPROVED, true, || false, || {}),
         Err(Error::Destination)
     );
     assert_eq!(
-        complete(&editor, group).stage(&editor, &APPROVED, false, || false, || {}),
+        complete(&editor, group)?.stage(&editor, &APPROVED, false, || false, || {}),
         Err(Error::Review)
     );
     assert_eq!(
-        complete(&editor, group).stage(&editor, &[ADD; 4], true, || false, || {}),
+        complete(&editor, group)?.stage(&editor, &[ADD; 4], true, || false, || {}),
         Err(Error::Review)
     );
     assert_eq!(
-        complete(&editor, group).stage(&editor, &[Decision::Skip; 4], true, || false, || {}),
+        complete(&editor, group)?.stage(&editor, &[Decision::Skip; 4], true, || false, || {}),
         Err(Error::Review)
     );
     let cancelled = AtomicBool::new(false);
     assert_eq!(
-        complete(&editor, group).stage(
+        complete(&editor, group)?.stage(
             &editor,
             &APPROVED,
             true,
@@ -458,10 +469,10 @@ fn auth_migration_aborts_stale_locked_unreviewed_and_interrupted_stages() -> std
     );
     assert!(cancelled.load(Ordering::Acquire));
     assert!(editor.workspace.read_recovery(&base).is_err());
-    let mut intake = complete(&editor, group);
+    let mut intake = complete(&editor, group)?;
     intake.cancel();
     assert!(matches!(intake.preview(&editor), Err(Error::Cancelled)));
-    let mut old_session = complete(&editor, group);
+    let mut old_session = complete(&editor, group)?;
     editor.lock();
     assert!(matches!(
         old_session.preview(&editor),
@@ -475,13 +486,13 @@ fn auth_migration_aborts_stale_locked_unreviewed_and_interrupted_stages() -> std
     ));
     editor.lock();
     assert_ne!(editor.resume_editing(PASSWORD), 0);
-    let dirty = complete(&editor, group);
+    let dirty = complete(&editor, group)?;
     assert_eq!(editor.add("Fictional unsaved change"), 0);
     assert_eq!(
         dirty.stage(&editor, &APPROVED, true, || false, || {}),
         Err(Error::Destination)
     );
-    let stale = complete(&editor, group);
+    let stale = complete(&editor, group)?;
     editor.save()?;
     assert_eq!(
         stale.stage(&editor, &APPROVED, true, || false, || {}),
@@ -541,18 +552,21 @@ const INTERRUPT_GROUP: &str = "COMMONSAFE_AUTH_MIGRATION_FIXTURE_GROUP";
 
 #[test]
 #[ignore = "run only as the synthetic Authenticator interruption subprocess"]
-fn auth_migration_interruption_child() {
+fn auth_migration_interruption_child() -> std::io::Result<()> {
     let Ok(test_id) = std::env::var(INTERRUPT_LIBRARY) else {
-        return;
+        return Ok(());
     };
-    let library = Arc::new(CreatedLibrary::open_test(Uuid::parse_str(&test_id).unwrap()).unwrap());
-    let vault = Uuid::parse_str(&std::env::var(INTERRUPT_VAULT).unwrap()).unwrap();
-    let group =
-        GroupId::from_uuid(Uuid::parse_str(&std::env::var(INTERRUPT_GROUP).unwrap()).unwrap());
-    let editor =
-        CreatedVault::open_store(CreatedStore::in_library(library, vault).unwrap(), PASSWORD)
-            .unwrap();
-    let _ = complete(&editor, group).stage(
+    let library = Arc::new(CreatedLibrary::open_test(
+        Uuid::parse_str(&test_id).map_err(std::io::Error::other)?,
+    )?);
+    let vault = Uuid::parse_str(&std::env::var(INTERRUPT_VAULT).map_err(std::io::Error::other)?)
+        .map_err(std::io::Error::other)?;
+    let group = GroupId::from_uuid(
+        Uuid::parse_str(&std::env::var(INTERRUPT_GROUP).map_err(std::io::Error::other)?)
+            .map_err(std::io::Error::other)?,
+    );
+    let editor = CreatedVault::open_store(CreatedStore::in_library(library, vault)?, PASSWORD)?;
+    let _ = complete(&editor, group)?.stage(
         &editor,
         &APPROVED,
         true,
@@ -576,7 +590,7 @@ fn auth_migration_process_interruption_preserves_the_committed_vault() -> std::i
         os::unix::process::ExitStatusExt,
         process::{Command, Stdio},
     };
-    let (editor, library, _cleanup, group) = fixture();
+    let (editor, library, _cleanup, group) = fixture()?;
     let base = editor.workspace.load()?;
     let mut child = ChildGuard(
         Command::new(std::env::current_exe()?)
@@ -609,7 +623,7 @@ fn auth_migration_process_interruption_preserves_the_committed_vault() -> std::i
         PASSWORD,
     )?;
     assert_eq!(
-        complete(&fresh, group).stage(
+        complete(&fresh, group)?.stage(
             &fresh,
             &[Decision::Skip, ADD, Decision::Skip, Decision::Skip],
             true,
