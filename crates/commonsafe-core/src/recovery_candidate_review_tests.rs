@@ -11,25 +11,26 @@ impl Drop for Cleanup {
     }
 }
 
-fn fixture(password: &str) -> (CreatedVault, Cleanup) {
-    let (editor, _, cleanup) = named_fixture(password);
-    (editor, cleanup)
+fn fixture(password: &str) -> std::io::Result<(CreatedVault, Cleanup)> {
+    let (editor, _, cleanup) = named_fixture(password)?;
+    Ok((editor, cleanup))
 }
 
-fn named_fixture(password: &str) -> (CreatedVault, Arc<CreatedLibrary>, Cleanup) {
-    let library = Arc::new(CreatedLibrary::new_test().unwrap());
+fn named_fixture(password: &str) -> std::io::Result<(CreatedVault, Arc<CreatedLibrary>, Cleanup)> {
+    let library = Arc::new(CreatedLibrary::new_test()?);
     let cleanup = Cleanup(PathBuf::from(format!(
         "/private/tmp/commonsafe-library-test.{}",
-        library.test_id().unwrap()
+        library
+            .test_id()
+            .ok_or_else(|| std::io::Error::other("Read synthetic recovery fixture library ID"))?
     )));
     let mut editor = CreatedVault::new_with(
         || CreatedStore::initialize_in_library(library.clone(), "Fictional recovery eligibility"),
         password,
-    )
-    .unwrap();
+    )?;
     assert_eq!(editor.add("Fictional saved entry"), 0);
-    editor.save().unwrap();
-    (editor, library, cleanup)
+    editor.save()?;
+    Ok((editor, library, cleanup))
 }
 
 fn save_draft(mut editor: CreatedVault) -> CreatedVault {
@@ -45,12 +46,12 @@ fn save_draft(mut editor: CreatedVault) -> CreatedVault {
 
 #[test]
 fn recovery_candidate_review_confirms_exact_records_without_writing() -> std::io::Result<()> {
-    let (editor, _cleanup) = fixture(PASSWORD);
+    let (editor, _cleanup) = fixture(PASSWORD)?;
     let mut editor = save_draft(editor);
     let handle = editor.session();
     let head = editor.workspace.load()?;
     let (draft, offset) = editor.workspace.read_current_recovery(&head)?;
-    let (foreign, _other_cleanup) = fixture(PASSWORD);
+    let (foreign, _other_cleanup) = fixture(PASSWORD)?;
     let mut summary = RecoveryReviewSummary {
         current_count: u32::MAX,
         draft_count: u32::MAX,
@@ -145,7 +146,7 @@ fn recovery_candidate_review_confirms_exact_records_without_writing() -> std::io
 #[test]
 fn recovery_candidate_review_refuses_dirty_cancelled_substituted_and_historical_drafts(
 ) -> std::io::Result<()> {
-    let (editor, _cleanup) = fixture(PASSWORD);
+    let (editor, _cleanup) = fixture(PASSWORD)?;
     let mut editor = save_draft(editor);
     let head = editor.workspace.load()?;
     let draft_path = editor.workspace.path().join("recoverable-draft");
@@ -187,8 +188,8 @@ fn recovery_candidate_review_refuses_dirty_cancelled_substituted_and_historical_
 #[test]
 fn recovery_candidate_requires_authenticated_ciphertext_even_with_a_valid_slot_digest(
 ) -> std::io::Result<()> {
-    let (editor, _cleanup) = fixture(PASSWORD);
-    let (foreign, _foreign_cleanup) = fixture("Fictional independent passphrase");
+    let (editor, _cleanup) = fixture(PASSWORD)?;
+    let (foreign, _foreign_cleanup) = fixture("Fictional independent passphrase")?;
     let head = editor.workspace.load()?;
     let other = foreign.workspace.load()?;
     editor
@@ -207,16 +208,19 @@ fn ready(editor: &CreatedVault) -> Review {
     review
 }
 
-fn unopened_store(editor: &CreatedVault, library: &Arc<CreatedLibrary>) -> CreatedStore {
-    CreatedStore::in_library(library.clone(), editor.workspace.id()).unwrap()
+fn unopened_store(
+    editor: &CreatedVault,
+    library: &Arc<CreatedLibrary>,
+) -> std::io::Result<CreatedStore> {
+    CreatedStore::in_library(library.clone(), editor.workspace.id())
 }
 
 #[test]
 fn recovery_adoption_checks_scope_single_use_and_retains_both_encrypted_copies(
 ) -> std::io::Result<()> {
-    let (editor, _cleanup) = fixture(PASSWORD);
+    let (editor, _cleanup) = fixture(PASSWORD)?;
     let mut editor = save_draft(editor);
-    let (mut foreign, _foreign_cleanup) = fixture(PASSWORD);
+    let (mut foreign, _foreign_cleanup) = fixture(PASSWORD)?;
     let head = editor.workspace.load()?;
     let (draft, offset) = editor.workspace.read_current_recovery(&head)?;
     let mut review = Review::open(&editor, editor.session())
@@ -274,7 +278,7 @@ fn recovery_adoption_checks_scope_single_use_and_retains_both_encrypted_copies(
 fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boundary(
 ) -> std::io::Result<()> {
     use std::sync::atomic::AtomicBool;
-    let (editor, _cleanup) = fixture(PASSWORD);
+    let (editor, _cleanup) = fixture(PASSWORD)?;
     let mut editor = save_draft(editor);
     let head = editor.workspace.load()?;
     let draft_path = editor.workspace.path().join("recoverable-draft");
@@ -385,7 +389,7 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
 #[test]
 fn recovery_adoption_reports_uncertain_after_rename_and_reopens_the_verified_manifest(
 ) -> std::io::Result<()> {
-    let (editor, _cleanup) = fixture(PASSWORD);
+    let (editor, _cleanup) = fixture(PASSWORD)?;
     let mut editor = save_draft(editor);
     let base = editor.workspace.load()?;
     let (candidate, offset) = editor.workspace.read_current_recovery(&base)?;
@@ -473,7 +477,7 @@ fn recovery_adoption_restart_converges_on_old_or_new_manifest_across_replace() -
         process::{Command, Stdio},
     };
     for phase in ["before", "after"] {
-        let (editor, library, _cleanup) = named_fixture(PASSWORD);
+        let (editor, library, _cleanup) = named_fixture(PASSWORD)?;
         let editor = save_draft(editor);
         let base = editor.workspace.load()?;
         let (candidate, offset) = editor.workspace.read_current_recovery(&base)?;
@@ -492,7 +496,7 @@ fn recovery_adoption_restart_converges_on_old_or_new_manifest_across_replace() -
                 .spawn()?,
         );
         assert_eq!(child.wait_bounded().signal(), Some(libc::SIGKILL));
-        let reopened = CreatedVault::open_store(unopened_store(&editor, &library), PASSWORD)?;
+        let reopened = CreatedVault::open_store(unopened_store(&editor, &library)?, PASSWORD)?;
         let current = reopened.workspace.load()?;
         let (retained, _) = reopened.workspace.read_recovery(&current)?;
         assert!(retained == candidate);
