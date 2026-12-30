@@ -300,6 +300,7 @@ mod tests {
         metadata: Metadata,
         bytes: Vec<u8>,
         reads: (usize, usize),
+        counter_overflow: bool,
         failure: Option<Failure>,
         cancel_after_media: bool,
     }
@@ -315,6 +316,7 @@ mod tests {
                 },
                 bytes: bytes.to_vec(),
                 reads: (0, 0),
+                counter_overflow: false,
                 failure: None,
                 cancel_after_media: false,
             }
@@ -338,7 +340,7 @@ mod tests {
             now: u64,
             peer: Option<&Snapshot>,
         ) -> io::Result<ReadState> {
-            life.poll(
+            let state = life.poll(
                 local,
                 Poll {
                     selection: SELECTION,
@@ -349,19 +351,38 @@ mod tests {
                 },
                 self,
                 |_| Ok(()),
-            )
+            );
+            self.check_counters()?;
+            state
+        }
+
+        fn check_counters(&self) -> io::Result<()> {
+            if self.counter_overflow {
+                return Err(io::Error::other(
+                    "Synthetic transport read counters overflowed",
+                ));
+            }
+            Ok(())
         }
     }
 
     impl ReadOnlyTransport for Fake {
         fn metadata(&mut self, selection: Selection) -> Result<Metadata, Failure> {
             assert_eq!(selection, SELECTION);
-            self.reads.0 += 1;
+            let Some(reads) = self.reads.0.checked_add(1) else {
+                self.counter_overflow = true;
+                return Err(Failure::Incomplete);
+            };
+            self.reads.0 = reads;
             self.failure.map_or(Ok(self.metadata), Err)
         }
         fn media(&mut self, selection: Selection) -> Result<Vec<u8>, Failure> {
             assert_eq!(selection, SELECTION);
-            self.reads.1 += 1;
+            let Some(reads) = self.reads.1.checked_add(1) else {
+                self.counter_overflow = true;
+                return Err(Failure::Incomplete);
+            };
+            self.reads.1 = reads;
             Ok(self.bytes.clone())
         }
         fn cancelled(&self) -> bool {
@@ -436,6 +457,7 @@ mod tests {
                 &mut response,
                 |_| panic!("failed transport must not persist anything"),
             )?;
+            response.check_counters()?;
             assert_eq!(state, ReadState::Observed(expected_state));
             assert_eq!(response.reads, (1, 0));
             assert_eq!(local.pending, expected);
@@ -519,6 +541,7 @@ mod tests {
             &mut response,
             |_| Err(io::Error::other("fixture retention interrupted")),
         );
+        response.check_counters()?;
         assert!(denied.is_err() && local.peers.is_empty());
         assert_eq!(
             response.probe(&mut life, &mut local, 3, Some(&peer))?,
@@ -561,6 +584,7 @@ mod tests {
             &mut response,
             |_| Ok(()),
         )?;
+        response.check_counters()?;
         assert_eq!(result, ReadState::Observed(State::BindingMismatch));
         assert_eq!(response.reads, (6, 0));
         for failure in [
