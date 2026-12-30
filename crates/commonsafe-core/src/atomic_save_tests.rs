@@ -265,47 +265,70 @@ fn identical_bytes_at_a_new_inode_are_a_conflict() -> io::Result<()> {
 }
 
 #[test]
-fn cooperating_concurrent_saves_cannot_commit_the_same_snapshot() {
-    let test = TestWorkspace::new();
+fn cooperating_concurrent_saves_cannot_commit_the_same_snapshot() -> io::Result<()> {
+    let test = TestWorkspace(Workspace::new()?);
     let workspace = &test.0;
-    let source = workspace.snapshot().unwrap();
-    let first = edited_fixture("first-edit").unwrap();
-    let second = edited_fixture("second-edit").unwrap();
+    let source = workspace.snapshot()?;
+    let first = edited_fixture("first-edit")?;
+    let second = edited_fixture("second-edit")?;
 
-    thread::scope(|threads| {
+    thread::scope(|threads| -> io::Result<()> {
         let (holding, held) = mpsc::channel();
         let (release, resume) = mpsc::channel();
         let first_save = threads.spawn(|| {
             workspace.save(&source, &first, {
                 move |step| {
                     if step == Checkpoint::Locked {
-                        holding.send(()).unwrap();
-                        resume.recv().unwrap();
+                        holding.send(()).map_err(io::Error::other)?;
+                        resume.recv().map_err(io::Error::other)?;
                     }
                     Ok(())
                 }
             })
         });
-        held.recv().unwrap();
-        let contender = workspace.open_regular(LOCK).unwrap();
+        held.recv().map_err(io::Error::other)?;
+        let contender = workspace.open_regular(LOCK)?;
         let lock_attempt =
             // SAFETY: contender owns a live separate lock fd during this nonblocking probe; libc
             // does not assume ownership.
             check(unsafe { libc::flock(contender.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) });
         drop(contender);
         let second_save = threads.spawn(|| workspace.save(&source, &second, |_| Ok(())));
-        release.send(()).unwrap();
+        release.send(()).map_err(io::Error::other)?;
 
-        assert_eq!(lock_attempt.unwrap_err().kind(), io::ErrorKind::WouldBlock);
-        assert!(first_save.join().unwrap().is_ok());
-        let failure = second_save.join().unwrap().unwrap_err();
-        assert_eq!(failure.phase, Phase::Conflict);
-        assert_eq!(workspace.snapshot().unwrap().bytes, first);
         assert_eq!(
-            workspace.read(&failure.pending.unwrap()).unwrap().bytes,
+            lock_attempt
+                .err()
+                .ok_or_else(|| io::Error::other("Synthetic lock probe unexpectedly succeeded"))?
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        let first_result = match first_save.join() {
+            Ok(result) => result,
+            Err(_) => return Err(io::Error::other("First synthetic save worker panicked")),
+        };
+        assert!(first_result.is_ok());
+        let second_result = match second_save.join() {
+            Ok(result) => result,
+            Err(_) => return Err(io::Error::other("Second synthetic save worker panicked")),
+        };
+        let failure = second_result
+            .err()
+            .ok_or_else(|| io::Error::other("Second synthetic save unexpectedly succeeded"))?;
+        assert_eq!(failure.phase, Phase::Conflict);
+        assert_eq!(workspace.snapshot()?.bytes, first);
+        assert_eq!(
+            workspace
+                .read(
+                    &failure
+                        .pending
+                        .ok_or_else(|| io::Error::other("Missing synthetic pending save"))?
+                )?
+                .bytes,
             second
         );
-    });
+        Ok(())
+    })
 }
 
 #[test]
