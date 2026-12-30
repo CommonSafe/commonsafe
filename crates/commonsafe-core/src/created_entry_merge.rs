@@ -79,6 +79,22 @@ fn family<'a>(entry: &'a EntryRef<'_>) -> [Option<&'a Value<String>>; 4] {
     FAMILY.map(|key| entry.fields.get(key))
 }
 
+fn has_matching_field(
+    vault: &Vault,
+    sources: &[EntryId],
+    key: &str,
+    value: &Value<String>,
+) -> Result<bool, Refusal> {
+    for &source in sources {
+        let entry = vault.db.entry(source).ok_or(Refusal::Selection)?;
+        let existing = entry.fields.get(key).ok_or(Refusal::Unsupported)?;
+        if existing == value {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Plan {
     pub(crate) fn inspect(
         vault: &Vault,
@@ -130,10 +146,7 @@ impl Plan {
                 }
                 if key == fields::NOTES {
                     protected_notes |= value.is_protected();
-                    if !notes
-                        .iter()
-                        .any(|&id| vault.db.entry(id).unwrap().fields[key] == *value)
-                    {
+                    if !has_matching_field(vault, &notes, key, value)? {
                         notes.push(peer.id());
                     }
                     continue;
@@ -145,10 +158,7 @@ impl Plan {
                     return Err(Refusal::Unsupported);
                 }
                 let choices = fields.entry(key.clone()).or_default();
-                if !choices
-                    .iter()
-                    .any(|&id| vault.db.entry(id).unwrap().fields[key] == *value)
-                {
+                if !has_matching_field(vault, choices, key, value)? {
                     choices.push(peer.id());
                 }
             }
@@ -309,12 +319,14 @@ fn plan_attachments(
     let mut prior = BTreeMap::<&str, Vec<AttachmentId>>::new();
     let mut chosen = BTreeSet::new();
     let mut names = BTreeMap::new();
-    for (name, id) in all {
+    'attachments: for (name, id) in all {
         let originals = prior.entry(name).or_default();
-        if originals.iter().any(|old| {
-            vault.db.attachment(*old).unwrap().data == vault.db.attachment(id).unwrap().data
-        }) {
-            continue;
+        for &old in originals.iter() {
+            let original = vault.db.attachment(old).ok_or(Refusal::Unsupported)?;
+            let candidate = vault.db.attachment(id).ok_or(Refusal::Unsupported)?;
+            if original.data == candidate.data {
+                continue 'attachments;
+            }
         }
         originals.push(id);
         let mut final_name = name.to_owned();
