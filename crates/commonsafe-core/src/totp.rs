@@ -176,7 +176,12 @@ impl<'a> Settings<'a> {
             "SHA512" => totp_custom::<Sha512>(period, digits, seed, time),
             _ => return Err(Invalid),
         };
-        Ok((Zeroizing::new(code), time + period - time % period))
+        Ok((
+            Zeroizing::new(code),
+            time.checked_add(period)
+                .and_then(|end| end.checked_sub(time.checked_rem(period)?))
+                .ok_or(Invalid)?,
+        ))
     }
 }
 
@@ -259,7 +264,11 @@ pub(crate) fn fixture_provisioning_uri(
         utf8_percent_encode(issuer, NON_ALPHANUMERIC)
     )
     .map_err(|_| Invalid)?;
-    if uri.len() + "&secret=".len() + encoded.len() > MAX_URI_BYTES {
+    let uri_length = uri
+        .len()
+        .checked_add("&secret=".len())
+        .and_then(|length| length.checked_add(encoded.len()));
+    if uri_length.is_none_or(|length| length > MAX_URI_BYTES) {
         return Err(Invalid);
     }
     uri.push_str("&secret=");
