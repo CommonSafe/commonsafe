@@ -86,13 +86,12 @@ impl Fixture {
         Ok([load(first)?, load(second)?, load(third)?])
     }
 
-    fn earlier_draft(&self, heads: &[Committed; 3]) -> Vec<u8> {
-        self.editors[0]
+    fn earlier_draft(&self, heads: &[Committed; 3]) -> std::io::Result<Vec<u8>> {
+        let (draft, _) = self.editors[0]
             .workspace
             .read_current_recovery(&heads[0])
-            .unwrap()
-            .0
-            .bytes
+            .fixture("Read earlier synthetic draft")?;
+        Ok(draft.bytes)
     }
 
     fn verify(
@@ -103,7 +102,7 @@ impl Fixture {
     ) -> std::io::Result<()> {
         assert_eq!(reports, [(0, 1), (1, 2)]);
         assert_eq!(self.heads()?, heads);
-        assert_eq!(self.earlier_draft(&heads), earlier);
+        assert_eq!(self.earlier_draft(&heads)?, earlier);
         let [_, second, third] = self.editors.each_ref();
         let [_, second_head, third_head] = &heads;
         for (editor, head) in [(second, second_head), (third, third_head)] {
@@ -124,7 +123,7 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
         let bindings = fixture.bindings();
         let mut batch = Batch::open(&bindings, 1).fixture("Open route fixture batch")?;
         let mut reports = Vec::new();
-        let mut earlier = Vec::new();
+        let mut earlier = None;
         let handle = bindings
             .get(dirty)
             .fixture("Find synthetic fixture binding")?
@@ -137,7 +136,7 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
             |index, status| {
                 reports.push((index, status));
                 if (index, status) == (0, 1) {
-                    earlier = fixture.earlier_draft(&heads);
+                    earlier = Some(fixture.earlier_draft(&heads));
                     assert_eq!(crate::created_model::add(handle, "Fictional dirty edit"), 0);
                     assert_eq!(
                         with_session_result(handle, |live| live.app_owned_revision),
@@ -148,7 +147,11 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
             |_| {},
         );
         assert!(result.is_none());
-        fixture.verify(heads, earlier, reports)?;
+        fixture.verify(
+            heads,
+            earlier.fixture("Capture earlier synthetic draft")??,
+            reports,
+        )?;
     }
     Ok(())
 }
@@ -170,7 +173,7 @@ fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() -
     );
     let mut batch = Batch::open(&bindings, 1).fixture("Open route fixture batch")?;
     let mut reports = Vec::new();
-    let mut earlier = Vec::new();
+    let mut earlier = None;
     std::thread::scope(|threads| {
         let result = batch.stage(
             &bindings,
@@ -179,7 +182,7 @@ fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() -
             |index, status| {
                 reports.push((index, status));
                 if (index, status) == (0, 1) {
-                    earlier = fixture.earlier_draft(&heads);
+                    earlier = Some(fixture.earlier_draft(&heads));
                 }
             },
             |index| {
@@ -195,6 +198,10 @@ fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() -
         );
         assert!(result.is_none());
     });
-    fixture.verify(heads, earlier, reports)?;
+    fixture.verify(
+        heads,
+        earlier.fixture("Capture earlier synthetic draft")??,
+        reports,
+    )?;
     Ok(())
 }
