@@ -16,12 +16,9 @@ use crate::{
 };
 use keepass::db::EntryId;
 use std::sync::Arc;
-use std::{
-    ffi::{c_void, OsStr},
-    io,
-    os::unix::ffi::OsStrExt,
-    ptr,
-};
+use std::{ffi::c_void, io, ptr};
+#[cfg(target_os = "macos")]
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 use uuid::Uuid;
 
 #[cfg(test)]
