@@ -178,6 +178,11 @@ fn visit(session: u64, query: &[u8]) -> (i32, Rows) {
 
 type EntryRows = Vec<([u8; 16], String, String)>;
 
+struct EntryCapture {
+    rows: EntryRows,
+    valid_utf8: bool,
+}
+
 extern "C" fn collect_entry(
     context: *mut c_void,
     id16: *const u8,
@@ -186,25 +191,27 @@ extern "C" fn collect_entry(
     title: *const u8,
     title_len: usize,
 ) {
-    // SAFETY: The caller supplies an exclusive live EntryRows context plus a 16-byte initialized
-    // UUID and path/title spans valid for the synchronous visitor; all data is copied.
-    unsafe {
-        let rows = &mut *context.cast::<EntryRows>();
-        rows.push((
-            id16.cast::<[u8; 16]>().read(),
-            str::from_utf8(slice::from_raw_parts(path, path_len))
-                .unwrap()
-                .into(),
-            str::from_utf8(slice::from_raw_parts(title, title_len))
-                .unwrap()
-                .into(),
-        ));
-    }
+    // SAFETY: The caller supplies an exclusive live EntryCapture context for this synchronous visitor.
+    let capture = unsafe { &mut *context.cast::<EntryCapture>() };
+    // SAFETY: The fixture visitor supplies the initialized 16-byte UUID for this call.
+    let id = unsafe { id16.cast::<[u8; 16]>().read() };
+    // SAFETY: The borrowed path span is initialized and remains live until the visitor returns.
+    let path = unsafe { slice::from_raw_parts(path, path_len) };
+    // SAFETY: The borrowed title span is initialized and remains live until the visitor returns.
+    let title = unsafe { slice::from_raw_parts(title, title_len) };
+    let (Ok(path), Ok(title)) = (str::from_utf8(path), str::from_utf8(title)) else {
+        capture.valid_utf8 = false;
+        return;
+    };
+    capture.rows.push((id, path.into(), title.into()));
 }
 
 fn visit_entries(session: u64, query: &[u8]) -> (i32, EntryRows) {
-    let mut rows = EntryRows::new();
-    // SAFETY: The query spans a live immutable string, or is null at zero length; rows is a
+    let mut capture = EntryCapture {
+        rows: EntryRows::new(),
+        valid_utf8: true,
+    };
+    // SAFETY: The query spans a live immutable string, or is null at zero length; capture is a
     // separate exclusive live callback context.
     let status = unsafe {
         commonsafe_visit_entries(
@@ -215,11 +222,15 @@ fn visit_entries(session: u64, query: &[u8]) -> (i32, EntryRows) {
                 query.as_ptr()
             },
             query.len(),
-            (&mut rows as *mut EntryRows).cast(),
+            (&mut capture as *mut EntryCapture).cast(),
             Some(collect_entry),
         )
     };
-    (status, rows)
+    assert!(
+        capture.valid_utf8,
+        "Synthetic entry visitor returned invalid UTF-8"
+    );
+    (status, capture.rows)
 }
 
 fn details(session: u64, id: &[u8; 16]) -> (i32, Rows) {
@@ -237,32 +248,43 @@ fn details(session: u64, id: &[u8; 16]) -> (i32, Rows) {
     (status, rows)
 }
 
+struct PasswordCapture {
+    results: Vec<String>,
+    valid_utf8: bool,
+}
+
 extern "C" fn collect_password(context: *mut c_void, password: *const u8, len: usize) {
-    // SAFETY: The caller passes its exclusive live vector context and exactly len initialized
-    // password bytes during the synchronous callback; test copies the synthetic value.
-    unsafe {
-        let results = &mut *context.cast::<Vec<String>>();
-        results.push(
-            str::from_utf8(slice::from_raw_parts(password, len))
-                .unwrap()
-                .into(),
-        );
+    // SAFETY: The caller passes an exclusive live PasswordCapture context.
+    let capture = unsafe { &mut *context.cast::<PasswordCapture>() };
+    // SAFETY: The callback borrows exactly len initialized bytes and copies the synthetic value.
+    let bytes = unsafe { slice::from_raw_parts(password, len) };
+    if let Ok(value) = str::from_utf8(bytes) {
+        capture.results.push(value.into());
+    } else {
+        capture.valid_utf8 = false;
     }
 }
 
 fn reveal(session: u64, id: &[u8; 16]) -> (i32, Vec<String>) {
-    let mut results = Vec::new();
-    // SAFETY: The UUID and exclusive results context stay live through reveal; the visitor copies
+    let mut capture = PasswordCapture {
+        results: Vec::new(),
+        valid_utf8: true,
+    };
+    // SAFETY: The UUID and exclusive capture context stay live through reveal; the visitor copies
     // the borrowed data synchronously.
     let status = unsafe {
         commonsafe_reveal(
             session,
             id.as_ptr(),
-            (&mut results as *mut Vec<String>).cast(),
+            (&mut capture as *mut PasswordCapture).cast(),
             Some(collect_password),
         )
     };
-    (status, results)
+    assert!(
+        capture.valid_utf8,
+        "Synthetic reveal visitor returned invalid UTF-8"
+    );
+    (status, capture.results)
 }
 
 #[test]
