@@ -185,19 +185,20 @@ fn recovery_candidate_review_refuses_dirty_cancelled_substituted_and_historical_
 }
 
 #[test]
-fn recovery_candidate_requires_authenticated_ciphertext_even_with_a_valid_slot_digest() {
+fn recovery_candidate_requires_authenticated_ciphertext_even_with_a_valid_slot_digest(
+) -> std::io::Result<()> {
     let (editor, _cleanup) = fixture(PASSWORD);
     let (foreign, _foreign_cleanup) = fixture("Fictional independent passphrase");
-    let head = editor.workspace.load().unwrap();
-    let other = foreign.workspace.load().unwrap();
+    let head = editor.workspace.load()?;
+    let other = foreign.workspace.load()?;
     editor
         .workspace
-        .write_recovery(&head, &other.snapshot.bytes, || false, || {})
-        .unwrap();
-    let (draft, _) = editor.workspace.read_current_recovery(&head).unwrap();
+        .write_recovery(&head, &other.snapshot.bytes, || false, || {})?;
+    let (draft, _) = editor.workspace.read_current_recovery(&head)?;
     assert!(Review::open(&editor, editor.session()).is_none());
-    assert!(editor.workspace.load().unwrap() == head);
-    assert!(editor.workspace.read_current_recovery(&head).unwrap().0 == draft);
+    assert!(editor.workspace.load()? == head);
+    assert!(editor.workspace.read_current_recovery(&head)?.0 == draft);
+    Ok(())
 }
 
 fn ready(editor: &CreatedVault) -> Review {
