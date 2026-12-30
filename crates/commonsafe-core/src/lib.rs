@@ -1035,7 +1035,7 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_selected_fields_enforce_whole_callback_budgets() {
+    fn ordinary_selected_fields_enforce_whole_callback_budgets() -> std::io::Result<()> {
         extern "C" fn collect_details(
             context: *mut c_void,
             _: *const u8,
@@ -1060,15 +1060,28 @@ mod tests {
             (0, 8193, 0, false, true),
             (8192, 4097, 6144, false, true),
         ] {
-            let mut vault = Vault::open(DUPLICATES_FIXTURE, "commonsafe-test").unwrap();
+            let mut vault =
+                Vault::open(DUPLICATES_FIXTURE, "commonsafe-test").map_err(|error| {
+                    std::io::Error::other(format!(
+                        "Open synthetic selected-fields fixture: {error:?}"
+                    ))
+                })?;
             vault.save_key = None;
-            let id = vault.entries().next().unwrap().0;
-            let mut entry = vault.db.entry_mut(id).unwrap();
+            let id = vault
+                .entries()
+                .next()
+                .ok_or_else(|| std::io::Error::other("Read synthetic fixture entry"))?
+                .0;
+            let mut entry = vault
+                .db
+                .entry_mut(id)
+                .ok_or_else(|| std::io::Error::other("Find synthetic fixture entry"))?;
             entry.set_unprotected(fields::USERNAME, "u".repeat(username_len));
             entry.set_unprotected(fields::URL, "v".repeat(url_len));
             entry.set_protected(fields::PASSWORD, "p".repeat(password_len));
             let expected = vault.db.clone();
-            let handle = register_session(vault).unwrap();
+            let handle = register_session(vault)
+                .ok_or_else(|| std::io::Error::other("Register synthetic fixture session"))?;
             let mut details = Vec::<(usize, usize)>::new();
             let mut revealed = Vec::<usize>::new();
             // SAFETY: Both calls borrow a live UUID and their own distinct, correctly typed output
@@ -1112,6 +1125,7 @@ mod tests {
             commonsafe_lock(handle);
             assert!(with_session_result(handle, |_| Some(())).is_none());
         }
+        Ok(())
     }
 
     #[test]
