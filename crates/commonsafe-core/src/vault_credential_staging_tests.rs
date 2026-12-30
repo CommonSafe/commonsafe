@@ -1,3 +1,4 @@
+use super::super::spreadsheet_import::tests::FixtureResult;
 use super::*;
 use crate::{with_session_result, Vault};
 use keepass::db::{fields, Times, Value};
@@ -20,15 +21,18 @@ impl Drop for Cleanup {
     }
 }
 
-fn workspace() -> (CreatedVault, Cleanup) {
-    let editor = CreatedVault::new(ORIGINAL).unwrap();
+#[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+fn workspace() -> std::io::Result<(CreatedVault, Cleanup)> {
+    let editor = CreatedVault::new(ORIGINAL)?;
     let cleanup = Cleanup(editor.workspace.path().to_owned());
-    (editor, cleanup)
+    Ok((editor, cleanup))
 }
 
 #[test]
-fn credential_staging_reopens_rich_data_only_under_corresponding_passwords() {
-    let (mut editor, _cleanup) = workspace();
+#[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+fn credential_staging_reopens_rich_data_only_under_corresponding_passwords() -> std::io::Result<()>
+{
+    let (mut editor, _cleanup) = workspace()?;
     let id = with_session_result(editor.session(), |vault| {
         vault.db.meta.database_name = Some("Fictional rotation database".into());
         vault.db.meta.database_description = Some("Preserve noncredential settings".into());
@@ -55,68 +59,111 @@ fn credential_staging_reopens_rich_data_only_under_corresponding_passwords() {
         entry.set_protected(fields::PASSWORD, "Synthetic current value");
         Some(entry.id())
     })
-    .unwrap();
-    editor.save().unwrap();
-    let source = editor.workspace.load().unwrap();
-    let source_path = editor.workspace.path().join(source.name.to_str().unwrap());
-    let binding = CredentialStage::bind(&editor).unwrap();
+    .fixture("Seed synthetic rotation fixture")?;
+    editor.save()?;
+    let source = editor
+        .workspace
+        .load()
+        .fixture("Read synthetic fixture generation")?;
+    let source_path = editor.workspace.path().join(
+        source
+            .name
+            .to_str()
+            .fixture("Decode fixture generation name")?,
+    );
+    let binding = CredentialStage::bind(&editor).fixture("Bind synthetic fixture")?;
     let second = binding
         .seal_candidate(&editor, ORIGINAL, REPLACEMENT, |_| false)
-        .unwrap();
+        .fixture("Seal synthetic fixture candidate")?;
     let first = &source.snapshot.bytes;
     assert!(first != &second);
-    let original = Vault::open(first, ORIGINAL).unwrap();
-    let replacement = Vault::open(&second, REPLACEMENT).unwrap();
+    let original = Vault::open(first, ORIGINAL).fixture("Reopen original synthetic fixture")?;
+    let replacement = Vault::open(&second, REPLACEMENT).fixture("Reopen synthetic candidate")?;
     assert!(original.db == replacement.db && original.db.config == replacement.db.config);
     assert!(original.write_key().is_none() && replacement.write_key().is_none());
     assert!(Vault::open(first, REPLACEMENT).is_err() && Vault::open(&second, ORIGINAL).is_err());
     assert!(Vault::open(first, WRONG).is_err() && Vault::open(&second, WRONG).is_err());
 
-    let entry = replacement.db.entry(id).unwrap();
+    let entry = replacement.db.entry(id).fixture("Find synthetic entry")?;
     assert_eq!(entry.parent().name, "Synthetic nested group");
-    let live_binary = entry.attachment_by_name("Current alias").unwrap();
+    let live_binary = entry
+        .attachment_by_name("Current alias")
+        .fixture("Find synthetic current attachment")?;
     assert!(live_binary.data.is_protected() && live_binary.data.get().as_slice() == [0, 17, 255]);
-    let prior = entry.historical(0).unwrap();
+    let prior = entry
+        .historical(0)
+        .fixture("Find synthetic history record")?;
     assert_eq!(
-        prior.attachment_by_name("Original alias").unwrap().id(),
+        prior
+            .attachment_by_name("Original alias")
+            .fixture("Find synthetic historical attachment")?
+            .id(),
         live_binary.id()
     );
-    assert!(entry.fields["Synthetic protected field"].is_protected());
-    assert!(editor.verified_latest().unwrap() == source.snapshot);
-    assert!(fs::read(source_path).unwrap() == *first);
+    assert!(entry
+        .fields
+        .get("Synthetic protected field")
+        .fixture("Find synthetic field")?
+        .is_protected());
+    assert!(
+        editor
+            .verified_latest()
+            .fixture("Read verified fixture head")?
+            == source.snapshot
+    );
+    assert!(fs::read(source_path)? == *first);
     if let Some(python) = std::env::var_os("COMMONSAFE_ROTATION_FIXTURE_PYTHON") {
-        independent_check(python, first, &second);
+        independent_check(python, first, &second)?;
     }
+    Ok(())
 }
 
-fn independent_check(python: std::ffi::OsString, first: &[u8], second: &[u8]) {
+#[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+fn independent_check(
+    python: std::ffi::OsString,
+    first: &[u8],
+    second: &[u8],
+) -> std::io::Result<()> {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/compatibility-rich/check_credential_staging.py");
     let mut child = Command::new(python)
         .arg(script)
         .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
+        .spawn()?;
+    let mut input = child
+        .stdin
+        .take()
+        .fixture("Open independent fixture reader input")?;
     for bytes in [first, second] {
-        input
-            .write_all(&u32::try_from(bytes.len()).unwrap().to_le_bytes())
-            .unwrap();
-        input.write_all(bytes).unwrap();
+        input.write_all(
+            &u32::try_from(bytes.len())
+                .fixture("Measure synthetic fixture frame")?
+                .to_le_bytes(),
+        )?;
+        input.write_all(bytes)?;
     }
     drop(input);
-    assert!(child.wait().unwrap().success());
+    assert!(child.wait()?.success());
+    Ok(())
 }
 
 #[test]
-fn credential_staging_refuses_stale_locked_read_only_or_cancelled_reviews() {
-    let (mut editor, _cleanup) = workspace();
+fn credential_staging_refuses_stale_locked_read_only_or_cancelled_reviews() -> std::io::Result<()> {
+    let (mut editor, _cleanup) = workspace()?;
     assert!(CredentialStage::bind(&editor).is_none());
-    editor.save().unwrap();
-    let binding = CredentialStage::bind(&editor).unwrap();
-    let first = editor.workspace.load().unwrap();
-    let original_path = editor.workspace.path().join(first.name.to_str().unwrap());
-    let (other, _other) = workspace();
+    editor.save()?;
+    let binding = CredentialStage::bind(&editor).fixture("Bind synthetic fixture")?;
+    let first = editor
+        .workspace
+        .load()
+        .fixture("Read synthetic fixture generation")?;
+    let original_path = editor.workspace.path().join(
+        first
+            .name
+            .to_str()
+            .fixture("Decode fixture generation name")?,
+    );
+    let (other, _other) = workspace()?;
     for (owner, old, new) in [
         (&other, ORIGINAL, REPLACEMENT),
         (&editor, WRONG, REPLACEMENT),
@@ -146,16 +193,16 @@ fn credential_staging_refuses_stale_locked_read_only_or_cancelled_reviews() {
         .seal_candidate(&editor, ORIGINAL, REPLACEMENT, |_| false)
         .is_none());
 
-    let bound_again = CredentialStage::bind(&editor).unwrap();
+    let bound_again = CredentialStage::bind(&editor).fixture("Bind synthetic fixture")?;
     assert_eq!(editor.add("Uncommitted synthetic edit"), 0);
     assert!(bound_again
         .seal_candidate(&editor, ORIGINAL, REPLACEMENT, |_| false)
         .is_none());
     editor.lock();
     assert_ne!(editor.resume_editing(ORIGINAL), 0);
-    let bound_again = CredentialStage::bind(&editor).unwrap();
+    let bound_again = CredentialStage::bind(&editor).fixture("Bind synthetic fixture")?;
     let concurrent =
-        std::sync::Mutex::new(CreatedVault::open_owned(editor.workspace.id(), ORIGINAL).unwrap());
+        std::sync::Mutex::new(CreatedVault::open_owned(editor.workspace.id(), ORIGINAL)?);
     let output = bound_again.seal_candidate(&editor, ORIGINAL, REPLACEMENT, |phase| {
         if phase == Phase::Return {
             std::thread::scope(|scope| {
@@ -172,6 +219,15 @@ fn credential_staging_refuses_stale_locked_read_only_or_cancelled_reviews() {
         false
     });
     assert!(output.is_none());
-    assert!(fs::read(original_path).unwrap() == first.snapshot.bytes);
-    assert!(editor.workspace.load().unwrap().snapshot.bytes != first.snapshot.bytes);
+    assert!(fs::read(original_path)? == first.snapshot.bytes);
+    assert!(
+        editor
+            .workspace
+            .load()
+            .fixture("Read synthetic fixture generation")?
+            .snapshot
+            .bytes
+            != first.snapshot.bytes
+    );
+    Ok(())
 }
