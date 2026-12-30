@@ -327,6 +327,7 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
         .map(|entry| entry.map(|entry| entry.file_name()))
         .collect::<std::io::Result<_>>()?;
     let mut candidate_replaced = ready(&editor)?;
+    let fixture_completed = std::sync::atomic::AtomicBool::new(false);
     assert_eq!(
         candidate_replaced.adopt(
             &mut editor,
@@ -340,15 +341,22 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
                             entry.file_name().to_string_lossy().starts_with("created-")
                                 && !known.contains(&entry.file_name())
                         })
-                        .expect("fixture's unpublished generation");
+                        .ok_or_else(|| {
+                            std::io::Error::other("Synthetic fixture generation missing")
+                        })?;
                     let old = workspace_path.join("fixture-replaced-generation");
                     fs::rename(new.path(), &old)?;
                     fs::copy(&old, new.path())?;
+                    fixture_completed.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
                 Ok(())
             }
         ),
         Adoption::Refused
+    );
+    assert!(
+        fixture_completed.load(std::sync::atomic::Ordering::Relaxed),
+        "Synthetic fixture setup failed before the expected refusal"
     );
     assert!(editor.workspace.load()? == head);
     assert!(fs::read(&draft_path)? == bytes);
