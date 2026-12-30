@@ -57,6 +57,44 @@ fn filenames(path: &Path, prefix: &str) -> io::Result<Vec<PathBuf>> {
 }
 
 #[test]
+fn workspace_initialization_reports_completed_cleanup() -> io::Result<()> {
+    let mut created = None;
+    let result = Workspace::initialize(|workspace| {
+        created = Some(workspace.path().to_owned());
+        Err(io::Error::other("fictional initialization error"))
+    });
+    let Err(failure) = result else {
+        return Err(io::Error::other(
+            "fixture initialization unexpectedly succeeded",
+        ));
+    };
+    let created = created.ok_or_else(|| io::Error::other("fixture was not prepared"))?;
+    assert!(!created.exists());
+    assert_eq!(
+        failure.to_string(),
+        "workspace initialization failed (Other); cleanup completed"
+    );
+    Ok(())
+}
+
+#[test]
+fn workspace_cleanup_report_preserves_primary_and_redacts_secondary() {
+    let failure = InitializationFailure::with_cleanup(
+        io::Error::from_raw_os_error(libc::ENOSPC),
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "fictional secondary diagnostic",
+        )),
+    );
+    assert_eq!(failure.primary_kind(), io::ErrorKind::StorageFull);
+    assert_eq!(
+        format!("{failure:?}"),
+        "workspace initialization failed (StorageFull); cleanup failed (PermissionDenied)"
+    );
+    assert_eq!(failure.into_primary().raw_os_error(), Some(libc::ENOSPC));
+}
+
+#[test]
 fn saves_and_restores_the_encrypted_backup() -> io::Result<()> {
     let test = TestWorkspace(Workspace::new()?);
     let workspace = &test.0;

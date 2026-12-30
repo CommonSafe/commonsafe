@@ -33,7 +33,8 @@ fn main() -> io::Result<()> {
         return Err(io::Error::other("usage: atomic_save (no arguments)"));
     }
     let candidate = edited_fixture("synthetic-after")?;
-    let workspace = Workspace::new()?;
+    let workspace = Workspace::new_reported()
+        .map_err(|failure| io::Error::new(failure.primary_kind(), failure))?;
     println!("workspace={}", workspace.path().display());
     let source = workspace.snapshot()?;
     match workspace.save(&source, &candidate, |_| Ok(())) {
