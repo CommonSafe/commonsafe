@@ -11,10 +11,12 @@ const COMMON_LABEL: &str = "Fictional Café: 0008/a?b";
 
 fn put(bytes: &mut Vec<u8>, mut number: u64) {
     while number >= 128 {
-        bytes.push(number as u8 | 0x80);
+        let [low, ..] = number.to_le_bytes();
+        bytes.push(low | 0x80);
         number >>= 7;
     }
-    bytes.push(number as u8);
+    let [low, ..] = number.to_le_bytes();
+    bytes.push(low);
 }
 
 fn number(bytes: &mut Vec<u8>, field: u64, value: u64) {
