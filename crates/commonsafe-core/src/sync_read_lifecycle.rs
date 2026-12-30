@@ -326,7 +326,7 @@ mod tests {
             local: &mut Coordinator,
             now: u64,
             peer: Option<&Snapshot>,
-        ) -> ReadState {
+        ) -> io::Result<ReadState> {
             self.probe_event(life, local, Event::Reconnect, now, peer)
         }
 
@@ -337,7 +337,7 @@ mod tests {
             event: Event,
             now: u64,
             peer: Option<&Snapshot>,
-        ) -> ReadState {
+        ) -> io::Result<ReadState> {
             life.poll(
                 local,
                 Poll {
@@ -350,7 +350,6 @@ mod tests {
                 self,
                 |_| Ok(()),
             )
-            .unwrap()
         }
     }
 
@@ -379,12 +378,12 @@ mod tests {
 
         // An initial open verifies the exact selected file; a premature tick does no I/O.
         assert_eq!(
-            response.probe_event(&mut life, &mut local, Event::Open, 0, None),
+            response.probe_event(&mut life, &mut local, Event::Open, 0, None)?,
             ReadState::Observed(State::Pending)
         );
         assert_eq!(response.reads, (2, 1));
         assert_eq!(
-            response.probe_event(&mut life, &mut local, Event::Tick, 1, None),
+            response.probe_event(&mut life, &mut local, Event::Tick, 1, None)?,
             ReadState::Deferred
         );
         assert_eq!(response.reads, (2, 1));
@@ -392,20 +391,20 @@ mod tests {
         // A resume can detect expired access immediately, even before the next tick.
         response.failure = Some(Failure::Denied);
         assert_eq!(
-            response.probe_event(&mut life, &mut local, Event::Resume, 2, None),
+            response.probe_event(&mut life, &mut local, Event::Resume, 2, None)?,
             ReadState::Observed(State::Denied)
         );
         assert_eq!(response.reads, (3, 1));
         response.failure = None;
         assert_eq!(
-            response.probe_event(&mut life, &mut local, Event::Tick, 100, None),
+            response.probe_event(&mut life, &mut local, Event::Tick, 100, None)?,
             ReadState::Deferred
         );
         assert_eq!(response.reads, (3, 1));
 
         // Explicit resume probes access again and re-verifies media, not stale metadata.
         assert_eq!(
-            response.probe_event(&mut life, &mut local, Event::Resume, 101, None),
+            response.probe_event(&mut life, &mut local, Event::Resume, 101, None)?,
             ReadState::Observed(State::Pending)
         );
         assert_eq!(response.reads, (5, 2));
@@ -452,31 +451,31 @@ mod tests {
         let mut local = local()?;
         let mut response = Fake::new(2, &local.pending.base.bytes);
         assert_eq!(
-            response.probe(&mut life, &mut local, 0, None),
+            response.probe(&mut life, &mut local, 0, None)?,
             ReadState::Observed(State::Pending)
         );
         assert_eq!(response.reads, (2, 1));
         assert_eq!(
-            response.probe(&mut life, &mut local, 1, None),
+            response.probe(&mut life, &mut local, 1, None)?,
             ReadState::Unchanged
         );
         assert_eq!(response.reads, (3, 1));
         response.metadata.version = 1;
         assert_eq!(
-            response.probe(&mut life, &mut local, 2, None),
+            response.probe(&mut life, &mut local, 2, None)?,
             ReadState::Observed(State::Incomplete)
         );
         assert_eq!(response.reads, (4, 1));
         let mut restart = Lifecycle::new(SELECTION);
         response.metadata.version = 2;
         assert_eq!(
-            response.probe(&mut restart, &mut local, 0, None),
+            response.probe(&mut restart, &mut local, 0, None)?,
             ReadState::Observed(State::Pending)
         );
         assert_eq!(response.reads, (6, 2));
         restart.lock();
         assert_eq!(
-            response.probe(&mut restart, &mut local, 1, None),
+            response.probe(&mut restart, &mut local, 1, None)?,
             ReadState::Observed(State::Stale)
         );
         assert_eq!(response.reads, (6, 2));
@@ -495,14 +494,14 @@ mod tests {
         )?;
         let mut response = Fake::new(2, &peer.bytes);
         assert_eq!(
-            response.probe(&mut life, &mut local, 0, None),
+            response.probe(&mut life, &mut local, 0, None)?,
             ReadState::Observed(State::UnknownLineage)
         );
         assert!(local.peers.is_empty());
         let mut cancelled = Fake::new(2, &peer.bytes);
         cancelled.cancel_after_media = true;
         assert_eq!(
-            cancelled.probe(&mut life, &mut local, 1, Some(&peer)),
+            cancelled.probe(&mut life, &mut local, 1, Some(&peer))?,
             ReadState::Observed(State::Stale)
         );
         assert_eq!(cancelled.reads, (1, 1));
@@ -522,7 +521,7 @@ mod tests {
         );
         assert!(denied.is_err() && local.peers.is_empty());
         assert_eq!(
-            response.probe(&mut life, &mut local, 3, Some(&peer)),
+            response.probe(&mut life, &mut local, 3, Some(&peer))?,
             ReadState::Observed(State::Conflict)
         );
         assert_eq!(local.pending, initial);
@@ -538,12 +537,12 @@ mod tests {
         response.failure = Some(Failure::Throttled);
         for (now, delay) in [(0, 5), (5, 10), (15, 20), (35, 40), (75, 60), (135, 60)] {
             assert_eq!(
-                response.probe(&mut life, &mut local, now, None),
+                response.probe(&mut life, &mut local, now, None)?,
                 ReadState::Throttled
             );
             let calls = response.reads;
             assert_eq!(
-                response.probe(&mut life, &mut local, now + delay - 1, None),
+                response.probe(&mut life, &mut local, now + delay - 1, None)?,
                 ReadState::Deferred
             );
             assert_eq!(response.reads, calls);
@@ -574,7 +573,7 @@ mod tests {
             let mut restarted = Lifecycle::new(SELECTION);
             response.failure = Some(failure);
             assert_eq!(
-                response.probe(&mut restarted, &mut local, 0, None),
+                response.probe(&mut restarted, &mut local, 0, None)?,
                 failure.into()
             );
             assert_eq!(local.pending.base.bytes, b"opaque fixture base");
