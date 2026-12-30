@@ -390,8 +390,7 @@ fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries(
             .fixture("Read synthetic fixture generation")?
             == base
     );
-    check_with_pykeepass(&base.snapshot.bytes, candidate);
-    Ok(())
+    check_with_pykeepass(&base.snapshot.bytes, candidate)
 }
 
 #[test]
@@ -488,13 +487,13 @@ fn auth_migration_aborts_stale_locked_unreviewed_and_interrupted_stages() {
     );
 }
 
-fn check_with_pykeepass(original: &[u8], candidate: &[u8]) {
+fn check_with_pykeepass(original: &[u8], candidate: &[u8]) -> std::io::Result<()> {
     use std::{
-        io::Write,
+        io::{self, Write},
         process::{Command, Stdio},
     };
     let Some(python) = std::env::var_os("COMMONSAFE_AUTH_MIGRATION_FIXTURE_PYTHON") else {
-        return;
+        return Ok(());
     };
     let mut child = Command::new(python)
         .arg(
@@ -502,15 +501,25 @@ fn check_with_pykeepass(original: &[u8], candidate: &[u8]) {
                 .join("../../fixtures/authenticator-migration/check_staging.py"),
         )
         .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut pipe = child.stdin.take().unwrap();
-    for bytes in [original, candidate] {
-        pipe.write_all(&(bytes.len() as u32).to_le_bytes()).unwrap();
-        pipe.write_all(bytes).unwrap();
-    }
-    drop(pipe);
-    assert!(child.wait().unwrap().success());
+        .spawn()?;
+    let sent = (|| -> io::Result<()> {
+        let mut pipe = child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("Missing independent fixture reader input pipe"))?;
+        for bytes in [original, candidate] {
+            let size = u32::try_from(bytes.len())
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+            pipe.write_all(&size.to_le_bytes())?;
+            pipe.write_all(bytes)?;
+        }
+        Ok(())
+    })();
+    // The pipe closes when the send finishes so the reader sees EOF, even on error.
+    let status = child.wait();
+    sent?;
+    assert!(status?.success());
+    Ok(())
 }
 
 const INTERRUPT_CHILD: &str =
