@@ -251,8 +251,10 @@ fn unknown_xml_extensions_are_lost_in_an_isolated_roundtrip() {
 fn duplicate_current_uuid_is_distinct_from_history_reusing_its_entry_uuid() {
     let uuid = "<UUID>AAAAAAAAAAAAAAAAAAAACw==</UUID>";
     assert_eq!(
-        xml(MATRIX[0].1).matches(uuid).count(),
-        2,
+        MATRIX
+            .first()
+            .map(|(_, bytes)| xml(bytes).matches(uuid).count()),
+        Some(2),
         "entry and history"
     );
     assert_eq!(
