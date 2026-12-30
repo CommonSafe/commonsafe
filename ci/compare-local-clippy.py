@@ -1,11 +1,11 @@
 """Compare two reviewer-generated Mac Cargo JSONL audit logs without running tools."""
 
 import argparse
-from collections import Counter
 import json
-from pathlib import Path
 import posixpath
 import sys
+from collections import Counter
+from pathlib import Path
 
 RULES = frozenset(
     (

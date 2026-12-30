@@ -3,10 +3,10 @@
 import contextlib
 import io
 import json
-from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from pathlib import Path
 
 HELPER = runpy.run_path(str(Path(__file__).with_name("compare-local-clippy.py")))
 PATH = "src/fictional.rs"

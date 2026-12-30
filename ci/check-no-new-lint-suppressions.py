@@ -4,13 +4,13 @@ This guard complements, not replaces, complete lint and independent diff review.
 It compares directive multiplicities within each path (not individual item scopes);
 moves or changes within an existing attribute still need independent review.
 """
-from collections import Counter
-from pathlib import PurePosixPath
 import argparse
 import re
 import subprocess
 import sys
 import tomllib
+from collections import Counter
+from pathlib import PurePosixPath
 
 RUST_ATTRIBUTE = re.compile(
     r"#\s*!?\s*\[\s*(?:allow|expect|cfg_attr)\s*\(.*?\)\s*\]",
