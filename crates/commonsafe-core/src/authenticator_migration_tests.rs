@@ -599,7 +599,7 @@ fn auth_migration_interruption_child() -> std::io::Result<()> {
             .map_err(std::io::Error::other)?,
     );
     let editor = CreatedVault::open_store(CreatedStore::in_library(library, vault)?, PASSWORD)?;
-    let _ = complete(&editor, group)?.stage(
+    let outcome = complete(&editor, group)?.stage(
         &editor,
         &APPROVED,
         true,
@@ -613,7 +613,14 @@ fn auth_migration_interruption_child() -> std::io::Result<()> {
             }
         },
     );
-    panic!("interruption checkpoint was not reached");
+    match outcome {
+        Ok(_) => Err(std::io::Error::other(
+            "interruption checkpoint was not reached",
+        )),
+        Err(error) => Err(std::io::Error::other(format!(
+            "Synthetic stage failed before interruption: {error:?}"
+        ))),
+    }
 }
 
 #[test]
