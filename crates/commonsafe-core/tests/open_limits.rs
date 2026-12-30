@@ -10,24 +10,22 @@ fn with_nested_groups(group: &mut keepass::db::GroupMut<'_>, remaining: usize) {
 }
 
 #[test]
-fn opens_ordinary_synthetic_xml_and_rejects_excessive_depth() {
+fn opens_ordinary_synthetic_xml_and_rejects_excessive_depth(
+) -> Result<(), keepass::db::DatabaseSaveError> {
     let mut database = Database::new();
     database.config.kdf_config = KdfConfig::Aes { rounds: 1000 };
     let mut bytes = Vec::new();
-    database
-        .save(&mut bytes, DatabaseKey::new().with_password(MASTER))
-        .unwrap();
+    database.save(&mut bytes, DatabaseKey::new().with_password(MASTER))?;
     assert!(Vault::open(&bytes, MASTER).is_ok());
 
     with_nested_groups(&mut database.root_mut(), 50);
     bytes.clear();
-    database
-        .save(&mut bytes, DatabaseKey::new().with_password(MASTER))
-        .unwrap();
+    database.save(&mut bytes, DatabaseKey::new().with_password(MASTER))?;
     assert!(matches!(
         Vault::open(&bytes, MASTER),
         Err(Error::InvalidDatabase)
     ));
+    Ok(())
 }
 
 #[test]
@@ -95,7 +93,8 @@ fn rejects_same_thread_callback_reentry_and_keeps_the_original_session() {
 }
 
 #[test]
-fn rejects_a_valid_synthetic_vault_outside_the_supported_kdf_profile() {
+fn rejects_a_valid_synthetic_vault_outside_the_supported_kdf_profile(
+) -> Result<(), keepass::db::DatabaseSaveError> {
     let mut database = Database::new();
     let KdfConfig::Argon2 {
         ref mut iterations, ..
@@ -105,13 +104,12 @@ fn rejects_a_valid_synthetic_vault_outside_the_supported_kdf_profile() {
     };
     *iterations = 65;
     let mut bytes = Vec::new();
-    database
-        .save(&mut bytes, DatabaseKey::new().with_password(MASTER))
-        .unwrap();
+    database.save(&mut bytes, DatabaseKey::new().with_password(MASTER))?;
     assert!(matches!(
         Vault::open(&bytes, MASTER),
         Err(Error::InvalidDatabase)
     ));
+    Ok(())
 }
 
 #[test]
