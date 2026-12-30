@@ -513,7 +513,11 @@ pub unsafe extern "C" fn commonsafe_synthetic_batch_stage(
             // and the caller guarantees count initialized bytes until return.
             unsafe { std::slice::from_raw_parts(choices, count) },
             cancelled,
-            |route, status| report(context, route as u32, status, 0),
+            |route, status| {
+                if let Ok(route) = u32::try_from(route) {
+                    report(context, route, status, 0);
+                }
+            },
             |_| {},
         )
         .map_or(1, |()| 0)

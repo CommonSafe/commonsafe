@@ -133,12 +133,18 @@ impl Plan {
                 return Err(Refusal::Unsupported);
             }
             let bundle = family(peer);
-            if bundle.iter().any(Option::is_some)
-                && !credentials
-                    .iter()
-                    .any(|&id| family(&vault.db.entry(id).unwrap()) == bundle)
-            {
-                credentials.push(peer.id());
+            if bundle.iter().any(Option::is_some) {
+                let mut matched = false;
+                for &id in &credentials {
+                    let existing = vault.db.entry(id).ok_or(Refusal::Selection)?;
+                    if family(&existing) == bundle {
+                        matched = true;
+                        break;
+                    }
+                }
+                if !matched {
+                    credentials.push(peer.id());
+                }
             }
             for (key, value) in &peer.fields {
                 if FAMILY.contains(&key.as_str()) {

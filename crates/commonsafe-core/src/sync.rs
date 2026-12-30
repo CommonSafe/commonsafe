@@ -177,8 +177,9 @@ impl Coordinator {
             || peers.iter().enumerate().any(|(index, peer)| {
                 pending.child_state(peer).is_some()
                     || peer.revision == pending.candidate.revision
-                    || peers[..index]
+                    || peers
                         .iter()
+                        .take(index)
                         .any(|older| older.revision == peer.revision)
             })
         {
