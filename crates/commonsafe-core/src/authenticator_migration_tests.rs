@@ -55,7 +55,7 @@ fn uri(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn auth_migration_wire_rejects_malformed_unsupported_and_oversized_data() {
+fn auth_migration_wire_rejects_malformed_unsupported_and_oversized_data() -> std::io::Result<()> {
     let valid = sample(b"public fictional bytes", b"Fictional", 1, 1, 2);
     for (input, expected) in [
         ("otpauth-migration://elsewhere?data=YQ==", Error::Wire),
@@ -130,8 +130,19 @@ fn auth_migration_wire_rejects_malformed_unsupported_and_oversized_data() {
     let mut signed = Batch::default();
     signed
         .receive(&uri(&payload(&[&valid], 1, 1, 0, u64::MAX)))
-        .unwrap();
-    assert_eq!(signed.complete().unwrap().len(), 1);
+        .map_err(|error| {
+            std::io::Error::other(format!("Read synthetic wire fixture: {error:?}"))
+        })?;
+    assert_eq!(
+        signed
+            .complete()
+            .map_err(|error| std::io::Error::other(format!(
+                "Read completed synthetic wire fixture: {error:?}"
+            )))?
+            .len(),
+        1
+    );
+    Ok(())
 }
 
 #[test]

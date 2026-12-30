@@ -704,10 +704,10 @@ fn abi_generates_without_editing_and_checks_lengths_and_session() {
     for length in [16, 24, 128] {
         let (status, passwords) = generate(session, length);
         assert_eq!((status, passwords.len()), (0, 1));
-        assert_eq!(passwords[0].len(), length);
-        assert!(passwords[0]
+        assert_eq!(passwords.first().map(Vec::len), Some(length));
+        assert!(passwords.first().is_some_and(|password| password
             .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte)));
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte))));
     }
     let generated = generate(session, 24).1.pop().unwrap();
     assert_ne!(generated, generate(session, 24).1[0]);

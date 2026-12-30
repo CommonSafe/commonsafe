@@ -105,12 +105,14 @@ impl Drop for DisposableDir {
     }
 }
 
-fn inspect(bytes: &[u8], expected: &[&str]) {
-    let vault = Vault::open(bytes, PASSWORD).unwrap();
+fn inspect(bytes: &[u8], expected: &[&str]) -> io::Result<()> {
+    let vault = Vault::open(bytes, PASSWORD)
+        .map_err(|error| io::Error::other(format!("Read synthetic snapshot fixture: {error:?}")))?;
     assert!(vault.write_key().is_none());
     let mut titles: Vec<_> = vault.entries().map(|(_, title)| title).collect();
     titles.sort();
     assert_eq!(titles, expected);
+    Ok(())
 }
 
 fn saved_context(child: &mut Child) -> io::Result<(PathBuf, String)> {
@@ -164,7 +166,7 @@ fn created_snapshots_survive_interruption() -> io::Result<()> {
         );
         let prior_path = dir.0.join(prior_name);
         let prior = fs::read(&prior_path)?;
-        inspect(&prior, &["Previously saved"]);
+        inspect(&prior, &["Previously saved"])?;
         child
             .0
             .stdin
@@ -201,7 +203,7 @@ fn created_snapshots_survive_interruption() -> io::Result<()> {
                 inspect(
                     &fs::read(candidate)?,
                     &["New candidate", "Previously saved"],
-                );
+                )?;
             }
             CreatedCheckpoint::AfterPublish
             | CreatedCheckpoint::BeforeManifestCommit
@@ -217,7 +219,7 @@ fn created_snapshots_survive_interruption() -> io::Result<()> {
                 inspect(
                     &fs::read(candidate)?,
                     &["New candidate", "Previously saved"],
-                );
+                )?;
             }
         }
         let restarted = CreatedVault::open_owned(id, PASSWORD)?;
@@ -228,7 +230,7 @@ fn created_snapshots_survive_interruption() -> io::Result<()> {
             .snapshot
             .bytes;
         if step == CreatedCheckpoint::AfterManifestCommit {
-            inspect(selected, &["New candidate", "Previously saved"]);
+            inspect(selected, &["New candidate", "Previously saved"])?;
         } else {
             assert_eq!(selected, &prior);
         }
@@ -327,7 +329,7 @@ fn created_vault_reopens_in_a_new_process() -> io::Result<()> {
     let dir = DisposableDir(path);
     let first = dir.0.join(first_name);
     let first_bytes = fs::read(&first)?;
-    inspect(&first_bytes, &["First process"]);
+    inspect(&first_bytes, &["First process"])?;
 
     let mut denied = restart_child("refuse", Some(id))?;
     assert!(denied.wait_bounded().success());
@@ -338,7 +340,7 @@ fn created_vault_reopens_in_a_new_process() -> io::Result<()> {
     let second = dir.0.join(second_name);
     assert_ne!(first, second);
     assert_eq!(fs::read(&first)?, first_bytes);
-    inspect(&fs::read(second)?, &["First process", "Second process"]);
+    inspect(&fs::read(second)?, &["First process", "Second process"])?;
     Ok(())
 }
 
@@ -382,7 +384,7 @@ fn changed_manifest_directory_and_snapshot_are_refused() -> std::io::Result<()> 
     // Bytes can still open read-only by the generic entry point, but the changed
     // version identity can no longer grant access through the committed workspace.
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    inspect(&fs::read(snapshot_path)?, &["Saved"]);
+    inspect(&fs::read(snapshot_path)?, &["Saved"])?;
     Ok(())
 }
 
@@ -397,6 +399,6 @@ fn a_second_editor_cannot_publish_over_a_newer_commit() -> io::Result<()> {
     assert_eq!(second.add("Stale edit"), 0);
     assert!(second.save().is_err());
     let latest = first.workspace.load()?;
-    inspect(&latest.snapshot.bytes, &["From first"]);
+    inspect(&latest.snapshot.bytes, &["From first"])?;
     Ok(())
 }
