@@ -9,7 +9,14 @@ const MARKER: &str = "fictional reuse marker";
 struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "Synthetic checkup fixture cleanup failed: {:?}",
+                    error.kind()
+                );
+            }
+        }
     }
 }
 
