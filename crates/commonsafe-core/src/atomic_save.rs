@@ -282,12 +282,6 @@ impl Workspace {
         checkpoint: impl FnMut(Checkpoint) -> io::Result<()>,
     ) -> Result<(CString, CString), Failure> {
         self.stage_save(source, candidate, false, checkpoint)
-            .map(|(backup, saved)| {
-                (
-                    backup,
-                    saved.expect("independent save retains its candidate"),
-                )
-            })
     }
 
     #[deny(clippy::undocumented_unsafe_blocks)]
@@ -297,11 +291,8 @@ impl Workspace {
         candidate: &[u8],
         replace_source: bool,
         mut checkpoint: impl FnMut(Checkpoint) -> io::Result<()>,
-    ) -> Result<(CString, Option<CString>), Failure> {
-        let mut phase = Phase::BeforeReplace;
-        let mut pending = None;
-        let mut backup = None;
-        let result = (|| {
+    ) -> Result<(CString, CString), Failure> {
+        let (lock, pending_name, backup_name) = (|| {
             let lock = self.open_regular(LOCK)?;
             // Each save opens a fresh description of the stable lock inode.
             // SAFETY: lock owns a live validated lock descriptor; flock borrows its fd, which is
@@ -314,16 +305,29 @@ impl Workspace {
                 CString::new(format!("pending-{id}.kdbx")).map_err(io::Error::other)?;
             let backup_name =
                 CString::new(format!("backup-{id}.kdbx")).map_err(io::Error::other)?;
+            Ok((lock, pending_name, backup_name))
+        })()
+        .map_err(|cause| Failure {
+            phase: Phase::BeforeReplace,
+            cause,
+            pending: None,
+            backup: None,
+        })?;
+
+        let mut phase = Phase::BeforeReplace;
+        let mut pending_retained = false;
+        let mut backup_retained = false;
+        let result = (|| {
             self.create_checked(&pending_name, candidate, || {
                 checkpoint(Checkpoint::DuringStageWrite)
             })?;
-            let pending_name = pending.insert(pending_name);
+            pending_retained = true;
             self.dir.sync_all()?;
 
             self.create_checked(&backup_name, &source.bytes, || {
                 checkpoint(Checkpoint::DuringBackupWrite)
             })?;
-            backup = Some(backup_name);
+            backup_retained = true;
             self.dir.sync_all()?;
 
             checkpoint(Checkpoint::BeforeReplace)?;
@@ -336,21 +340,23 @@ impl Workspace {
             phase = Phase::BeforeReplace;
             if replace_source {
                 checkpoint(Checkpoint::Rename)?;
-                self.replace(pending_name.as_c_str(), VAULT)?;
-                pending = None;
+                self.replace(&pending_name, VAULT)?;
+                pending_retained = false;
             }
 
             phase = Phase::AfterReplace;
             checkpoint(Checkpoint::BeforeFinalSync)?;
             self.dir.sync_all()
         })();
+        drop(lock);
         match result {
-            Ok(()) => Ok((backup.unwrap(), pending)),
+            // The replacing caller discards the staged name after the rename.
+            Ok(()) => Ok((backup_name, pending_name)),
             Err(cause) => Err(Failure {
                 phase,
                 cause,
-                pending,
-                backup,
+                pending: pending_retained.then_some(pending_name),
+                backup: backup_retained.then_some(backup_name),
             }),
         }
     }
