@@ -30,6 +30,7 @@ pub(super) struct Checked {
     pub digest: [u8; 32],
 }
 
+#[deny(clippy::cast_sign_loss)]
 fn positive_int64(value: &str) -> Option<u64> {
     if value.starts_with('0') || !value.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -38,16 +39,21 @@ fn positive_int64(value: &str) -> Option<u64> {
         .parse::<i64>()
         .ok()
         .filter(|n| *n > 0)
-        .map(|n| n as u64)
+        .and_then(|n| u64::try_from(n).ok())
 }
 
+#[deny(clippy::arithmetic_side_effects, clippy::string_slice)]
 fn digest(value: &str) -> Option<[u8; 32]> {
     if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut result = [0; 32];
-    for (index, output) in result.iter_mut().enumerate() {
-        *output = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+    let (chunks, remainder) = value.as_bytes().as_chunks::<2>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    for (output, chunk) in result.iter_mut().zip(chunks) {
+        *output = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
     }
     Some(result)
 }
