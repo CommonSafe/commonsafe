@@ -164,6 +164,45 @@ pub(super) enum State {
     Pending,
 }
 
+// Beginning a local observation may fail before a ticket exists. Only public
+// state categories cross the lifecycle boundary, while the native synthetic
+// bridge can retain this payload-free or OS-error diagnostic internally.
+#[derive(Debug)]
+pub(super) enum BeginError {
+    Locked,
+    BindingMismatch,
+    Entropy(getrandom::Error),
+}
+
+impl BeginError {
+    #[cfg(any(test, debug_assertions))]
+    pub(super) fn state(&self) -> State {
+        match self {
+            Self::Locked | Self::Entropy(_) => State::Stale,
+            Self::BindingMismatch => State::BindingMismatch,
+        }
+    }
+}
+
+impl std::fmt::Display for BeginError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Locked => "sync coordinator locked",
+            Self::BindingMismatch => "sync binding mismatch",
+            Self::Entropy(_) => "sync ticket entropy unavailable",
+        })
+    }
+}
+
+impl std::error::Error for BeginError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Entropy(error) => Some(error),
+            Self::Locked | Self::BindingMismatch => None,
+        }
+    }
+}
+
 pub(super) struct Coordinator {
     pub pending: Pending,
     pub peers: Vec<Snapshot>,
@@ -193,16 +232,24 @@ impl Coordinator {
         })
     }
 
+    #[cfg(any(test, debug_assertions))]
     pub(super) fn begin(&mut self, binding: Binding) -> Result<(Ticket, Lookup), State> {
+        self.begin_detailed(binding).map_err(|error| error.state())
+    }
+
+    pub(super) fn begin_detailed(
+        &mut self,
+        binding: Binding,
+    ) -> Result<(Ticket, Lookup), BeginError> {
         self.cancel();
         if self.locked {
-            return Err(State::Stale);
+            return Err(BeginError::Locked);
         }
         if binding != self.pending.binding {
-            return Err(State::BindingMismatch);
+            return Err(BeginError::BindingMismatch);
         }
         let mut nonce = [0; 16];
-        getrandom::fill(&mut nonce).map_err(|_| State::Stale)?;
+        getrandom::fill(&mut nonce).map_err(BeginError::Entropy)?;
         let ticket = Ticket(nonce);
         self.active = Some(ticket);
         Ok((

@@ -272,7 +272,8 @@ pub unsafe extern "C" fn commonsafe_synthetic_path(
 mod sync_adapter {
     use super::*;
     use crate::sync::{
-        journal::Journal, Binding, Id, Lookup, Observation, Pending, Snapshot, State, Transport,
+        journal::Journal, BeginError, Binding, Id, Lookup, Observation, Pending, Snapshot, State,
+        Transport,
     };
 
     pub(super) fn binding(fixture: SyntheticFixture) -> Binding {
@@ -325,6 +326,54 @@ mod sync_adapter {
             .and_then(|source| source.downcast_ref::<getrandom::Error>())
             .ok_or_else(|| io::Error::other("Synthetic identifier failure cause missing"))?;
         assert_eq!(*source, cause);
+        Ok(())
+    }
+
+    #[derive(Debug)]
+    struct SyncSessionUnavailable(BeginError);
+
+    impl std::fmt::Display for SyncSessionUnavailable {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("sync session unavailable")
+        }
+    }
+
+    impl std::error::Error for SyncSessionUnavailable {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn sync_begin_preserves_state_and_safe_diagnostic_cause() -> io::Result<()> {
+        for (cause, state) in [
+            (BeginError::Locked, State::Stale),
+            (BeginError::BindingMismatch, State::BindingMismatch),
+            (
+                BeginError::Entropy(getrandom::Error::UNSUPPORTED),
+                State::Stale,
+            ),
+        ] {
+            assert_eq!(cause.state(), state);
+            let failure = io::Error::other(SyncSessionUnavailable(cause));
+            assert_eq!(failure.kind(), io::ErrorKind::Other);
+            assert_eq!(failure.to_string(), "sync session unavailable");
+            let detail = failure
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<SyncSessionUnavailable>())
+                .ok_or_else(|| io::Error::other("Synthetic sync begin detail missing"))?;
+            let cause = std::error::Error::source(detail)
+                .and_then(|source| source.downcast_ref::<BeginError>())
+                .ok_or_else(|| io::Error::other("Synthetic sync begin cause missing"))?;
+            assert_eq!(cause.state(), state);
+            if let BeginError::Entropy(expected) = cause {
+                let entropy = std::error::Error::source(cause)
+                    .and_then(|source| source.downcast_ref::<getrandom::Error>())
+                    .ok_or_else(|| io::Error::other("Synthetic entropy cause missing"))?;
+                assert_eq!(entropy, expected);
+            }
+        }
         Ok(())
     }
 
@@ -388,8 +437,8 @@ mod sync_adapter {
         let mut local = journal.load(expected)?;
         let remote = Journal::new(&peer.workspace).load(expected)?;
         let (ticket, lookup) = local
-            .begin(expected)
-            .map_err(|_| io::Error::other("sync session unavailable"))?;
+            .begin_detailed(expected)
+            .map_err(|error| io::Error::other(SyncSessionUnavailable(error)))?;
         let observation = FixturePeer(remote.pending).observe(lookup);
         let pending = local.pending.clone();
         let result = local.finish(ticket, observation, |peers| {
