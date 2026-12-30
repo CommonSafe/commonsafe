@@ -332,41 +332,63 @@ fn cooperating_concurrent_saves_cannot_commit_the_same_snapshot() -> io::Result<
 }
 
 #[test]
-fn rejects_traversal_symlinks_and_hard_links() {
-    let test = TestWorkspace::new();
+fn rejects_traversal_symlinks_and_hard_links() -> io::Result<()> {
+    let test = TestWorkspace(Workspace::new()?);
     let workspace = &test.0;
     assert_eq!(
-        workspace.create(c"../escape.kdbx").unwrap_err().kind(),
+        workspace
+            .create(c"../escape.kdbx")
+            .err()
+            .ok_or_else(|| io::Error::other(
+                "Synthetic invalid-name refusal unexpectedly succeeded"
+            ))?
+            .kind(),
         io::ErrorKind::InvalidInput
     );
     assert_eq!(
-        workspace.create(c"/escape.kdbx").unwrap_err().kind(),
+        workspace
+            .create(c"/escape.kdbx")
+            .err()
+            .ok_or_else(|| io::Error::other(
+                "Synthetic invalid-name refusal unexpectedly succeeded"
+            ))?
+            .kind(),
         io::ErrorKind::InvalidInput
     );
 
     let path = workspace.path();
     let original = path.join("vault.kdbx");
     let other = path.join("moved.kdbx");
-    let source = workspace.snapshot().unwrap();
-    fs::rename(&original, &other).unwrap();
-    symlink(&other, &original).unwrap();
+    let source = workspace.snapshot()?;
+    fs::rename(&original, &other)?;
+    symlink(&other, &original)?;
 
     // Exclusive creation must not overwrite or remove the symlink or its target.
     assert!(workspace.create_checked(VAULT, FIXTURE, || Ok(())).is_err());
-    let candidate = edited_fixture("synthetic-after").unwrap();
-    let failure = workspace.save(&source, &candidate, |_| Ok(())).unwrap_err();
+    let candidate = edited_fixture("synthetic-after")?;
+    let failure = workspace
+        .save(&source, &candidate, |_| Ok(()))
+        .err()
+        .ok_or_else(|| io::Error::other("Synthetic save refusal unexpectedly succeeded"))?;
     assert_eq!(failure.phase, Phase::Conflict);
-    assert!(fs::symlink_metadata(&original).unwrap().is_symlink());
-    assert_eq!(fs::read(&other).unwrap(), FIXTURE);
+    assert!(fs::symlink_metadata(&original)?.is_symlink());
+    assert_eq!(fs::read(&other)?, FIXTURE);
     assert_eq!(
-        workspace.read(&failure.pending.unwrap()).unwrap().bytes,
+        workspace
+            .read(
+                &failure
+                    .pending
+                    .ok_or_else(|| io::Error::other("Missing synthetic pending save"))?
+            )?
+            .bytes,
         candidate
     );
 
-    fs::remove_file(&original).unwrap();
-    fs::hard_link(&other, &original).unwrap();
+    fs::remove_file(&original)?;
+    fs::hard_link(&other, &original)?;
     assert!(workspace.snapshot().is_err());
-    assert_eq!(fs::read(&other).unwrap(), FIXTURE);
+    assert_eq!(fs::read(&other)?, FIXTURE);
+    Ok(())
 }
 
 #[test]
