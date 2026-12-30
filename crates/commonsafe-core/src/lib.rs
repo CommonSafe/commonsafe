@@ -785,7 +785,7 @@ pub unsafe extern "C" fn commonsafe_totp(
                     0
                 }
                 Err(totp::OtpError::Absent) => 2,
-                Err(totp::OtpError::Invalid) => 3,
+                Err(totp::OtpError::Invalid(_)) => 3,
             }
         })
         .unwrap_or(1)
