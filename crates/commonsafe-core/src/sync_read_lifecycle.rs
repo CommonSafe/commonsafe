@@ -286,15 +286,14 @@ mod tests {
         file: [3; 16],
     };
 
-    fn local() -> Coordinator {
+    fn local() -> io::Result<Coordinator> {
         let pending = Pending::new(
             SELECTION.binding,
             [4; 16],
-            Snapshot::new([5; 16], None, b"opaque fixture base".to_vec()).unwrap(),
-            Snapshot::new([6; 16], Some([5; 16]), b"opaque fixture candidate".to_vec()).unwrap(),
-        )
-        .unwrap();
-        Coordinator::new(pending, vec![]).unwrap()
+            Snapshot::new([5; 16], None, b"opaque fixture base".to_vec())?,
+            Snapshot::new([6; 16], Some([5; 16]), b"opaque fixture candidate".to_vec())?,
+        )?;
+        Coordinator::new(pending, vec![])
     }
 
     struct Fake {
@@ -372,9 +371,9 @@ mod tests {
     }
 
     #[test]
-    fn explicit_open_and_resume_probe_blocked_reads_without_rebinding() {
+    fn explicit_open_and_resume_probe_blocked_reads_without_rebinding() -> io::Result<()> {
         let mut life = Lifecycle::new(SELECTION);
-        let mut local = local();
+        let mut local = local()?;
         let expected = local.pending.clone();
         let mut response = Fake::new(2, &expected.base.bytes);
 
@@ -412,44 +411,45 @@ mod tests {
         assert_eq!(response.reads, (5, 2));
         assert_eq!(local.pending, expected);
         assert!(local.peers.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn corrupt_and_wrong_binding_transport_failures_do_not_publish() {
+    fn corrupt_and_wrong_binding_transport_failures_do_not_publish() -> io::Result<()> {
         for (failure, expected_state) in [
             (Failure::Corrupted, State::Corrupted),
             (Failure::BindingMismatch, State::BindingMismatch),
         ] {
             let mut life = Lifecycle::new(SELECTION);
-            let mut local = local();
+            let mut local = local()?;
             let expected = local.pending.clone();
             let mut response = Fake::new(2, &expected.base.bytes);
             response.failure = Some(failure);
-            let state = life
-                .poll(
-                    &mut local,
-                    Poll {
-                        selection: SELECTION,
-                        exact_file_scope: true,
-                        event: Event::Open,
-                        now: 0,
-                        known_peer: None,
-                    },
-                    &mut response,
-                    |_| panic!("failed transport must not persist anything"),
-                )
-                .unwrap();
+            let state = life.poll(
+                &mut local,
+                Poll {
+                    selection: SELECTION,
+                    exact_file_scope: true,
+                    event: Event::Open,
+                    now: 0,
+                    known_peer: None,
+                },
+                &mut response,
+                |_| panic!("failed transport must not persist anything"),
+            )?;
             assert_eq!(state, ReadState::Observed(expected_state));
             assert_eq!(response.reads, (1, 0));
             assert_eq!(local.pending, expected);
             assert!(local.peers.is_empty());
         }
+        Ok(())
     }
 
     #[test]
-    fn unchanged_metadata_requires_prior_byte_verification_for_current_selection() {
+    fn unchanged_metadata_requires_prior_byte_verification_for_current_selection() -> io::Result<()>
+    {
         let mut life = Lifecycle::new(SELECTION);
-        let mut local = local();
+        let mut local = local()?;
         let mut response = Fake::new(2, &local.pending.base.bytes);
         assert_eq!(
             response.probe(&mut life, &mut local, 0, None),
@@ -480,19 +480,19 @@ mod tests {
             ReadState::Observed(State::Stale)
         );
         assert_eq!(response.reads, (6, 2));
+        Ok(())
     }
 
     #[test]
-    fn changed_response_needs_checked_bytes_lineage_and_retention() {
+    fn changed_response_needs_checked_bytes_lineage_and_retention() -> io::Result<()> {
         let mut life = Lifecycle::new(SELECTION);
-        let mut local = local();
+        let mut local = local()?;
         let initial = local.pending.clone();
         let peer = Snapshot::new(
             [7; 16],
             Some([5; 16]),
             b"independently verified fixture sibling".to_vec(),
-        )
-        .unwrap();
+        )?;
         let mut response = Fake::new(2, &peer.bytes);
         assert_eq!(
             response.probe(&mut life, &mut local, 0, None),
@@ -527,12 +527,13 @@ mod tests {
         );
         assert_eq!(local.pending, initial);
         assert_eq!(local.peers, [peer]);
+        Ok(())
     }
 
     #[test]
-    fn throttle_backoff_is_bounded_and_offline_cache_has_no_rebind() {
+    fn throttle_backoff_is_bounded_and_offline_cache_has_no_rebind() -> io::Result<()> {
         let mut life = Lifecycle::new(SELECTION);
-        let mut local = local();
+        let mut local = local()?;
         let mut response = Fake::new(1, &local.pending.base.bytes);
         response.failure = Some(Failure::Throttled);
         for (now, delay) in [(0, 5), (5, 10), (15, 20), (35, 40), (75, 60), (135, 60)] {
@@ -549,20 +550,18 @@ mod tests {
         }
         let mut other = SELECTION;
         other.binding.account[0] ^= 1;
-        let result = life
-            .poll(
-                &mut local,
-                Poll {
-                    selection: other,
-                    exact_file_scope: true,
-                    event: Event::Reconnect,
-                    now: 200,
-                    known_peer: None,
-                },
-                &mut response,
-                |_| Ok(()),
-            )
-            .unwrap();
+        let result = life.poll(
+            &mut local,
+            Poll {
+                selection: other,
+                exact_file_scope: true,
+                event: Event::Reconnect,
+                now: 200,
+                known_peer: None,
+            },
+            &mut response,
+            |_| Ok(()),
+        )?;
         assert_eq!(result, ReadState::Observed(State::BindingMismatch));
         assert_eq!(response.reads, (6, 0));
         for failure in [
@@ -581,5 +580,6 @@ mod tests {
             assert_eq!(local.pending.base.bytes, b"opaque fixture base");
             assert_eq!(local.pending.candidate.bytes, b"opaque fixture candidate");
         }
+        Ok(())
     }
 }
