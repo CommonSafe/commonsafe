@@ -1,16 +1,17 @@
 //! Standalone macOS demonstration. All paths and vault bytes originate here.
+#![deny(clippy::unwrap_used, clippy::map_err_ignore)]
 #[cfg(target_os = "macos")]
 use commonsafe_core::{Vault, FIXTURE};
 #[cfg(target_os = "macos")]
-use std::io;
+use std::{ffi::OsStr, io, os::unix::ffi::OsStrExt};
 
 #[cfg(target_os = "macos")]
 const MASTER: &str = "commonsafe-test";
 
 #[cfg(target_os = "macos")]
 fn edited_fixture(password: &str) -> io::Result<Vec<u8>> {
-    let mut vault =
-        Vault::open(FIXTURE, MASTER).map_err(|_| io::Error::other("fixture open failed"))?;
+    let mut vault = Vault::open(FIXTURE, MASTER)
+        .map_err(|error| io::Error::other(format!("fixture open failed: {error:?}")))?;
     let id = vault
         .entries()
         .find(|(_, title)| title == "Interop")
@@ -18,10 +19,10 @@ fn edited_fixture(password: &str) -> io::Result<Vec<u8>> {
         .0;
     vault
         .change_password(id, password)
-        .map_err(|_| io::Error::other("fixture edit failed"))?;
+        .map_err(|error| io::Error::other(format!("fixture edit failed: {error:?}")))?;
     vault
         .serialize(MASTER)
-        .map_err(|_| io::Error::other("fixture serialization failed"))
+        .map_err(|error| io::Error::other(format!("fixture serialization failed: {error:?}")))
 }
 
 #[cfg(target_os = "macos")]
@@ -39,11 +40,17 @@ fn main() -> io::Result<()> {
         Ok(backup) => {
             println!(
                 "vault={}",
-                workspace.path().join(VAULT.to_str().unwrap()).display()
+                workspace
+                    .path()
+                    .join(OsStr::from_bytes(VAULT.to_bytes()))
+                    .display()
             );
             println!(
                 "backup={}",
-                workspace.path().join(backup.to_str().unwrap()).display()
+                workspace
+                    .path()
+                    .join(OsStr::from_bytes(backup.to_bytes()))
+                    .display()
             );
             Ok(())
         }
@@ -51,13 +58,19 @@ fn main() -> io::Result<()> {
             if let Some(pending) = failure.pending {
                 eprintln!(
                     "pending={}",
-                    workspace.path().join(pending.to_str().unwrap()).display()
+                    workspace
+                        .path()
+                        .join(OsStr::from_bytes(pending.to_bytes()))
+                        .display()
                 );
             }
             if let Some(backup) = failure.backup {
                 eprintln!(
                     "backup={}",
-                    workspace.path().join(backup.to_str().unwrap()).display()
+                    workspace
+                        .path()
+                        .join(OsStr::from_bytes(backup.to_bytes()))
+                        .display()
                 );
             }
             let status = match failure.phase {
