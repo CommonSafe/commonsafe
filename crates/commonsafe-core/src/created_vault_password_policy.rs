@@ -40,10 +40,9 @@ impl Policy {
             if required & SYMBOL_CLASS == 0
                 || symbols.is_empty()
                 || symbols.len() > SYMBOLS.len()
-                || symbols
-                    .iter()
-                    .enumerate()
-                    .any(|(index, byte)| !SYMBOLS.contains(byte) || symbols[..index].contains(byte))
+                || symbols.iter().enumerate().any(|(index, byte)| {
+                    !SYMBOLS.contains(byte) || symbols.iter().take(index).any(|prior| prior == byte)
+                })
             {
                 return None;
             }
@@ -89,20 +88,21 @@ impl Policy {
     ) -> Option<Zeroizing<[u8; 128]>> {
         let mut output = Zeroizing::new([0; 128]);
         let mut random = Zeroizing::new([0; 128]);
+        let random = random.get_mut(..self.length)?;
         for _ in 0..MAX_CANDIDATES {
-            let mut position = 0;
+            let mut position = 0usize;
             let mut seen = 0;
             for _ in 0..MAX_DRAW_BLOCKS {
                 if cancelled() {
                     return None;
                 }
-                fill(&mut random[..self.length])?;
-                for &byte in &random[..self.length] {
+                fill(random)?;
+                for &byte in random.iter() {
                     if let Some(index) = unbiased_index(byte, self.alphabet.len()) {
-                        let (character, class) = self.alphabet[index];
-                        output[position] = character;
+                        let &(character, class) = self.alphabet.get(index)?;
+                        *output.get_mut(position)? = character;
                         seen |= class;
-                        position += 1;
+                        position = position.checked_add(1)?;
                         if position == self.length {
                             break;
                         }
