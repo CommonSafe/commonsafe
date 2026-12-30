@@ -371,11 +371,12 @@ fn recovery_adoption_refuses_cancel_dirty_lock_and_substitution_at_manifest_boun
 }
 
 #[test]
-fn recovery_adoption_reports_uncertain_after_rename_and_reopens_the_verified_manifest() {
+fn recovery_adoption_reports_uncertain_after_rename_and_reopens_the_verified_manifest(
+) -> std::io::Result<()> {
     let (editor, _cleanup) = fixture(PASSWORD);
     let mut editor = save_draft(editor);
-    let base = editor.workspace.load().unwrap();
-    let (candidate, offset) = editor.workspace.read_current_recovery(&base).unwrap();
+    let base = editor.workspace.load()?;
+    let (candidate, offset) = editor.workspace.read_current_recovery(&base)?;
     let mut review = ready(&editor);
     assert_eq!(
         review.adopt(
@@ -394,12 +395,19 @@ fn recovery_adoption_reports_uncertain_after_rename_and_reopens_the_verified_man
         Adoption::Uncertain
     );
     assert_eq!(editor.session(), 0);
-    let newest = editor.workspace.load().unwrap();
-    assert!(newest.snapshot.bytes == candidate.bytes[offset..]);
-    assert!(editor.workspace.read_recovery(&newest).unwrap().0 == candidate);
+    let newest = editor.workspace.load()?;
+    assert!(
+        newest.snapshot.bytes
+            == *candidate
+                .bytes
+                .get(offset..)
+                .ok_or_else(|| std::io::Error::other("Locate synthetic recovery fixture"))?
+    );
+    assert!(editor.workspace.read_recovery(&newest)?.0 == candidate);
     editor.latest = Some(newest);
     assert_ne!(editor.resume_editing(PASSWORD), 0);
     assert!(retained_draft_matches_head(&editor));
+    Ok(())
 }
 
 const ADOPTION_CHILD: &str =
