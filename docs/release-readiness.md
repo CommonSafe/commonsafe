@@ -44,6 +44,26 @@ not establish native mobile notes editing or interrupted-save recovery.
 Physical-device testing, other mobile smoke tests, independent security review,
 and distribution qualification remain separate.
 
+### Local fictional recovery and portable backup checkpoint (2026-12-30)
+
+On revision `7aa6c7844c1b8591c0d939221b20610e9694a49b`, the existing
+macOS native-model headless checks `--check-portable-restore` and
+`--check-recovery-adoption` each completed successfully using the pinned
+Rust 1.100.0 and Swift strict build and independent PyKeePass 4.1.1.post1
+reader. The portable restore reported five passing checks; the recovery
+adoption reported four. The committed snapshot, backup and restored copy
+were verified byte-identical where expected; the retained draft and earlier
+committed ciphertext were preserved. The independent reader reopened the
+backup, restored copy, earlier and adopted commits, and retained fictional
+draft. These are synthetic local model and file interoperability checks,
+not a full KeePassXC GUI walkthrough or interrupted-save qualification on
+every device.
+
+The Windows experimental client retains earlier saved snapshots, but its
+native interface does not yet provide the Apple editor's explicit portable
+backup and recovery-review workflow. Physical iPhone/iPad recovery
+acceptance and independent KeePassXC client testing remain unverified.
+
 ## Before distribution
 
 - [ ] **Accessibility.** Record keyboard or touch navigation, focus order,
