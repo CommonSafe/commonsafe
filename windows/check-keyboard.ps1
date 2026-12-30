@@ -27,8 +27,8 @@ function Find-Control($parent, $property, $value) {
     $condition = [Windows.Automation.PropertyCondition]::new($property, $value)
     $parent.FindFirst($scope, $condition)
 }
-function ByName($parent, $name) { Find-Control $parent ([Windows.Automation.AutomationElement]::NameProperty) $name }
-function ById($parent, $id) { Find-Control $parent ([Windows.Automation.AutomationElement]::AutomationIdProperty) ([string]$id) }
+function ByName($parent, $name) { Find-Control -parent $parent -property ([Windows.Automation.AutomationElement]::NameProperty) -value $name }
+function ById($parent, $id) { Find-Control -parent $parent -property ([Windows.Automation.AutomationElement]::AutomationIdProperty) -value ([string]$id) }
 function Await-State($check, $message) {
     $until = [datetime]::UtcNow.AddSeconds(10)
     do {
