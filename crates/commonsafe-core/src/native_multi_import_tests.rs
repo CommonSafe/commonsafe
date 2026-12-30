@@ -75,10 +75,15 @@ impl Fixture {
         })
     }
 
-    fn heads(&self) -> [Committed; 3] {
-        self.editors
-            .each_ref()
-            .map(|editor| editor.workspace.load().unwrap())
+    fn heads(&self) -> std::io::Result<[Committed; 3]> {
+        let [first, second, third] = self.editors.each_ref();
+        let load = |editor: &CreatedVault| {
+            editor
+                .workspace
+                .load()
+                .fixture("Read synthetic fixture head")
+        };
+        Ok([load(first)?, load(second)?, load(third)?])
     }
 
     fn earlier_draft(&self, heads: &[Committed; 3]) -> Vec<u8> {
@@ -90,15 +95,21 @@ impl Fixture {
             .bytes
     }
 
-    fn verify(&self, heads: [Committed; 3], earlier: Vec<u8>, reports: Vec<(usize, u32)>) {
+    fn verify(
+        &self,
+        heads: [Committed; 3],
+        earlier: Vec<u8>,
+        reports: Vec<(usize, u32)>,
+    ) -> std::io::Result<()> {
         assert_eq!(reports, [(0, 1), (1, 2)]);
-        assert_eq!(self.heads(), heads);
+        assert_eq!(self.heads()?, heads);
         assert_eq!(self.earlier_draft(&heads), earlier);
         let [_, second, third] = self.editors.each_ref();
         let [_, second_head, third_head] = &heads;
         for (editor, head) in [(second, second_head), (third, third_head)] {
             assert!(editor.workspace.recovery_slot_empty(head));
         }
+        Ok(())
     }
 }
 
@@ -109,7 +120,7 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
 ) -> std::io::Result<()> {
     for dirty in [0, 1] {
         let fixture = Fixture::new()?;
-        let heads = fixture.heads();
+        let heads = fixture.heads()?;
         let bindings = fixture.bindings();
         let mut batch = Batch::open(&bindings, 1).fixture("Open route fixture batch")?;
         let mut reports = Vec::new();
@@ -134,7 +145,7 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
             |_| {},
         );
         assert!(result.is_none());
-        fixture.verify(heads, earlier, reports);
+        fixture.verify(heads, earlier, reports)?;
     }
     Ok(())
 }
@@ -143,7 +154,7 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
 fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() -> std::io::Result<()>
 {
     let fixture = Fixture::new()?;
-    let heads = fixture.heads();
+    let heads = fixture.heads()?;
     let bindings = fixture.bindings();
     let source_handle = bindings[0].session;
     let source = Arc::clone(
@@ -181,6 +192,6 @@ fn native_multi_import_refuses_if_source_lock_begins_after_later_route_flush() -
         );
         assert!(result.is_none());
     });
-    fixture.verify(heads, earlier, reports);
+    fixture.verify(heads, earlier, reports)?;
     Ok(())
 }
