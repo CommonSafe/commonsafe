@@ -3043,7 +3043,9 @@ mod tests {
     }
 
     #[test]
-    fn app_owned_keeagent_link_preserves_opaque_ciphertext_and_history() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn app_owned_keeagent_link_preserves_opaque_ciphertext_and_history() -> io::Result<()> {
+        use super::spreadsheet_import::tests::FixtureResult;
         use crate::created_model::ssh_pairing::{inspect, read, Pairing, SETTINGS_NAME};
         use keepass::db::Value;
         use std::io::Write;
@@ -3073,8 +3075,8 @@ mod tests {
             );
             Some((selected, entry.id()))
         })
-        .unwrap();
-        let state = inspect(handle, selected).unwrap();
+        .fixture("Seed opaque attachment fixture")?;
+        let state = inspect(handle, selected).fixture("Inspect paired fixture metadata")?;
         assert_eq!(
             state,
             Pairing::Linked {
@@ -3088,9 +3090,14 @@ mod tests {
         assert_eq!(read(handle, malformed, 0, |_| true), None);
         assert_eq!(read(handle, selected, 0, |data| data == dummy), Some(true));
 
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let prior_path = test.path.join(prior.name.to_str().unwrap());
+        editor.save()?;
+        let prior = editor.workspace.load()?;
+        let prior_path = test.path.join(
+            prior
+                .name
+                .to_str()
+                .fixture("Read fixture snapshot filename")?,
+        );
         with_session_result(handle, |vault| {
             vault
                 .edit_entry(
@@ -3100,17 +3107,17 @@ mod tests {
                 )
                 .ok()
         })
-        .unwrap();
+        .fixture("Rename synthetic fixture title")?;
         assert_eq!(read(handle, selected, 0, |_| true), None);
         assert_eq!(read(handle, selected, 1, |data| data == dummy), Some(true));
-        editor.save().unwrap();
-        let candidate = editor.workspace.load().unwrap();
-        assert_eq!(fs::read(&prior_path).unwrap(), prior.snapshot.bytes);
+        editor.save()?;
+        let candidate = editor.workspace.load()?;
+        assert_eq!(fs::read(&prior_path)?, prior.snapshot.bytes);
         editor.lock();
         assert!(inspect(handle, selected).is_none());
         assert_eq!(read(handle, selected, 1, |_| true), None);
 
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), password).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), password)?;
         assert_eq!(inspect(reopened.session(), selected), Some(state));
         assert_eq!(
             inspect(reopened.session(), malformed),
@@ -3120,23 +3127,46 @@ mod tests {
             read(reopened.session(), selected, 0, |data| data == dummy),
             Some(true)
         );
-        let ordinary = Vault::open(&candidate.snapshot.bytes, password).unwrap();
-        let target = ordinary.db.entry(selected).unwrap();
-        for version in [target.historical(0).unwrap(), target.historical(1).unwrap()] {
+        let ordinary = Vault::open(&candidate.snapshot.bytes, password)
+            .fixture("Open ordinary attachment fixture")?;
+        let target = ordinary
+            .db
+            .entry(selected)
+            .fixture("Find ordinary fixture entry")?;
+        for version in [
+            target
+                .historical(0)
+                .fixture("Find first historic fixture entry")?,
+            target
+                .historical(1)
+                .fixture("Find second historic fixture entry")?,
+        ] {
             assert_eq!(
-                version.attachment_by_name(SETTINGS_NAME).unwrap().get(),
+                version
+                    .attachment_by_name(SETTINGS_NAME)
+                    .fixture("Find historic fixture settings attachment")?
+                    .get(),
                 &settings
             );
             assert_eq!(
-                version.attachment_by_name(key_name).unwrap().id(),
-                target.attachment_by_name(key_name).unwrap().id(),
+                version
+                    .attachment_by_name(key_name)
+                    .fixture("Find historic opaque fixture attachment")?
+                    .id(),
+                target
+                    .attachment_by_name(key_name)
+                    .fixture("Find live opaque fixture attachment")?
+                    .id(),
             );
             assert_eq!(
-                version.attachment_by_name("unrelated.bin").unwrap().get(),
+                version
+                    .attachment_by_name("unrelated.bin")
+                    .fixture("Find unrelated historic fixture attachment")?
+                    .get(),
                 &[17, 0, 255]
             );
         }
-        let viewer = register_session(ordinary).unwrap();
+        let viewer = register_session(ordinary).fixture("Register read-only fixture viewer")?;
         assert!(inspect(viewer, selected).is_none());
         assert_eq!(read(viewer, selected, 0, |_| true), None);
         commonsafe_lock(viewer);
@@ -3145,12 +3175,10 @@ mod tests {
                 ("keeagent-original.kdbx", prior.snapshot.bytes),
                 ("keeagent-edited.kdbx", candidate.snapshot.bytes),
             ] {
-                fs::File::create_new(std::path::Path::new(&output).join(name))
-                    .unwrap()
-                    .write_all(&data)
-                    .unwrap();
+                fs::File::create_new(std::path::Path::new(&output).join(name))?.write_all(&data)?;
             }
         }
+        Ok(())
     }
 
     #[test]
