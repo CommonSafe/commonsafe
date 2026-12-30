@@ -414,16 +414,18 @@ mod tests {
         }
     }
 
-    fn workspace() -> (SyntheticEditor, Cleanup, [u8; 16]) {
-        let editor = SyntheticEditor::new().unwrap();
+    fn workspace() -> io::Result<(SyntheticEditor, Cleanup, [u8; 16])> {
+        let editor = SyntheticEditor::new()?;
         let cleanup = Cleanup(editor.workspace.path().to_owned());
         let id = Vault::open(FIXTURE, MASTER)
-            .unwrap()
+            .map_err(|error| {
+                io::Error::other(format!("Open fictional workspace fixture: {error:?}"))
+            })?
             .entries()
             .find(|(_, title)| title == "Interop")
-            .unwrap()
+            .ok_or_else(|| io::Error::other("Find fictional workspace fixture entry"))?
             .0;
-        (editor, cleanup, *id.uuid().as_bytes())
+        Ok((editor, cleanup, *id.uuid().as_bytes()))
     }
 
     fn unlock(editor: &mut SyntheticEditor, key: &[u8]) -> u64 {
@@ -467,7 +469,7 @@ mod tests {
         use sync_adapter::{binding, observe, saved_bytes, stage};
 
         fn branch(value: &[u8]) -> io::Result<(SyntheticEditor, Cleanup, [u8; 16])> {
-            let (mut editor, cleanup, id) = workspace();
+            let (mut editor, cleanup, id) = workspace()?;
             let session = unlock(&mut editor, MASTER.as_bytes());
             assert_eq!(edit(session, &id, value), 0);
             // SAFETY: The fixture editor is a live exclusive stack borrow with no concurrent use.
@@ -556,7 +558,7 @@ mod tests {
     #[test]
     #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
     fn generated_password_survives_save_then_reopens_read_only() -> io::Result<()> {
-        let (mut editor, _cleanup, id) = workspace();
+        let (mut editor, _cleanup, id) = workspace()?;
         assert_eq!(unlock(&mut editor, b"wrong-password"), 0);
         let original = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(commonsafe_can_edit(original), 1);
@@ -611,28 +613,28 @@ mod tests {
     }
 
     #[test]
-    fn refuses_another_fixture_before_unlock() {
-        let (mut editor, _cleanup, _) = workspace();
+    fn refuses_another_fixture_before_unlock() -> io::Result<()> {
+        let (mut editor, _cleanup, _) = workspace()?;
         // The core can edit this other fixture, but this editor admits only Interop.
         fs::write(
             editor.workspace.path().join("vault.kdbx"),
             crate::DUPLICATES_FIXTURE,
-        )
-        .unwrap();
+        )?;
         assert_eq!(unlock(&mut editor, MASTER.as_bytes()), 0);
         // SAFETY: The editor is a live exclusive mutable fixture borrow; refusal concerns
         // synthetic source state.
         assert_ne!(unsafe { commonsafe_synthetic_save(&mut editor) }, 0);
         assert_eq!(
-            editor.workspace.snapshot().unwrap().bytes,
+            editor.workspace.snapshot()?.bytes,
             crate::DUPLICATES_FIXTURE
         );
+        Ok(())
     }
 
     #[test]
     #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
     fn conflict_locks_and_keeps_the_other_writers_copy() -> io::Result<()> {
-        let (mut editor, _cleanup, id) = workspace();
+        let (mut editor, _cleanup, id) = workspace()?;
         let handle = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(edit(handle, &id, b"pending editor change"), 0);
         let live = editor.workspace.path().join("vault.kdbx");
@@ -653,7 +655,7 @@ mod tests {
     #[test]
     #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
     fn a_late_external_update_survives_a_successful_candidate_save() -> io::Result<()> {
-        let (mut editor, _cleanup, id) = workspace();
+        let (mut editor, _cleanup, id) = workspace()?;
         let handle = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(edit(handle, &id, b"independent candidate"), 0);
         let source = editor.workspace.path().join("vault.kdbx");
@@ -680,7 +682,7 @@ mod tests {
     #[test]
     #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
     fn failure_status_preserves_retry_and_reports_uncertain_durability() -> io::Result<()> {
-        let (mut editor, _cleanup, id) = workspace();
+        let (mut editor, _cleanup, id) = workspace()?;
         let handle = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(edit(handle, &id, b"retry value"), 0);
         assert_eq!(
