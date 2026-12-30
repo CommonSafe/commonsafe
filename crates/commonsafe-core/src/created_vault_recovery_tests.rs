@@ -139,21 +139,24 @@ fn recovery_refuses_competing_lease_stale_writer_and_cross_vault_record() {
 }
 
 #[test]
-fn recovery_discard_requires_the_exact_open_snapshot_and_rejects_corruption() {
+fn recovery_discard_requires_the_exact_open_snapshot_and_rejects_corruption() -> std::io::Result<()>
+{
     let (mut owner, _scratch) = workspace(EntryId::from_uuid(Uuid::new_v4()));
-    let base = owner.workspace.load().unwrap();
+    let base = owner.workspace.load()?;
     assert_eq!(owner.add("First private draft"), 0);
     assert!(owner.save_recovery(|| {}).is_some());
 
     let workspace_id = owner.workspace.id();
-    let open_view = || {
-        let mut editor = CreatedVault::open_owned(workspace_id, PASSWORD).unwrap();
+    let open_view = || -> std::io::Result<_> {
+        let mut editor = CreatedVault::open_owned(workspace_id, PASSWORD)?;
         editor.lock();
-        let handle = editor.open_recovery(PASSWORD).unwrap();
-        (editor, handle)
+        let handle = editor
+            .open_recovery(PASSWORD)
+            .ok_or_else(|| std::io::Error::other("Open synthetic recovery fixture"))?;
+        Ok((editor, handle))
     };
-    let (mut first, handle) = open_view();
-    let (mut stale, stale_handle) = open_view();
+    let (mut first, handle) = open_view()?;
+    let (mut stale, stale_handle) = open_view()?;
     assert!(owner.discard_recovery(owner.session()).is_none());
     assert!(first.discard_recovery(stale_handle).is_none());
     assert!(first.discard_recovery(handle).is_some());
@@ -162,15 +165,18 @@ fn recovery_discard_requires_the_exact_open_snapshot_and_rejects_corruption() {
     assert!(owner.save_recovery(|| {}).is_some());
     assert!(stale.discard_recovery(stale_handle).is_none());
 
-    let (mut fresh, handle) = open_view();
+    let (mut fresh, handle) = open_view()?;
     assert!(has_title(handle, "Second private draft"));
     fresh.lock();
 
     let path = owner.workspace.path().join(RECOVERY_FILE);
-    let mut bytes = fs::read(&path).unwrap();
-    *bytes.last_mut().unwrap() ^= 1;
-    fs::write(&path, bytes).unwrap();
+    let mut bytes = fs::read(&path)?;
+    *bytes
+        .last_mut()
+        .ok_or_else(|| std::io::Error::other("Missing synthetic fixture byte"))? ^= 1;
+    fs::write(&path, bytes)?;
     assert!(fresh.open_recovery(PASSWORD).is_none());
     assert!(owner.save_recovery(|| {}).is_none());
-    assert!(owner.workspace.load().unwrap() == base);
+    assert!(owner.workspace.load()? == base);
+    Ok(())
 }
