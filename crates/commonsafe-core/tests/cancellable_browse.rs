@@ -67,9 +67,11 @@ extern "C" fn visit(
     probe.bytes += path + title;
 }
 
-fn open(encrypted: &[u8], probe: &mut Probe) -> (i32, Session) {
+fn open(encrypted: &[u8], probe: &mut Probe) -> std::io::Result<(i32, Session)> {
     // Keep checkpoint counts independent of other test opens waiting for the core slot.
-    let _serial = TEST_OPEN.lock().unwrap();
+    let _serial = TEST_OPEN.lock().map_err(|error| {
+        std::io::Error::other(format!("Synthetic fixture serial-open guard: {error}"))
+    })?;
     let mut handle = u64::MAX;
     // SAFETY: Encrypted bytes and static MASTER span their exact lengths; probe and separate
     // handle outputs remain exclusively live throughout open.
@@ -84,7 +86,7 @@ fn open(encrypted: &[u8], probe: &mut Probe) -> (i32, Session) {
             &mut handle,
         )
     };
-    (status, Session(handle))
+    Ok((status, Session(handle)))
 }
 
 fn browse(session: &Session, query: &str, probe: &mut Probe) -> i32 {
@@ -105,10 +107,11 @@ fn browse(session: &Session, query: &str, probe: &mut Probe) -> i32 {
 }
 
 #[test]
-fn cancelled_open_leaves_no_handle_at_each_observed_checkpoint() -> Result<(), DatabaseSaveError> {
+fn cancelled_open_leaves_no_handle_at_each_observed_checkpoint(
+) -> Result<(), Box<dyn std::error::Error>> {
     let encrypted = fixture(4, 20)?;
     let mut baseline = Probe::default();
-    let (status, original) = open(&encrypted, &mut baseline);
+    let (status, original) = open(&encrypted, &mut baseline)?;
     assert_eq!(status, 0);
     assert!(baseline.calls >= 8);
     for checkpoint in 1..=baseline.calls {
@@ -116,22 +119,23 @@ fn cancelled_open_leaves_no_handle_at_each_observed_checkpoint() -> Result<(), D
             cancel_at: Some(checkpoint),
             ..Probe::default()
         };
-        let (status, cancelled) = open(&encrypted, &mut probe);
+        let (status, cancelled) = open(&encrypted, &mut probe)?;
         assert_ne!(status, 0, "checkpoint {checkpoint}");
         assert_eq!(cancelled.0, 0, "checkpoint {checkpoint}");
     }
     assert_eq!(browse(&original, "", &mut Probe::default()), 0);
-    let (status, reopened) = open(&encrypted, &mut Probe::default());
+    let (status, reopened) = open(&encrypted, &mut Probe::default())?;
     assert_eq!(status, 0);
     assert_ne!(original.0, reopened.0);
     Ok(())
 }
 
 #[test]
-fn caps_browse_output_and_allows_narrow_search_near_the_budget() -> Result<(), DatabaseSaveError> {
+fn caps_browse_output_and_allows_narrow_search_near_the_budget(
+) -> Result<(), Box<dyn std::error::Error>> {
     let encrypted = fixture(2049, 480)?;
     let started = Instant::now();
-    let (status, session) = open(&encrypted, &mut Probe::default());
+    let (status, session) = open(&encrypted, &mut Probe::default())?;
     let open_time = started.elapsed();
     assert_eq!(status, 0);
     let mut exact = Probe::default();
@@ -163,9 +167,9 @@ fn caps_browse_output_and_allows_narrow_search_near_the_budget() -> Result<(), D
 
 #[test]
 fn cancelled_visit_does_not_continue_and_next_query_has_fresh_results(
-) -> Result<(), DatabaseSaveError> {
+) -> Result<(), Box<dyn std::error::Error>> {
     let encrypted = fixture(4, 20)?;
-    let (status, session) = open(&encrypted, &mut Probe::default());
+    let (status, session) = open(&encrypted, &mut Probe::default())?;
     assert_eq!(status, 0);
     let mut interrupted = Probe {
         cancel_at: Some(3),
@@ -182,9 +186,10 @@ fn cancelled_visit_does_not_continue_and_next_query_has_fresh_results(
 }
 
 #[test]
-fn rejects_projected_text_over_budget_before_the_row_limit() -> Result<(), DatabaseSaveError> {
+fn rejects_projected_text_over_budget_before_the_row_limit(
+) -> Result<(), Box<dyn std::error::Error>> {
     let encrypted = fixture(1800, 600)?;
-    let (status, session) = open(&encrypted, &mut Probe::default());
+    let (status, session) = open(&encrypted, &mut Probe::default())?;
     assert_eq!(status, 0);
     let mut probe = Probe::default();
     assert_ne!(browse(&session, "", &mut probe), 0);
