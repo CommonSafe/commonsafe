@@ -901,6 +901,20 @@ pub extern "C" fn commonsafe_lock(handle: u64) {
         .remove(&handle);
 }
 
+// Test-only cleanup: a missing fixture is already removed; report other failures
+// without disclosing temporary paths or fixture contents and without panicking in Drop.
+#[cfg(test)]
+pub(crate) fn report_fixture_cleanup(result: std::io::Result<()>, fixture: &str) {
+    if let Err(error) = result {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "Synthetic fixture cleanup failed in {fixture}: {:?}",
+                error.kind()
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 #[deny(clippy::undocumented_unsafe_blocks)]
 mod tests {

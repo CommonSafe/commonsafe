@@ -37,7 +37,7 @@ impl TestWorkspace {
 
 impl Drop for TestWorkspace {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(self.0.path());
+        crate::report_fixture_cleanup(fs::remove_dir_all(self.0.path()), module_path!());
     }
 }
 

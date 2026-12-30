@@ -16,7 +16,7 @@ const RECOVERY_FILE: &str = "recoverable-draft";
 struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        crate::report_fixture_cleanup(fs::remove_dir_all(&self.0), module_path!());
     }
 }
 

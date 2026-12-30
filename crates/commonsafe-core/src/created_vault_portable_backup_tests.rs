@@ -9,14 +9,7 @@ struct Cleanup(PathBuf);
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                eprintln!(
-                    "Synthetic portable backup fixture cleanup failed: {:?}",
-                    error.kind()
-                );
-            }
-        }
+        crate::report_fixture_cleanup(fs::remove_dir_all(&self.0), module_path!());
     }
 }
 

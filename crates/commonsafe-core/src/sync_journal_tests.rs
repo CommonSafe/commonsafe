@@ -33,7 +33,7 @@ impl Scratch {
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.1);
+        crate::report_fixture_cleanup(std::fs::remove_dir_all(&self.1), module_path!());
     }
 }
 
