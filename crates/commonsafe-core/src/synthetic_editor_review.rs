@@ -24,6 +24,71 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+// A closed, payload-free classification boundary: only known vault error categories cross
+// into the synthetic review diagnostic, never a raw parser error or fixture contents.
+#[derive(Debug, PartialEq, Eq)]
+enum ReviewVaultCause {
+    InvalidDatabase,
+    ReadOnly,
+    MissingEntry,
+    InvalidEdit,
+    Serialization,
+}
+
+impl From<crate::Error> for ReviewVaultCause {
+    fn from(error: crate::Error) -> Self {
+        match error {
+            crate::Error::InvalidDatabase => Self::InvalidDatabase,
+            crate::Error::ReadOnly => Self::ReadOnly,
+            crate::Error::MissingEntry => Self::MissingEntry,
+            crate::Error::InvalidEdit => Self::InvalidEdit,
+            crate::Error::Serialization => Self::Serialization,
+        }
+    }
+}
+
+impl std::fmt::Display for ReviewVaultCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::InvalidDatabase => "invalid database",
+            Self::ReadOnly => "read-only vault",
+            Self::MissingEntry => "missing entry",
+            Self::InvalidEdit => "invalid edit",
+            Self::Serialization => "serialization failed",
+        })
+    }
+}
+
+impl std::error::Error for ReviewVaultCause {}
+
+#[derive(Debug)]
+struct ReviewVaultFailure {
+    message: &'static str,
+    cause: ReviewVaultCause,
+}
+
+impl std::fmt::Display for ReviewVaultFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.message)
+    }
+}
+
+impl std::error::Error for ReviewVaultFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
+fn invalid_vault(message: &'static str, error: crate::Error) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        ReviewVaultFailure {
+            message,
+            cause: error.into(),
+        },
+    )
+}
+
 fn pair<'a>(
     current: &'a SyntheticEditor,
     comparison: &'a SyntheticEditor,
@@ -47,7 +112,7 @@ fn entry_changed(left: Option<&EntryRef<'_>>, right: Option<&EntryRef<'_>>) -> b
 }
 
 fn open(bytes: &[u8]) -> io::Result<Vault> {
-    Vault::open(bytes, MASTER).map_err(|_| invalid("invalid saved copy"))
+    Vault::open(bytes, MASTER).map_err(|error| invalid_vault("invalid saved copy", error))
 }
 
 fn replay_fields(target: &mut Vault, source: &EntryRef<'_>) -> io::Result<()> {
@@ -71,7 +136,7 @@ fn replay_fields(target: &mut Vault, source: &EntryRef<'_>) -> io::Result<()> {
             .ok_or_else(|| invalid("field removal requires review"))?;
         target
             .edit_entry(id, field, value)
-            .map_err(|_| invalid("edit is outside the synthetic writer"))?;
+            .map_err(|error| invalid_vault("edit is outside the synthetic writer", error))?;
     }
     Ok(())
 }
@@ -121,7 +186,7 @@ fn merge_disjoint(fixture: SyntheticFixture, here: &[u8], other: &[u8]) -> io::R
     }
     let bytes = merged
         .save_snapshot()
-        .map_err(|_| invalid("could not serialize merged copy"))?;
+        .map_err(|error| invalid_vault("could not serialize merged copy", error))?;
     let reopened = open(&bytes)?;
     if reopened.db != merged.db || reopened.write_key().is_some() {
         return Err(invalid(
@@ -264,6 +329,33 @@ pub extern "C" fn commonsafe_synthetic_sync_recover(
 #[cfg(test)]
 mod merge_tests {
     use super::*;
+
+    #[test]
+    fn redacted_review_failure_preserves_only_safe_cause_and_description() -> io::Result<()> {
+        for (error, expected) in [
+            (
+                crate::Error::InvalidDatabase,
+                ReviewVaultCause::InvalidDatabase,
+            ),
+            (crate::Error::ReadOnly, ReviewVaultCause::ReadOnly),
+            (crate::Error::MissingEntry, ReviewVaultCause::MissingEntry),
+            (crate::Error::InvalidEdit, ReviewVaultCause::InvalidEdit),
+            (crate::Error::Serialization, ReviewVaultCause::Serialization),
+        ] {
+            let failure = invalid_vault("synthetic review refused", error);
+            assert_eq!(failure.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(failure.to_string(), "synthetic review refused");
+            let detail = failure
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<ReviewVaultFailure>())
+                .ok_or_else(|| io::Error::other("Synthetic review category unavailable"))?;
+            let cause = std::error::Error::source(detail)
+                .and_then(|source| source.downcast_ref::<ReviewVaultCause>())
+                .ok_or_else(|| io::Error::other("Synthetic review cause unavailable"))?;
+            assert_eq!(*cause, expected);
+        }
+        Ok(())
+    }
 
     fn entries(fixture: SyntheticFixture) -> io::Result<Vec<EntryId>> {
         let vault = open(fixture.bytes())?;
