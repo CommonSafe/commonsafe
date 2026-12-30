@@ -28,18 +28,20 @@ fn target() -> EntryId {
 
 // This private constructor is compiled only into the unit-test executable.
 // Inputs are fixed synthetic fixture bytes. Nothing is registered with the ABI.
-fn isolated_vault(bytes: &[u8]) -> Vault {
-    let mut vault = Vault::open(bytes, MASTER).unwrap();
+fn isolated_vault(bytes: &[u8]) -> std::io::Result<Vault> {
+    let mut vault = Vault::open(bytes, MASTER).map_err(|error| {
+        std::io::Error::other(format!("Open synthetic corpus fixture: {error:?}"))
+    })?;
     assert!(vault.save_key.is_none());
     vault.save_key = Some(key());
-    vault
+    Ok(vault)
 }
 
 #[test]
 fn one_edit_preserves_the_modeled_kdbx41_matrix() -> Result<(), Box<dyn std::error::Error>> {
     let output = std::env::var_os("COMMONSAFE_CORPUS_OUTPUT");
     for &(name, bytes) in MATRIX {
-        let mut vault = isolated_vault(bytes);
+        let mut vault = isolated_vault(bytes)?;
         let mut expected = Database::parse(bytes, key())?;
         assert_eq!(expected.config.version, DatabaseVersion::KDB4(1), "{name}");
 
@@ -154,8 +156,9 @@ fn one_edit_preserves_the_modeled_kdbx41_matrix() -> Result<(), Box<dyn std::err
 }
 
 #[test]
-fn kdbx40_preflight_refuses_to_edit_or_serialize_even_with_a_test_key() {
-    let mut vault = isolated_vault(V4_0);
+fn kdbx40_preflight_refuses_to_edit_or_serialize_even_with_a_test_key(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut vault = isolated_vault(V4_0)?;
     assert_eq!(vault.db.config.version, DatabaseVersion::KDB4(0));
     let mut output = Vec::new();
     assert!(matches!(
@@ -170,13 +173,18 @@ fn kdbx40_preflight_refuses_to_edit_or_serialize_even_with_a_test_key() {
     assert_eq!(vault.save_snapshot(), Err(Error::ReadOnly));
     assert_eq!(vault.serialize(MASTER), Err(Error::ReadOnly));
     assert_eq!(
-        vault.db.entry(target()).unwrap().get_password(),
+        vault
+            .db
+            .entry(target())
+            .ok_or("Read expected synthetic corpus entry")?
+            .get_password(),
         Some(" original 🔑 ")
     );
     assert_eq!(
-        Database::parse(LEGACY, key()).unwrap().config.version,
+        Database::parse(LEGACY, key())?.config.version,
         DatabaseVersion::KDB3(1)
     );
+    Ok(())
 }
 
 #[test]
@@ -241,7 +249,7 @@ fn unknown_xml_extensions_are_lost_in_an_isolated_roundtrip(
             "<CommonsafeFixtureExtension>{payload}</CommonsafeFixtureExtension>"
         )));
     }
-    let mut vault = isolated_vault(UNKNOWN);
+    let mut vault = isolated_vault(UNKNOWN)?;
     vault.change_password(target(), EDITED).map_err(|error| {
         std::io::Error::other(format!("Edit synthetic corpus fixture: {error:?}"))
     })?;
@@ -402,7 +410,7 @@ fn check_independent_rich_edit(source: &[u8], candidate_name: &str) -> std::io::
     assert_eq!(plain.data.get().as_slice(), &[9, 0, 13]);
     assert!(!plain.data.is_protected());
 
-    let mut writable = isolated_vault(source);
+    let mut writable = isolated_vault(source)?;
     writable
         .edit_entry(id, super::EntryField::Title, EDIT)
         .map_err(|error| std::io::Error::other(format!("Edit fixture title: {error:?}")))?;
@@ -484,7 +492,7 @@ fn rich_created_vault_reopens_without_dropping_untouched_fields(
 
     let mut source = Vec::new();
     db.save(&mut source, create_key())?;
-    let mut writable = isolated_vault(&source);
+    let mut writable = isolated_vault(&source)?;
     writable
         .edit_entry(target(), super::EntryField::Title, "Edited service")
         .map_err(|error| {
@@ -705,7 +713,7 @@ fn attachment_reverse_links_cover_live_and_historical_versions(
         Ok(())
     };
     check(&source, "Live synthetic")?;
-    let mut writable = isolated_vault(&source);
+    let mut writable = isolated_vault(&source)?;
     writable
         .edit_entry(target(), super::EntryField::Title, "Edited synthetic")
         .map_err(|error| {
@@ -721,14 +729,26 @@ fn attachment_reverse_links_cover_live_and_historical_versions(
 }
 
 #[test]
-fn strict_write_open_refuses_authenticated_xml_that_the_read_model_loses() {
+fn strict_write_open_refuses_authenticated_xml_that_the_read_model_loses(
+) -> Result<(), Box<dyn std::error::Error>> {
     for bytes in [UNKNOWN, NAMESPACED] {
-        let read = Vault::open(bytes, MASTER).unwrap();
-        assert_eq!(read.db.entry(target()).unwrap().get_title(), Some(TITLE));
+        let read = Vault::open(bytes, MASTER).map_err(|error| {
+            std::io::Error::other(format!("Read synthetic corpus fixture: {error:?}"))
+        })?;
+        assert_eq!(
+            read.db
+                .entry(target())
+                .ok_or("Read expected synthetic corpus entry")?
+                .get_title(),
+            Some(TITLE)
+        );
         assert!(read.save_key.is_none());
         let result = Database::parse_kdbx41_for_write(bytes, key(), || false);
         assert_eq!(
-            result.unwrap_err().to_string(),
+            result
+                .err()
+                .ok_or("Expected synthetic fixture write refusal")?
+                .to_string(),
             "Authenticated KDBX XML is outside the lossless write profile"
         );
     }
@@ -741,4 +761,5 @@ fn strict_write_open_refuses_authenticated_xml_that_the_read_model_loses() {
         || false,
     )
     .is_err());
+    Ok(())
 }
