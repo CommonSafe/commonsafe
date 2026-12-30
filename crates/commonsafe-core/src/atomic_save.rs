@@ -136,7 +136,8 @@ impl Workspace {
         if unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) }.is_null() {
             return Err(io::Error::last_os_error());
         }
-        let path = PathBuf::from(OsStr::from_bytes(&template[..template.len() - 1]));
+        let name = CStr::from_bytes_with_nul(&template).map_err(io::Error::other)?;
+        let path = PathBuf::from(OsStr::from_bytes(name.to_bytes()));
         let workspace = (|| {
             let dir = OpenOptions::new()
                 .read(true)
@@ -233,7 +234,8 @@ impl Workspace {
                 "sync record exceeds size limit",
             ));
         }
-        let temporary = CString::new(format!("sync-stage-{}", Uuid::new_v4())).unwrap();
+        let temporary =
+            CString::new(format!("sync-stage-{}", Uuid::new_v4())).map_err(io::Error::other)?;
         let mut file = self.create(&temporary)?;
         let result = (|| {
             file.write_all(bytes)?;
@@ -308,8 +310,10 @@ impl Workspace {
             checkpoint(Checkpoint::Locked)?;
 
             let id = Uuid::new_v4();
-            let pending_name = CString::new(format!("pending-{id}.kdbx")).unwrap();
-            let backup_name = CString::new(format!("backup-{id}.kdbx")).unwrap();
+            let pending_name =
+                CString::new(format!("pending-{id}.kdbx")).map_err(io::Error::other)?;
+            let backup_name =
+                CString::new(format!("backup-{id}.kdbx")).map_err(io::Error::other)?;
             self.create_checked(&pending_name, candidate, || {
                 checkpoint(Checkpoint::DuringStageWrite)
             })?;
