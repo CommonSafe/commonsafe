@@ -3203,7 +3203,8 @@ mod tests {
     }
 
     #[test]
-    fn created_vault_native_entry_fields() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn created_vault_native_entry_fields() -> io::Result<()> {
         use crate::created_model::entry_fields::{exercise_native_fields, FieldState};
         let key = "Synthetic native entry fields";
         let mut test = PrivateTestVault::new(key);
@@ -3212,7 +3213,7 @@ mod tests {
         let id = with_session_result(editor.session(), |vault| {
             Some(vault.entries().next()?.0.uuid())
         })
-        .unwrap();
+        .ok_or_else(|| io::Error::other("Find native field fixture entry"))?;
         exercise_native_fields(
             editor,
             &id,
@@ -3220,7 +3221,7 @@ mod tests {
             commonsafe_created_vault_email_reveal,
             commonsafe_created_vault_entry_fields_apply,
         );
-        editor.save().unwrap();
+        editor.save()?;
         editor.lock();
         let mut data = FieldState {
             revision: 99,
@@ -3248,6 +3249,7 @@ mod tests {
             (data.revision, data.favorite, data.email_state),
             (99, 99, 99)
         );
+        Ok(())
     }
 
     #[test]

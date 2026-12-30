@@ -322,23 +322,47 @@ mod merge_tests {
     }
 
     #[test]
-    fn merge_reopen_preserves_fixture_history_and_attachment() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn merge_reopen_preserves_fixture_history_and_attachment() -> io::Result<()> {
         let fixture = SyntheticFixture::Interop;
-        let id = entries(fixture)[0];
-        let edited = saved(fixture, |vault| {
-            vault.change_password(id, "combined").unwrap()
-        });
-        let bytes = merge_disjoint(fixture, &edited, fixture.bytes()).unwrap();
-        let merged = open(&bytes).unwrap();
-        assert!(merged.db == open(&edited).unwrap().db);
-        let entry = merged.db.entry(id).unwrap();
+        let id = *entries(fixture)
+            .first()
+            .ok_or_else(|| invalid("Missing merge fixture entry"))?;
+        let mut source = open(fixture.bytes())?;
+        source
+            .change_password(id, "combined")
+            .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))?;
+        let edited = source
+            .save_snapshot()
+            .map_err(|error| io::Error::other(format!("Save edited fixture: {error:?}")))?;
+        let bytes = merge_disjoint(fixture, &edited, fixture.bytes())?;
+        let merged = open(&bytes)?;
+        assert!(merged.db == open(&edited)?.db);
+        let entry = merged
+            .db
+            .entry(id)
+            .ok_or_else(|| invalid("Missing merged fixture entry"))?;
         assert_eq!(entry.get_password(), Some("combined"));
-        let history = entry.history.as_ref().unwrap().get_entries();
-        assert_eq!(history[0].get_password(), Some("synthetic-history"));
-        let (name, attachment) = entry.attachments_named().next().unwrap();
+        let history = entry
+            .history
+            .as_ref()
+            .ok_or_else(|| invalid("Missing fixture history"))?
+            .get_entries();
+        assert_eq!(
+            history
+                .first()
+                .ok_or_else(|| invalid("Missing historical fixture entry"))?
+                .get_password(),
+            Some("synthetic-history")
+        );
+        let (name, attachment) = entry
+            .attachments_named()
+            .next()
+            .ok_or_else(|| invalid("Missing fixture attachment"))?;
         assert_eq!(name, "sample.txt");
         assert_eq!(attachment.data.get().as_slice(), b"Synthetic attachment");
         assert!(merged.write_key().is_none());
+        Ok(())
     }
 
     #[test]
