@@ -22,6 +22,7 @@
 #include <objbase.h>
 #endif
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
+#include "draft-close.h"
 #include "ntfs-fixture-store.h"
 #endif
 
@@ -84,6 +85,7 @@ struct DialogState {
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
     std::shared_ptr<fixture::Store> draftStore;
     std::optional<fixture::Commit> draftCommit;
+    DraftCloseState draftClose;
 #else
     DraftLibrary drafts;
 #endif
@@ -528,6 +530,39 @@ static void RefreshEntries(HWND dialog, DialogState& state)
         state.entries.empty() ? (query.empty() ? L"No entries" : L"No matching titles") : L"Vault unlocked");
 }
 
+#ifdef COMMONSAFE_PERSISTENT_DRAFT
+static bool DraftSavePending(const DialogState& state)
+{
+    return state.pending && state.pending->draftAction == DraftAction::Save;
+}
+
+static void ShowDraftCloseChoice(HWND dialog, const DialogState& state)
+{
+    const bool show = state.draftClose.confirming();
+    const HWND focused = GetFocus();
+    const auto keepOpen = GetDlgItem(dialog, IDC_DRAFT_KEEP_OPEN);
+    const auto discard = GetDlgItem(dialog, IDC_DRAFT_DISCARD_CLOSE);
+    for (int id : {IDC_STATUS, IDCANCEL, IDC_ORG_OPEN, IDC_CUSTOM_OPEN, IDC_ATTACH_OPEN}) {
+        ShowWindow(GetDlgItem(dialog, id), show ? SW_HIDE : SW_SHOWNA);
+    }
+    for (int id : {IDC_DRAFT_CLOSE_NOTICE, IDC_DRAFT_KEEP_OPEN, IDC_DRAFT_DISCARD_CLOSE}) {
+        ShowWindow(GetDlgItem(dialog, id), show ? SW_SHOWNA : SW_HIDE);
+    }
+    if (show) {
+        const bool savePending = DraftSavePending(state);
+        EnableWindow(discard, state.draftClose.canDiscard(savePending));
+        SetDlgItemTextW(dialog, IDC_DRAFT_CLOSE_NOTICE, savePending
+            ? L"An explicit save is in progress. Wait for it to finish."
+            : L"This test vault has unsaved changes.");
+    }
+    SendMessageW(dialog, DM_SETDEFID, show ? IDC_DRAFT_KEEP_OPEN : IDC_OPEN, 0);
+    if (show || focused == keepOpen || focused == discard) {
+        SendMessageW(dialog, WM_NEXTDLGCTL,
+            reinterpret_cast<WPARAM>(show ? keepOpen : GetDlgItem(dialog, IDCANCEL)), TRUE);
+    }
+}
+#endif
+
 static void LockVault(HWND dialog, DialogState& state)
 {
     if (state.pending) {
@@ -544,6 +579,9 @@ static void LockVault(HWND dialog, DialogState& state)
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
     state.draftStore.reset();
     state.draftCommit.reset();
+    const bool wasConfirming = state.draftClose.confirming();
+    state.draftClose.locked();
+    if (wasConfirming) ShowDraftCloseChoice(dialog, state);
 #endif
     SetDlgItemTextW(dialog, IDC_DRAFT_TITLE, L"");
     SendDlgItemMessageW(dialog, IDC_DRAFT_TITLE, EM_EMPTYUNDOBUFFER, 0, 0);
@@ -560,6 +598,19 @@ static void LockVault(HWND dialog, DialogState& state)
     SetDlgItemTextW(dialog, IDC_STATUS, L"Vault locked");
     SetDlgItemTextW(dialog, IDC_OPEN, L"&Open vault...");
     EnableWindow(GetDlgItem(dialog, IDC_OPEN), state.protectionReady && !state.pending);
+}
+
+static void RequestWindowClose(HWND dialog, DialogState& state)
+{
+#ifdef COMMONSAFE_PERSISTENT_DRAFT
+    if (state.vault->draftSession() && GetTickCount64() < state.idleDeadline &&
+        !state.draftClose.requestClose()) {
+        ShowDraftCloseChoice(dialog, state);
+        return;
+    }
+#endif
+    LockVault(dialog, state);
+    EndDialog(dialog, 0);
 }
 
 static INT_PTR CALLBACK PasswordProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam)
@@ -681,6 +732,15 @@ static void OpenVault(HWND dialog, DialogState& state)
 }
 
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
+static void DraftChanged(DialogState& state)
+{
+#ifdef COMMONSAFE_PERSISTENT_DRAFT
+    state.draftClose.changed();
+#else
+    (void)state;
+#endif
+}
+
 static void UpdateDraftControls(HWND dialog, const DialogState& state)
 {
     const bool chooser = state.protectionReady && !state.pending &&
@@ -930,6 +990,9 @@ static void SaveDraft(HWND dialog, DialogState& state)
         state.pending = std::move(work);
         UpdateDraftControls(dialog, state);
         SetDlgItemTextW(dialog, IDC_STATUS, L"Verifying encrypted test snapshot...");
+#ifdef COMMONSAFE_PERSISTENT_DRAFT
+        if (state.draftClose.confirming()) ShowDraftCloseChoice(dialog, state);
+#endif
     } catch (...) {
         SetDlgItemTextW(dialog, IDC_STATUS, L"Could not start the test save.");
     }
@@ -1086,6 +1149,7 @@ static void FinishDraftAttachment(HWND dialog, DialogState& state, const Attachm
     const bool applied = current && request.bytes &&
         state.vault->editDraftAttachment(request.expected, request.replacing ? COMMONSAFE_ATTACHMENT_REPLACE :
             COMMONSAFE_ATTACHMENT_ADD, request.name, request.bytes->data.data(), request.bytes->size);
+    if (applied) DraftChanged(state);
     if (current) OpenDraftAttachments(dialog, state);
     UpdateDraftControls(dialog, state);
     SetDlgItemTextW(dialog, IDC_STATUS, applied ? L"Attachment applied. Save the test vault."
@@ -1124,6 +1188,7 @@ static void DraftAttachmentCommand(HWND dialog, DialogState& state, int command)
         if (!AttachmentTargetCurrent(dialog, state, request)) return;
         if (command == IDC_ATTACH_REMOVE) {
             const bool removed = state.vault->editDraftAttachment(request.expected, COMMONSAFE_ATTACHMENT_REMOVE, request.name);
+            if (removed) DraftChanged(state);
             OpenDraftAttachments(dialog, state);
             UpdateDraftControls(dialog, state);
             SetDlgItemTextW(dialog, IDC_STATUS, removed ? L"Attachment removed. Save the test vault."
@@ -1285,6 +1350,7 @@ static void DraftCustomCommand(HWND dialog, DialogState& state, int command)
                 changed = stillSelected() && state.vault->editDraftCustom(expected, COMMONSAFE_CUSTOM_DELETE, field->name, {}, false);
             }
             if (changed) {
+                DraftChanged(state);
                 RefreshDraftEntryFields(dialog, state);
                 OpenDraftCustom(dialog, state);
                 UpdateDraftControls(dialog, state);
@@ -1471,7 +1537,10 @@ static void OrganizationCommand(HWND dialog, DialogState& state, int command)
                     }
                 }
             }
-            if (changed) RefreshEntries(dialog, state);
+            if (changed) {
+                DraftChanged(state);
+                RefreshEntries(dialog, state);
+            }
         }
         if (state.organization) OpenOrganization(dialog, state);
     } catch (...) {
@@ -1651,7 +1720,10 @@ static void DraftRecoveryCommand(HWND dialog, DialogState& state, int command)
             }
         }
 
-        if (changed) RefreshEntries(dialog, state);
+        if (changed) {
+            DraftChanged(state);
+            RefreshEntries(dialog, state);
+        }
         OpenDraftRecovery(dialog, state);
         UpdateDraftControls(dialog, state);
         SetDlgItemTextW(dialog, IDC_STATUS, status);
@@ -1739,6 +1811,7 @@ static void DraftIconCommand(HWND dialog, DialogState& state, int command)
             if (!choice || !state.icons || !state.selected || state.icons->target.entry != *state.selected) return;
             const bool same = *choice == state.icons->current;
             const bool applied = state.vault->editDraftIcon(*state.icons, *choice);
+            if (applied && !same) DraftChanged(state);
             if (applied) RefreshDraftEntryFields(dialog, state);
             OpenDraftIcons(dialog, state);
             SetDlgItemTextW(dialog, IDC_STATUS, !applied ? L"Icon unchanged. Check the selection and history limits."
@@ -1790,6 +1863,7 @@ static void DraftMetadataCommand(HWND dialog, DialogState& state, int command)
     } else if (command == IDC_DRAFT_FAVORITE) {
         updated = state.vault->editDraftEntryFields(fields, fields.state.favorite == 0, DraftEmailEdit::Keep);
     }
+    if (updated) DraftChanged(state);
     RefreshDraftEntryFields(dialog, state);
     UpdateDraftControls(dialog, state);
     if (state.selected) SetDlgItemTextW(dialog, IDC_STATUS, updated
@@ -1811,6 +1885,7 @@ static void ApplyDraftFields(HWND dialog, DialogState& state)
         state.vault->editDraftFields(*state.selected, view(username), view(url), view(notes),
             replace ? std::optional{view(password)} : std::nullopt);
     if (updated) {
+        DraftChanged(state);
         ResetDraftPassword(dialog);
         RefreshDraftEntryFields(dialog, state);
         UpdateDraftControls(dialog, state);
@@ -1851,6 +1926,7 @@ static void EditDraftTotp(HWND dialog, DialogState& state, bool remove)
           state.vault->editDraftTotp(*state.selected, std::string_view(uri.text.data(), uri.length));
     ClearDraftInput(dialog, IDC_DRAFT_TOTP_URI);
     if (updated) {
+        DraftChanged(state);
         RefreshDraftEntryFields(dialog, state);
         UpdateDraftControls(dialog, state);
     }
@@ -1886,6 +1962,7 @@ static void EditDraft(HWND dialog, DialogState& state, int command)
         }
     }
     if (changed) {
+        DraftChanged(state);
         SetDlgItemTextW(dialog, IDC_DRAFT_TITLE, L"");
         SendDlgItemMessageW(dialog, IDC_DRAFT_TITLE, EM_EMPTYUNDOBUFFER, 0, 0);
         RefreshEntries(dialog, state);
@@ -1999,6 +2076,9 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
                 const bool saved = state->vault->draftSession() && work->store == state->draftStore &&
                     work->draftLabel == state->draftLabel && work->committed.has_value();
                 if (saved) state->draftCommit = std::move(work->committed);
+                const bool wasConfirming = state->draftClose.confirming();
+                state->draftClose.saveFinished(saved);
+                if (wasConfirming) ShowDraftCloseChoice(dialog, *state);
                 UpdateDraftControls(dialog, *state);
                 SetDlgItemTextW(dialog, IDC_STATUS, saved ? L"Encrypted test snapshot saved."
                     : L"Test save was not acknowledged. Lock and reopen by name to check the saved snapshot.");
@@ -2046,6 +2126,7 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
             EnableWindow(GetDlgItem(dialog, IDC_ENTRIES), TRUE);
             RefreshEntries(dialog, *state);
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
+            if (work->draftAction == DraftAction::Create) DraftChanged(*state);
             if (work->draftAction == DraftAction::Reopen) {
                 SetDlgItemTextW(dialog, IDC_STATUS, L"Test vault reopened for editing.");
             }
@@ -2197,15 +2278,34 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
                 OpenVault(dialog, *state);
             }
             return TRUE;
+#ifdef COMMONSAFE_PERSISTENT_DRAFT
+        case IDC_DRAFT_KEEP_OPEN:
+            if (HIWORD(wParam) == BN_CLICKED && state->draftClose.confirming()) {
+                state->draftClose.keepOpen();
+                ShowDraftCloseChoice(dialog, *state);
+            }
+            return TRUE;
+        case IDC_DRAFT_DISCARD_CLOSE:
+            if (HIWORD(wParam) == BN_CLICKED && state->draftClose.canDiscard(DraftSavePending(*state))) {
+                LockVault(dialog, *state);
+                EndDialog(dialog, 0);
+            }
+            return TRUE;
+#endif
         case IDCANCEL:
-            LockVault(dialog, *state);
-            EndDialog(dialog, 0);
+#ifdef COMMONSAFE_PERSISTENT_DRAFT
+            if (state->draftClose.confirming()) {
+                state->draftClose.keepOpen();
+                ShowDraftCloseChoice(dialog, *state);
+                return TRUE;
+            }
+#endif
+            RequestWindowClose(dialog, *state);
             return TRUE;
         }
     }
     if (message == WM_CLOSE) {
-        LockVault(dialog, *state);
-        EndDialog(dialog, 0);
+        RequestWindowClose(dialog, *state);
         return TRUE;
     }
     return FALSE;

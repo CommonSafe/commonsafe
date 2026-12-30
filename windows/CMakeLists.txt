@@ -80,6 +80,13 @@ if(COMMONSAFE_EXPERIMENTAL_DRAFT)
         "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/compatibility-rich/commonsafe-authored-icons.kdbx" CONFIGURATIONS Debug)
 endif()
 
+if(COMMONSAFE_EXPERIMENTAL_PERSISTENCE)
+    add_executable(check-draft-close EXCLUDE_FROM_ALL check-draft-close.cpp)
+    target_compile_features(check-draft-close PRIVATE cxx_std_17)
+    add_dependencies(check-draft check-draft-close)
+    add_test(NAME persistent-draft-close COMMAND check-draft-close CONFIGURATIONS Debug)
+endif()
+
 option(COMMONSAFE_TEST_NTFS "Build the separate synthetic NTFS storage fixture" OFF)
 if(COMMONSAFE_TEST_NTFS)
     set(ntfs_cargo "${CMAKE_CURRENT_BINARY_DIR}/cargo/ntfs-fixture")
