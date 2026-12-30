@@ -335,7 +335,7 @@ mod tests {
 
     #[cfg(feature = "windows-created-draft")]
     #[test]
-    fn draft_passkey_fields_never_visit_generic_callbacks() {
+    fn draft_passkey_fields_never_visit_generic_callbacks() -> std::io::Result<()> {
         use crate::created_draft::*;
         let password = b"Fictional passkey draft test";
         // SAFETY: The test password is a static slice borrowed only for creation.
@@ -352,7 +352,7 @@ mod tests {
             entry.set_unprotected("Ordinary field", "test control");
             Some(entry.id().uuid().into_bytes())
         })
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("Read synthetic draft fixture entry"))?;
         let mut seen: Vec<(String, u32)> = Vec::new();
         assert_eq!(
             // SAFETY: The editor and UUID are live; collect_name receives exclusive vector storage.
@@ -389,6 +389,7 @@ mod tests {
             unsafe { commonsafe_draft_custom_apply(&editor, id.as_ptr(), &edit, 1) },
             1
         );
+        Ok(())
     }
 
     #[test]
