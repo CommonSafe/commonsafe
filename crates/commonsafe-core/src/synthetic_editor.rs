@@ -544,7 +544,8 @@ mod tests {
     }
 
     #[test]
-    fn generated_password_survives_save_then_reopens_read_only() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn generated_password_survives_save_then_reopens_read_only() -> io::Result<()> {
         let (mut editor, _cleanup, id) = workspace();
         assert_eq!(unlock(&mut editor, b"wrong-password"), 0);
         let original = unlock(&mut editor, MASTER.as_bytes());
@@ -554,10 +555,14 @@ mod tests {
         // SAFETY: The fixture editor is exclusively borrowed and remains live during lock.
         unsafe { commonsafe_synthetic_lock(&mut editor) };
         assert!(password(original, &id).is_none());
-        assert_eq!(editor.workspace.snapshot().unwrap().bytes, FIXTURE);
+        assert_eq!(editor.workspace.snapshot()?.bytes, FIXTURE);
 
         let editable = unlock(&mut editor, MASTER.as_bytes());
-        assert_eq!(password(editable, &id).unwrap(), b"synthetic-before");
+        assert_eq!(
+            password(editable, &id)
+                .ok_or_else(|| io::Error::other("Read initial synthetic fixture value"))?,
+            b"synthetic-before"
+        );
         let mut generated = Vec::new();
         assert_eq!(
             commonsafe_generate_password(
@@ -573,19 +578,26 @@ mod tests {
         // SAFETY: The fixture editor is a live exclusive stack borrow with no concurrent use.
         assert_eq!(unsafe { commonsafe_synthetic_save(&mut editor) }, 0);
         assert!(password(editable, &id).is_none());
-        assert_eq!(editor.workspace.snapshot().unwrap().bytes, FIXTURE);
-        let backup = editor
-            .workspace
-            .path()
-            .join(editor.backup.as_ref().unwrap());
-        assert_eq!(fs::read(backup).unwrap(), FIXTURE);
+        assert_eq!(editor.workspace.snapshot()?.bytes, FIXTURE);
+        let backup = editor.workspace.path().join(
+            editor
+                .backup
+                .as_ref()
+                .ok_or_else(|| io::Error::other("Find fixture backup filename"))?,
+        );
+        assert_eq!(fs::read(backup)?, FIXTURE);
         let reopened = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(commonsafe_can_edit(reopened), 0);
-        assert_eq!(password(reopened, &id).unwrap(), generated);
+        assert_eq!(
+            password(reopened, &id)
+                .ok_or_else(|| io::Error::other("Read reopened synthetic fixture value"))?,
+            generated
+        );
         assert_ne!(edit(reopened, &id, b"read only"), 0);
         // SAFETY: The editor is a live exclusive mutable fixture borrow; refusal concerns
         // synthetic source state.
         assert_ne!(unsafe { commonsafe_synthetic_save(&mut editor) }, 0);
+        Ok(())
     }
 
     #[test]
