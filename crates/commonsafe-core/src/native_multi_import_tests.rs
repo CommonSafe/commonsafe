@@ -125,7 +125,10 @@ fn native_multi_import_refuses_dirty_scope_after_sealing_without_revision_change
         let mut batch = Batch::open(&bindings, 1).fixture("Open route fixture batch")?;
         let mut reports = Vec::new();
         let mut earlier = Vec::new();
-        let handle = bindings[dirty].session;
+        let handle = bindings
+            .get(dirty)
+            .fixture("Find synthetic fixture binding")?
+            .session;
         let revision = with_session_result(handle, |live| live.app_owned_revision);
         let result = batch.stage(
             &bindings,
