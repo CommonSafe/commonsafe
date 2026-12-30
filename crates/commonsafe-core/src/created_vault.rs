@@ -3727,14 +3727,24 @@ mod tests {
     }
 
     #[test]
-    fn live_object_resumes_only_its_latest_unreplaced_snapshot() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn live_object_resumes_only_its_latest_unreplaced_snapshot() -> io::Result<()> {
+        use super::spreadsheet_import::tests::FixtureResult;
         let password = format!("synthetic-{}", uuid::Uuid::new_v4());
         let mut test = PrivateTestVault::new(&password);
         let editor = &mut test.editor;
         assert_eq!(editor.add("Original entry"), 0);
-        editor.save().unwrap();
-        let original = editor.latest.as_ref().unwrap();
-        let original_path = test.path.join(original.name.to_str().unwrap());
+        editor.save()?;
+        let original = editor
+            .latest
+            .as_ref()
+            .fixture("Read original resume fixture snapshot")?;
+        let original_path = test.path.join(
+            original
+                .name
+                .to_str()
+                .fixture("Read original fixture filename")?,
+        );
         let original_bytes = original.snapshot.bytes.clone();
 
         let wrong = b"wrong-synthetic-password";
@@ -3755,23 +3765,32 @@ mod tests {
         assert_ne!(handle, 0);
         assert_eq!(commonsafe_can_edit(handle), 1);
         assert_eq!(editor.add("Second entry"), 0);
-        editor.save().unwrap();
-        let newest = editor.latest.as_ref().unwrap();
-        let newest_path = test.path.join(newest.name.to_str().unwrap());
-        assert_eq!(fs::read(original_path).unwrap(), original_bytes);
+        editor.save()?;
+        let newest = editor
+            .latest
+            .as_ref()
+            .fixture("Read latest resume fixture snapshot")?;
+        let newest_path = test.path.join(
+            newest
+                .name
+                .to_str()
+                .fixture("Read latest fixture filename")?,
+        );
+        assert_eq!(fs::read(original_path)?, original_bytes);
         let latest_bytes = newest.snapshot.bytes.clone();
         assert!(Vault::open(&latest_bytes, &password)
-            .unwrap()
+            .fixture("Read reopened resume fixture")?
             .write_key()
             .is_none());
 
         // Even byte-identical contents are insufficient when the inode changes.
         let replacement = test.path.join("replacement.kdbx");
-        fs::write(&replacement, &latest_bytes).unwrap();
-        fs::rename(replacement, &newest_path).unwrap();
+        fs::write(&replacement, &latest_bytes)?;
+        fs::rename(replacement, &newest_path)?;
         assert_eq!(resume(editor), 0);
         assert_eq!(editor.session(), 0);
         assert!(editor.save().is_err());
+        Ok(())
     }
 
     #[test]
