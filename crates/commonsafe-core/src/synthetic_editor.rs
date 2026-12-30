@@ -620,26 +620,29 @@ mod tests {
     }
 
     #[test]
-    fn conflict_locks_and_keeps_the_other_writers_copy() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn conflict_locks_and_keeps_the_other_writers_copy() -> io::Result<()> {
         let (mut editor, _cleanup, id) = workspace();
         let handle = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(edit(handle, &id, b"pending editor change"), 0);
         let live = editor.workspace.path().join("vault.kdbx");
         // An independently staged replacement with identical bytes is still a different source.
         let replacement = editor.workspace.path().join("other-writer.kdbx");
-        fs::write(&replacement, FIXTURE).unwrap();
-        fs::rename(replacement, &live).unwrap();
-        let replacement_version = editor.workspace.snapshot().unwrap();
+        fs::write(&replacement, FIXTURE)?;
+        fs::rename(replacement, &live)?;
+        let replacement_version = editor.workspace.snapshot()?;
         // SAFETY: The fixture editor is live and exclusively borrowed during conflict refusal.
         assert_eq!(unsafe { commonsafe_synthetic_save(&mut editor) }, 2);
-        assert_eq!(editor.workspace.snapshot().unwrap(), replacement_version);
+        assert_eq!(editor.workspace.snapshot()?, replacement_version);
         assert!(editor.pending.is_some() && editor.backup.is_some());
         assert!(password(handle, &id).is_none());
         assert_eq!(unlock(&mut editor, MASTER.as_bytes()), 0);
+        Ok(())
     }
 
     #[test]
-    fn a_late_external_update_survives_a_successful_candidate_save() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn a_late_external_update_survives_a_successful_candidate_save() -> io::Result<()> {
         let (mut editor, _cleanup, id) = workspace();
         let handle = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(edit(handle, &id, b"independent candidate"), 0);
@@ -653,14 +656,20 @@ mod tests {
             }),
             0
         );
-        assert_eq!(fs::read(source).unwrap(), crate::DUPLICATES_FIXTURE);
+        assert_eq!(fs::read(source)?, crate::DUPLICATES_FIXTURE);
         let reopened = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(commonsafe_can_edit(reopened), 0);
-        assert_eq!(password(reopened, &id).unwrap(), b"independent candidate");
+        assert_eq!(
+            password(reopened, &id)
+                .ok_or_else(|| io::Error::other("Read reopened synthetic fixture value"))?,
+            b"independent candidate"
+        );
+        Ok(())
     }
 
     #[test]
-    fn failure_status_preserves_retry_and_reports_uncertain_durability() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn failure_status_preserves_retry_and_reports_uncertain_durability() -> io::Result<()> {
         let (mut editor, _cleanup, id) = workspace();
         let handle = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(edit(handle, &id, b"retry value"), 0);
@@ -672,8 +681,12 @@ mod tests {
             }),
             1
         );
-        assert_eq!(editor.workspace.snapshot().unwrap().bytes, FIXTURE);
-        assert_eq!(password(handle, &id).unwrap(), b"retry value");
+        assert_eq!(editor.workspace.snapshot()?.bytes, FIXTURE);
+        assert_eq!(
+            password(handle, &id)
+                .ok_or_else(|| io::Error::other("Read retained synthetic fixture value"))?,
+            b"retry value"
+        );
 
         assert_eq!(
             editor.save(|point| if point == Checkpoint::BeforeFinalSync {
@@ -687,17 +700,24 @@ mod tests {
         assert!(password(handle, &id).is_none());
         let reopened = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(commonsafe_can_edit(reopened), 0);
-        assert_eq!(password(reopened, &id).unwrap(), b"retry value");
+        assert_eq!(
+            password(reopened, &id)
+                .ok_or_else(|| io::Error::other("Read reopened synthetic fixture value"))?,
+            b"retry value"
+        );
 
         let Contents::Saved { name, .. } = &editor.contents else {
-            panic!("expected the independent save")
+            return Err(io::Error::other("Expected the independent fixture save"));
         };
         fs::write(
-            editor.workspace.path().join(name.to_str().unwrap()),
+            editor
+                .workspace
+                .path()
+                .join(name.to_str().map_err(io::Error::other)?),
             FIXTURE,
-        )
-        .unwrap();
+        )?;
         assert_eq!(unlock(&mut editor, MASTER.as_bytes()), 0);
         assert!(password(reopened, &id).is_none());
+        Ok(())
     }
 }
