@@ -394,11 +394,11 @@ fn auth_migration_stage_verifies_protected_totp_and_preserves_existing_entries(
 }
 
 #[test]
-fn auth_migration_aborts_stale_locked_unreviewed_and_interrupted_stages() {
+fn auth_migration_aborts_stale_locked_unreviewed_and_interrupted_stages() -> std::io::Result<()> {
     use std::sync::atomic::AtomicBool;
     let (mut editor, _library, _cleanup, group) = fixture();
     let (other, _other_library, _other_cleanup, _) = fixture();
-    let base = editor.workspace.load().unwrap();
+    let base = editor.workspace.load()?;
     assert!(matches!(
         Intake::bind(&editor, other.session(), group),
         Err(Error::Destination)
@@ -411,8 +411,14 @@ fn auth_migration_aborts_stale_locked_unreviewed_and_interrupted_stages() {
         ),
         Err(Error::Destination)
     ));
-    let mut partial = Intake::bind(&editor, editor.session(), group).unwrap();
-    partial.receive(&editor, PART_1.trim_end()).unwrap();
+    let mut partial = Intake::bind(&editor, editor.session(), group).map_err(|error| {
+        std::io::Error::other(format!("Bind synthetic import fixture: {error:?}"))
+    })?;
+    partial
+        .receive(&editor, PART_1.trim_end())
+        .map_err(|error| {
+            std::io::Error::other(format!("Prepare synthetic import fixture: {error:?}"))
+        })?;
     assert_eq!(
         partial.stage(&editor, &APPROVED, true, || false, || {}),
         Err(Error::Incomplete)
@@ -476,15 +482,20 @@ fn auth_migration_aborts_stale_locked_unreviewed_and_interrupted_stages() {
         Err(Error::Destination)
     );
     let stale = complete(&editor, group);
-    editor.save().unwrap();
+    editor.save()?;
     assert_eq!(
         stale.stage(&editor, &APPROVED, true, || false, || {}),
         Err(Error::Destination)
     );
     assert!(
-        fs::read(editor.workspace.path().join(base.name.to_str().unwrap())).unwrap()
-            == base.snapshot.bytes
+        fs::read(
+            editor
+                .workspace
+                .path()
+                .join(base.name.to_str().map_err(std::io::Error::other)?)
+        )? == base.snapshot.bytes
     );
+    Ok(())
 }
 
 fn check_with_pykeepass(original: &[u8], candidate: &[u8]) -> std::io::Result<()> {
