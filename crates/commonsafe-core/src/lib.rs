@@ -101,6 +101,41 @@ pub enum Error {
     Serialization,
 }
 
+/// Closed internal save causes. Vendor errors and their payloads stop here.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum VaultSaveFailure {
+    ReadOnly,
+    Io,
+    Encoding,
+    Protection,
+    Entropy,
+    UnsupportedVersion,
+    Other,
+}
+
+impl From<keepass::db::DatabaseSaveError> for VaultSaveFailure {
+    fn from(error: keepass::db::DatabaseSaveError) -> Self {
+        use keepass::db::DatabaseSaveError as Vendor;
+        match error {
+            Vendor::Io(_) => Self::Io,
+            Vendor::Serialization(_) => Self::Encoding,
+            Vendor::Key(_) | Vendor::Cryptography(_) => Self::Protection,
+            Vendor::Random(_) => Self::Entropy,
+            Vendor::UnsupportedVersion => Self::UnsupportedVersion,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl From<VaultSaveFailure> for Error {
+    fn from(failure: VaultSaveFailure) -> Self {
+        match failure {
+            VaultSaveFailure::ReadOnly => Self::ReadOnly,
+            _ => Self::Serialization,
+        }
+    }
+}
+
 pub struct Vault {
     db: Database,
     save_key: Option<DatabaseKey>,
@@ -291,10 +326,15 @@ impl Vault {
     pub fn serialize(&self, master: &str) -> Result<Vec<u8>, Error> {
         self.write_key().ok_or(Error::ReadOnly)?;
         self.serialize_with_key(DatabaseKey::new().with_password(master))
+            .map_err(Error::from)
     }
 
     fn save_snapshot(&self) -> Result<Vec<u8>, Error> {
-        self.serialize_with_key(self.write_key().ok_or(Error::ReadOnly)?.clone())
+        self.save_snapshot_with_cause().map_err(Error::from)
+    }
+
+    fn save_snapshot_with_cause(&self) -> Result<Vec<u8>, VaultSaveFailure> {
+        self.serialize_with_key(self.write_key().ok_or(VaultSaveFailure::ReadOnly)?.clone())
     }
 
     fn write_key(&self) -> Option<&DatabaseKey> {
@@ -306,11 +346,9 @@ impl Vault {
         }
     }
 
-    fn serialize_with_key(&self, key: DatabaseKey) -> Result<Vec<u8>, Error> {
+    fn serialize_with_key(&self, key: DatabaseKey) -> Result<Vec<u8>, VaultSaveFailure> {
         let mut bytes = Vec::new();
-        self.db
-            .save(&mut bytes, key)
-            .map_err(|_| Error::Serialization)?;
+        self.db.save(&mut bytes, key)?;
         Ok(bytes)
     }
 }

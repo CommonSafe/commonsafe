@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use crate::{
-    redacted_vault_error::invalid_data as invalid_vault,
+    redacted_vault_error::{invalid_data as invalid_vault, invalid_save},
     sync::{journal::Journal, State},
     with_session, EntryField, Vault,
 };
@@ -121,8 +121,8 @@ fn merge_disjoint(fixture: SyntheticFixture, here: &[u8], other: &[u8]) -> io::R
         replay_fields(&mut merged, &change)?;
     }
     let bytes = merged
-        .save_snapshot()
-        .map_err(|error| invalid_vault("could not serialize merged copy", error))?;
+        .save_snapshot_with_cause()
+        .map_err(|error| invalid_save("could not serialize merged copy", error))?;
     let reopened = open(&bytes)?;
     if reopened.db != merged.db || reopened.write_key().is_some() {
         return Err(invalid(
@@ -297,6 +297,31 @@ mod merge_tests {
                 .ok_or_else(|| io::Error::other("Synthetic review cause unavailable"))?;
             assert_eq!(*cause, expected);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn merge_save_diagnostic_retains_only_a_closed_vendor_category() -> io::Result<()> {
+        use crate::{Error, VaultSaveFailure};
+        use keepass::db::DatabaseSaveError;
+
+        let io_cause = VaultSaveFailure::from(DatabaseSaveError::Io(io::Error::other(
+            "fictional vendor detail",
+        )));
+        assert_eq!(io_cause, VaultSaveFailure::Io);
+        assert_eq!(Error::from(VaultSaveFailure::Io), Error::Serialization);
+        assert_eq!(Error::from(VaultSaveFailure::ReadOnly), Error::ReadOnly);
+        let detail = invalid_save("could not serialize merged copy", io_cause);
+        assert_eq!(detail.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(detail.to_string(), "could not serialize merged copy");
+        assert!(!format!("{detail:?}").contains("fictional vendor detail"));
+        let cause = detail
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<VaultFailure>())
+            .and_then(|source| std::error::Error::source(source))
+            .and_then(|source| source.downcast_ref::<VaultFailureCategory>())
+            .ok_or_else(|| io::Error::other("Missing closed save cause"))?;
+        assert_eq!(*cause, VaultFailureCategory::Save(VaultSaveFailure::Io));
         Ok(())
     }
 

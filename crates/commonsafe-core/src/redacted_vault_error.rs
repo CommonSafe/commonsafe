@@ -10,6 +10,8 @@ pub(crate) enum VaultFailureCategory {
     MissingEntry,
     InvalidEdit,
     Serialization,
+    #[cfg(all(target_os = "macos", feature = "synthetic-editor"))]
+    Save(crate::VaultSaveFailure),
 }
 
 impl From<crate::Error> for VaultFailureCategory {
@@ -32,6 +34,8 @@ impl std::fmt::Display for VaultFailureCategory {
             Self::MissingEntry => "missing entry",
             Self::InvalidEdit => "invalid edit",
             Self::Serialization => "serialization failed",
+            #[cfg(all(target_os = "macos", feature = "synthetic-editor"))]
+            Self::Save(_) => "serialization failed",
         })
     }
 }
@@ -64,4 +68,14 @@ pub(crate) fn invalid_data(message: &'static str, error: crate::Error) -> io::Er
             cause: error.into(),
         },
     )
+}
+
+/// Keep the existing I/O message and kind while preserving a payload-free cause.
+#[cfg(all(target_os = "macos", feature = "synthetic-editor"))]
+pub(crate) fn invalid_save(message: &'static str, failure: crate::VaultSaveFailure) -> io::Error {
+    let cause = match failure {
+        crate::VaultSaveFailure::ReadOnly => VaultFailureCategory::ReadOnly,
+        other => VaultFailureCategory::Save(other),
+    };
+    io::Error::new(io::ErrorKind::InvalidData, VaultFailure { message, cause })
 }
