@@ -265,67 +265,92 @@ pub extern "C" fn commonsafe_synthetic_sync_recover(
 mod merge_tests {
     use super::*;
 
-    fn entries(fixture: SyntheticFixture) -> Vec<EntryId> {
-        let vault = open(fixture.bytes()).unwrap();
+    fn entries(fixture: SyntheticFixture) -> io::Result<Vec<EntryId>> {
+        let vault = open(fixture.bytes())?;
         let mut entries: Vec<_> = vault
             .db
             .iter_all_entries()
             .map(|entry| entry.id())
             .collect();
         entries.sort_unstable_by_key(|id| id.uuid());
-        entries
+        Ok(entries)
     }
 
-    fn saved(fixture: SyntheticFixture, update: impl FnOnce(&mut Vault)) -> Vec<u8> {
-        let mut source = open(fixture.bytes()).unwrap();
-        update(&mut source);
-        source.save_snapshot().unwrap()
+    fn saved(
+        fixture: SyntheticFixture,
+        update: impl FnOnce(&mut Vault) -> io::Result<()>,
+    ) -> io::Result<Vec<u8>> {
+        let mut source = open(fixture.bytes())?;
+        update(&mut source)?;
+        source
+            .save_snapshot()
+            .map_err(|error| io::Error::other(format!("Save edited fixture: {error:?}")))
     }
 
     #[test]
-    fn merge_refuses_non_editor_changes_even_on_the_other_entry() {
+    fn merge_refuses_non_editor_changes_even_on_the_other_entry() -> io::Result<()> {
         let fixture = SyntheticFixture::Duplicates;
-        let ids = entries(fixture);
+        let [first, second] = *entries(fixture)?
+            .first_chunk::<2>()
+            .ok_or_else(|| invalid("Missing duplicate fixture entries"))?;
         let here = saved(fixture, |vault| {
-            vault.change_password(ids[0], "changed-first").unwrap();
-        });
+            vault
+                .change_password(first, "changed-first")
+                .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))
+        })?;
 
         let metadata = saved(fixture, |vault| {
             vault.db.meta.database_name = Some("unexpected change".to_owned());
-            vault.change_password(ids[1], "changed-second").unwrap();
-        });
+            vault
+                .change_password(second, "changed-second")
+                .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))
+        })?;
         let group = saved(fixture, |vault| {
             vault.db.root_mut().name = "unexpected group change".to_owned();
-            vault.change_password(ids[1], "changed-second").unwrap();
-        });
+            vault
+                .change_password(second, "changed-second")
+                .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))
+        })?;
         let history = saved(fixture, |vault| {
-            vault.db.entry_mut(ids[1]).unwrap().edit_tracking(|entry| {
-                entry.set_protected(keepass::db::fields::PASSWORD, "changed-with-history");
-            });
-        });
+            vault
+                .db
+                .entry_mut(second)
+                .ok_or_else(|| invalid("Missing second fixture entry"))?
+                .edit_tracking(|entry| {
+                    entry.set_protected(keepass::db::fields::PASSWORD, "changed-with-history");
+                });
+            Ok(())
+        })?;
         let attachment = saved(fixture, |vault| {
-            vault.db.entry_mut(ids[1]).unwrap().add_attachment(
-                "extra.txt",
-                keepass::db::Value::unprotected(b"synthetic bytes".to_vec()),
-            );
-        });
+            vault
+                .db
+                .entry_mut(second)
+                .ok_or_else(|| invalid("Missing second fixture entry"))?
+                .add_attachment(
+                    "extra.txt",
+                    keepass::db::Value::unprotected(b"synthetic bytes".to_vec()),
+                );
+            Ok(())
+        })?;
         let addition = saved(fixture, |vault| {
             vault
                 .db
                 .root_mut()
                 .add_entry()
                 .set_unprotected(keepass::db::fields::TITLE, "new entry");
-        });
+            Ok(())
+        })?;
         for other in [metadata, group, history, attachment, addition] {
             assert!(merge_disjoint(fixture, &here, &other).is_err());
         }
+        Ok(())
     }
 
     #[test]
     #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
     fn merge_reopen_preserves_fixture_history_and_attachment() -> io::Result<()> {
         let fixture = SyntheticFixture::Interop;
-        let id = *entries(fixture)
+        let id = *entries(fixture)?
             .first()
             .ok_or_else(|| invalid("Missing merge fixture entry"))?;
         let mut source = open(fixture.bytes())?;
@@ -366,29 +391,45 @@ mod merge_tests {
     }
 
     #[test]
-    fn causal_opaque_same_entry_changes_require_explicit_copy_selection() {
+    fn causal_opaque_same_entry_changes_require_explicit_copy_selection() -> io::Result<()> {
         let fixture = SyntheticFixture::Interop;
-        let id = entries(fixture)[0];
+        let id = *entries(fixture)?
+            .first()
+            .ok_or_else(|| invalid("Missing merge fixture entry"))?;
         let key = "KPEX_PASSKEY_FICTIONAL_MARKER";
         let here = saved(fixture, |vault| {
-            let mut entry = vault.db.entry_mut(id).unwrap();
+            let mut entry = vault
+                .db
+                .entry_mut(id)
+                .ok_or_else(|| invalid("Missing fixture entry"))?;
             entry.set_protected(key, "fictional opaque marker A");
-        });
+            Ok(())
+        })?;
         let other = saved(fixture, |vault| {
-            let mut entry = vault.db.entry_mut(id).unwrap();
+            let mut entry = vault
+                .db
+                .entry_mut(id)
+                .ok_or_else(|| invalid("Missing fixture entry"))?;
             entry.set_protected(key, "fictional opaque marker B");
-        });
+            Ok(())
+        })?;
         for (left, right, marker) in [
             (&here, &other, "fictional opaque marker A"),
             (&other, &here, "fictional opaque marker B"),
         ] {
-            let rows = compare(fixture, left, right).unwrap();
+            let rows = compare(fixture, left, right)?;
             assert_eq!(rows.len(), 1);
-            assert!(matches!(rows[0].0, Change::DifferentEdits));
-            assert_eq!(rows[0].1, "Interop");
+            let row = rows
+                .first()
+                .ok_or_else(|| invalid("Missing fixture comparison row"))?;
+            assert!(matches!(row.0, Change::DifferentEdits));
+            assert_eq!(row.1, "Interop");
             assert!(merge_disjoint(fixture, left, right).is_err());
-            let reopened = open(left).unwrap();
-            let entry = reopened.db.entry(id).unwrap();
+            let reopened = open(left)?;
+            let entry = reopened
+                .db
+                .entry(id)
+                .ok_or_else(|| invalid("Missing reopened fixture entry"))?;
             assert_eq!(entry.get(key), Some(marker));
             assert!(matches!(
                 entry.fields.get(key),
@@ -396,24 +437,36 @@ mod merge_tests {
             ));
             assert!(reopened.write_key().is_none());
         }
+        Ok(())
     }
 
     #[test]
-    fn merge_refuses_same_entry_changes_and_deletion_without_timestamps() {
+    fn merge_refuses_same_entry_changes_and_deletion_without_timestamps() -> io::Result<()> {
         let fixture = SyntheticFixture::Duplicates;
-        let id = entries(fixture)[0];
+        let id = *entries(fixture)?
+            .first()
+            .ok_or_else(|| invalid("Missing merge fixture entry"))?;
         let here = saved(fixture, |vault| {
-            vault.change_password(id, "changed-here").unwrap()
-        });
+            vault
+                .change_password(id, "changed-here")
+                .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))
+        })?;
         let other = saved(fixture, |vault| {
             vault
                 .edit_entry(id, EntryField::Username, "changed-other-field")
-                .unwrap();
-        });
+                .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))
+        })?;
         let deleted = saved(fixture, |vault| {
-            vault.db.entry_mut(id).unwrap().track_changes().remove()
-        });
+            vault
+                .db
+                .entry_mut(id)
+                .ok_or_else(|| invalid("Missing fixture entry"))?
+                .track_changes()
+                .remove();
+            Ok(())
+        })?;
         assert!(merge_disjoint(fixture, &here, &other).is_err());
         assert!(merge_disjoint(fixture, &here, &deleted).is_err());
+        Ok(())
     }
 }
