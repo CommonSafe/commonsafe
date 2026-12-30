@@ -1,5 +1,5 @@
 //! Strict decoding for the in-process exact-file read fixture.
-use crate::sync::read_lifecycle::Failure;
+use crate::sync::read_lifecycle::{Failure, MetadataDecodeCause};
 use serde::Deserialize;
 
 const MAX_JSON: usize = 4096;
@@ -58,11 +58,23 @@ fn digest(value: &str) -> Option<[u8; 32]> {
     Some(result)
 }
 
+// Deliberately keep only a closed category, never JSON bytes, source text, or error positions.
+fn metadata_decode_failure(category: serde_json::error::Category) -> Failure {
+    use serde_json::error::Category;
+    Failure::MetadataDecode(match category {
+        Category::Io => MetadataDecodeCause::Io,
+        Category::Syntax => MetadataDecodeCause::Syntax,
+        Category::Data => MetadataDecodeCause::Data,
+        Category::Eof => MetadataDecodeCause::Eof,
+    })
+}
+
 pub(super) fn parse(bytes: &[u8], exact_id: &str, cap: usize) -> Result<Checked, Failure> {
     if bytes.len() > MAX_JSON || exact_id.is_empty() {
         return Err(Failure::Corrupted);
     }
-    let fields: Projection = serde_json::from_slice(bytes).map_err(|_| Failure::Corrupted)?;
+    let fields: Projection =
+        serde_json::from_slice(bytes).map_err(|error| metadata_decode_failure(error.classify()))?;
     if fields.id != exact_id {
         return Err(Failure::BindingMismatch);
     }
@@ -141,6 +153,25 @@ pub(super) fn status(code: u16, bytes: &[u8]) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_decode_categories_preserve_corrupted_state() {
+        use crate::sync::{read_lifecycle::ReadState, State};
+        use serde_json::error::Category;
+        for (category, cause) in [
+            (Category::Io, MetadataDecodeCause::Io),
+            (Category::Syntax, MetadataDecodeCause::Syntax),
+            (Category::Data, MetadataDecodeCause::Data),
+            (Category::Eof, MetadataDecodeCause::Eof),
+        ] {
+            let failure = metadata_decode_failure(category);
+            assert_eq!(failure, Failure::MetadataDecode(cause));
+            assert_eq!(
+                ReadState::from(failure),
+                ReadState::Observed(State::Corrupted)
+            );
+        }
+    }
     const ID: &str = "fIxture-Aa_012-opaque_not-a-uuid";
     fn valid() -> String {
         format!(

@@ -30,9 +30,20 @@ pub(crate) enum Event {
     Tick,
 }
 
+#[cfg(all(debug_assertions, target_os = "macos", feature = "synthetic-editor"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MetadataDecodeCause {
+    Io,
+    Syntax,
+    Data,
+    Eof,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Failure {
     Corrupted,
+    #[cfg(all(debug_assertions, target_os = "macos", feature = "synthetic-editor"))]
+    MetadataDecode(MetadataDecodeCause),
     BindingMismatch,
     Offline,
     Incomplete,
@@ -262,6 +273,8 @@ impl From<Failure> for ReadState {
     fn from(error: Failure) -> Self {
         match error {
             Failure::Corrupted => Self::Observed(State::Corrupted),
+            #[cfg(all(debug_assertions, target_os = "macos", feature = "synthetic-editor"))]
+            Failure::MetadataDecode(_) => Self::Observed(State::Corrupted),
             Failure::BindingMismatch => Self::Observed(State::BindingMismatch),
             Failure::Offline => Self::Observed(State::Offline),
             Failure::Incomplete => Self::Observed(State::Incomplete),
