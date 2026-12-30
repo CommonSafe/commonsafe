@@ -279,24 +279,45 @@ mod tests {
         feature = "windows-created-draft"
     ))]
     #[test]
-    fn created_enrollment_detects_noops_and_refuses_conflicts() {
+    fn created_enrollment_detects_noops_and_refuses_conflicts() -> std::io::Result<()> {
         let mut db = Database::new();
         let mut root = db.root_mut();
         let mut entry = root.add_entry();
         let uri = "otpauth://totp/Synthetic?secret=MY";
-        assert!(created_edit_needed(&entry, Some(uri)).unwrap());
-        assert!(!created_edit_needed(&entry, None).unwrap());
+        assert!(
+            created_edit_needed(&entry, Some(uri)).map_err(|error| std::io::Error::other(
+                format!("Read synthetic edit-needed result: {error:?}")
+            ))?
+        );
+        assert!(
+            !created_edit_needed(&entry, None).map_err(|error| std::io::Error::other(format!(
+                "Read synthetic edit-needed result: {error:?}"
+            )))?
+        );
         entry.set_unprotected(keepass::db::fields::OTP, uri);
-        assert!(created_edit_needed(&entry, Some(uri)).unwrap());
+        assert!(
+            created_edit_needed(&entry, Some(uri)).map_err(|error| std::io::Error::other(
+                format!("Read synthetic edit-needed result: {error:?}")
+            ))?
+        );
         entry.set_protected(keepass::db::fields::OTP, uri);
-        assert!(!created_edit_needed(&entry, Some(uri)).unwrap());
-        assert!(created_edit_needed(&entry, None).unwrap());
+        assert!(
+            !created_edit_needed(&entry, Some(uri)).map_err(|error| std::io::Error::other(
+                format!("Read synthetic edit-needed result: {error:?}")
+            ))?
+        );
+        assert!(
+            created_edit_needed(&entry, None).map_err(|error| std::io::Error::other(format!(
+                "Read synthetic edit-needed result: {error:?}"
+            )))?
+        );
         assert!(created_edit_needed(&entry, Some("otpauth://totp/Synthetic?secret=MZ")).is_err());
         assert_eq!(entry.get_raw_otp_value(), Some(uri));
         entry.set_unprotected("TimeOtp-Period", "30");
         assert!(created_edit_needed(&entry, None).is_err());
         assert_eq!(entry.get_raw_otp_value(), Some(uri));
         assert_eq!(entry.get("TimeOtp-Period"), Some("30"));
+        Ok(())
     }
 
     #[test]
