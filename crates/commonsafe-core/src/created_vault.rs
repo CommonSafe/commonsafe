@@ -3209,7 +3209,7 @@ mod tests {
             commonsafe_created_vault_entry_icon,
             commonsafe_created_vault_entry_icon_apply,
             commonsafe_created_vault_custom_icon_visit,
-        );
+        )?;
         editor.save()?;
         editor.lock();
         let mut state = IconState::default();

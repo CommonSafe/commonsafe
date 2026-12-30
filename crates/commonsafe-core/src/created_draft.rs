@@ -770,7 +770,7 @@ mod tests {
             commonsafe_draft_entry_icon,
             commonsafe_draft_entry_icon_apply,
             commonsafe_draft_custom_icon_visit,
-        );
+        )?;
         let ordinary = Vault::open(
             include_bytes!("../../../fixtures/compatibility-rich/pykeepass-rich.kdbx"),
             "commonsafe-corpus",

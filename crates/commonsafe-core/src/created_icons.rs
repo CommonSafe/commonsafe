@@ -190,7 +190,7 @@ pub(crate) fn exercise_native_icons<E>(
     inspect: unsafe extern "C" fn(*const E, *const u8, *mut IconState) -> i32,
     apply: unsafe extern "C" fn(*const E, *const u8, *const IconState) -> i32,
     visit: unsafe extern "C" fn(*const E, *mut c_void, Option<IconVisitor>) -> i32,
-) {
+) -> std::io::Result<()> {
     let uuid = id.as_bytes().as_ptr();
     let custom = with_session_result(handle, |vault| {
         Some(
@@ -202,7 +202,7 @@ pub(crate) fn exercise_native_icons<E>(
                 .uuid(),
         )
     })
-    .unwrap();
+    .ok_or_else(|| std::io::Error::other("Set up custom icon fixture"))?;
     let mut choices = Vec::<Uuid>::new();
     extern "C" fn receive(context: *mut c_void, id: *const u8) {
         // SAFETY: The fixture visitor supplies 16 initialized borrowed UUID bytes; context
@@ -313,7 +313,10 @@ pub(crate) fn exercise_native_icons<E>(
         vault.db.validate_kdbx4_attachment_graph()?;
         Some(())
     })
-    .unwrap();
+    .ok_or_else(|| {
+        std::io::Error::other("Read icon fixture history and validate the attachment graph")
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]
