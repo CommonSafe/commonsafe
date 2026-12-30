@@ -317,7 +317,7 @@ impl Workspace {
             self.create_checked(&pending_name, candidate, || {
                 checkpoint(Checkpoint::DuringStageWrite)
             })?;
-            pending = Some(pending_name);
+            let pending_name = pending.insert(pending_name);
             self.dir.sync_all()?;
 
             self.create_checked(&backup_name, &source.bytes, || {
@@ -336,7 +336,7 @@ impl Workspace {
             phase = Phase::BeforeReplace;
             if replace_source {
                 checkpoint(Checkpoint::Rename)?;
-                self.replace(pending.as_deref().unwrap(), VAULT)?;
+                self.replace(pending_name.as_c_str(), VAULT)?;
                 pending = None;
             }
 
