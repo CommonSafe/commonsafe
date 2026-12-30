@@ -238,35 +238,39 @@ fn restored_candidate_and_recovery_retain_all_confirmed_conflicts() -> std::io::
 }
 
 #[test]
-fn legacy_restore_requires_conflict_record_and_upgrades_on_next_conflict_write() {
+#[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+fn legacy_restore_requires_conflict_record_and_upgrades_on_next_conflict_write() -> io::Result<()> {
     let scratch = Scratch::create();
     let journal = Journal::new(&scratch.0);
     let pending = pending();
-    let first = Snapshot::new(id(11), Some(id(1)), b"first".to_vec()).unwrap();
-    let second = Snapshot::new(id(12), Some(id(1)), b"second".to_vec()).unwrap();
+    let first = Snapshot::new(id(11), Some(id(1)), b"first".to_vec())?;
+    let second = Snapshot::new(id(12), Some(id(1)), b"second".to_vec())?;
     let mut legacy = LEGACY_VERSION.to_vec();
-    write_pending(&mut legacy, &pending);
-    journal.write(RECOVERY, &pending.base.bytes).unwrap();
-    journal.write(PENDING, &seal(legacy)).unwrap();
+    write_pending(&mut legacy, &pending)?;
+    journal.write(RECOVERY, &pending.base.bytes)?;
+    journal.write(PENDING, &seal(legacy))?;
     assert_eq!(
-        journal.load(binding()).err().unwrap().kind(),
+        journal
+            .load(binding())
+            .err()
+            .ok_or_else(|| io::Error::other("Missing expected legacy fixture error"))?
+            .kind(),
         io::ErrorKind::InvalidData
     );
     assert!(journal.stage(&pending).is_err());
     let mut sidecar = LEGACY_PEER_VERSION.to_vec();
     sidecar.extend_from_slice(&pending.operation);
     sidecar.push(1);
-    write_child(&mut sidecar, &first);
-    journal.write(LEGACY_PEERS, &seal(sidecar)).unwrap();
+    write_child(&mut sidecar, &first)?;
+    journal.write(LEGACY_PEERS, &seal(sidecar))?;
     assert_eq!(
-        journal.load(binding()).unwrap().peers.as_slice(),
+        journal.load(binding())?.peers.as_slice(),
         std::slice::from_ref(&first)
     );
-    journal
-        .keep_conflicts(&pending, &[first.clone(), second.clone()])
-        .unwrap();
-    std::fs::remove_file(scratch.1.join("sync-conflicts.bin")).unwrap();
-    assert_eq!(journal.load(binding()).unwrap().peers, [first, second]);
+    journal.keep_conflicts(&pending, &[first.clone(), second.clone()])?;
+    std::fs::remove_file(scratch.1.join("sync-conflicts.bin"))?;
+    assert_eq!(journal.load(binding())?.peers, [first, second]);
+    Ok(())
 }
 
 #[test]

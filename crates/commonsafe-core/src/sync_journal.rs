@@ -123,10 +123,10 @@ impl<'a, S: RecordStore> Journal<'a, S> {
     fn write_state(&self, pending: &Pending, peers: &[Snapshot]) -> io::Result<()> {
         let mut record = Vec::new();
         record.extend_from_slice(PENDING_VERSION);
-        write_pending(&mut record, pending);
-        record.push(peers.len() as u8);
+        write_pending(&mut record, pending)?;
+        record.push(u8::try_from(peers.len()).map_err(io::Error::other)?);
         for peer in peers {
-            write_child(&mut record, peer);
+            write_child(&mut record, peer)?;
         }
         // The candidate and all retained conflicts commit together. A restore
         // of this record and its independent recovery copy needs no sidecar.
@@ -193,13 +193,13 @@ impl<'a, S: RecordStore> Journal<'a, S> {
     }
 }
 
-fn write_pending(record: &mut Vec<u8>, pending: &Pending) {
+fn write_pending(record: &mut Vec<u8>, pending: &Pending) -> io::Result<()> {
     record.extend_from_slice(&pending.binding.account);
     record.extend_from_slice(&pending.binding.vault);
     record.extend_from_slice(&pending.operation);
     record.extend_from_slice(&pending.base.revision);
     record.extend_from_slice(&pending.base.digest);
-    write_child(record, &pending.candidate);
+    write_child(record, &pending.candidate)
 }
 
 fn read_peers(record: &mut Cursor<&[u8]>, base: super::Id) -> io::Result<Vec<Snapshot>> {
@@ -210,11 +210,13 @@ fn read_peers(record: &mut Cursor<&[u8]>, base: super::Id) -> io::Result<Vec<Sna
     (0..count).map(|_| read_child(record, base)).collect()
 }
 
-fn write_child(record: &mut Vec<u8>, snapshot: &Snapshot) {
+fn write_child(record: &mut Vec<u8>, snapshot: &Snapshot) -> io::Result<()> {
     record.extend_from_slice(&snapshot.revision);
     record.extend_from_slice(&snapshot.digest);
-    record.extend_from_slice(&(snapshot.bytes.len() as u32).to_le_bytes());
+    let len = u32::try_from(snapshot.bytes.len()).map_err(io::Error::other)?;
+    record.extend_from_slice(&len.to_le_bytes());
     record.extend_from_slice(&snapshot.bytes);
+    Ok(())
 }
 
 fn read_child(record: &mut Cursor<&[u8]>, parent: super::Id) -> io::Result<Snapshot> {
