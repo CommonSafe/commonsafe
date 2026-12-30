@@ -3829,19 +3829,20 @@ mod library_tests {
     }
 
     impl TestLibrary {
-        fn new() -> Self {
-            let library = Arc::new(CreatedLibrary::new_test().unwrap());
-            let id = library.test_id().unwrap();
+        fn new() -> io::Result<Self> {
+            let library = Arc::new(CreatedLibrary::new_test()?);
+            let id = library
+                .test_id()
+                .ok_or_else(|| io::Error::other("Missing synthetic library ID"))?;
             let path = PathBuf::from(format!("/private/tmp/commonsafe-library-test.{id}"));
-            Self { library, path }
+            Ok(Self { library, path })
         }
 
-        fn new_vault(&self, label: &str) -> CreatedVault {
+        fn new_vault(&self, label: &str) -> io::Result<CreatedVault> {
             CreatedVault::new_with(
                 || CreatedStore::initialize_in_library(self.library.clone(), label),
                 "Synthetic-only test password",
             )
-            .unwrap()
         }
     }
 
@@ -3852,21 +3853,25 @@ mod library_tests {
     }
 
     #[test]
-    fn application_support_refuses_symlinked_ancestors() {
-        let test = TestLibrary::new();
-        let id = test.library.test_id().unwrap();
+    fn application_support_refuses_symlinked_ancestors() -> io::Result<()> {
+        let test = TestLibrary::new()?;
+        let id = test
+            .library
+            .test_id()
+            .ok_or_else(|| io::Error::other("Missing synthetic library ID"))?;
         let support = test.path.join("Library/Application Support");
         let renamed = test.path.join("actual-support");
-        fs::rename(&support, &renamed).unwrap();
-        symlink(&renamed, &support).unwrap();
+        fs::rename(&support, &renamed)?;
+        symlink(&renamed, &support)?;
         assert!(CreatedLibrary::open_test(id).is_err());
+        Ok(())
     }
 
     #[test]
     #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
     fn library_only_lists_valid_committed_vaults_by_display_name() -> io::Result<()> {
-        let test = TestLibrary::new();
-        let mut vault = test.new_vault("Shared test");
+        let test = TestLibrary::new()?;
+        let mut vault = test.new_vault("Shared test")?;
         assert!(test.library.rows()?.is_empty());
         assert_eq!(vault.add("Entry title never listed"), 0);
         vault.save()?;
@@ -3886,11 +3891,11 @@ mod library_tests {
     }
 
     #[test]
-    fn a_foreign_workspace_cannot_be_listed_or_opened_by_link_or_move() {
-        let source = TestLibrary::new();
-        let target = TestLibrary::new();
-        let mut vault = source.new_vault("Isolated source");
-        vault.save().unwrap();
+    fn a_foreign_workspace_cannot_be_listed_or_opened_by_link_or_move() -> io::Result<()> {
+        let source = TestLibrary::new()?;
+        let target = TestLibrary::new()?;
+        let mut vault = source.new_vault("Isolated source")?;
+        vault.save()?;
         let id = vault.workspace.id();
         let original = vault.workspace.path().to_owned();
         let other = target
@@ -3899,14 +3904,15 @@ mod library_tests {
             .join(id.to_string());
 
         assert!(CreatedStore::in_library(target.library.clone(), id).is_err());
-        symlink(&original, &other).unwrap();
-        assert!(target.library.rows().unwrap().is_empty());
+        symlink(&original, &other)?;
+        assert!(target.library.rows()?.is_empty());
         assert!(CreatedStore::in_library(target.library.clone(), id).is_err());
-        fs::remove_file(&other).unwrap();
+        fs::remove_file(&other)?;
 
-        fs::rename(&original, &other).unwrap();
-        assert!(target.library.rows().unwrap().is_empty());
-        let moved = CreatedStore::in_library(target.library.clone(), id).unwrap();
+        fs::rename(&original, &other)?;
+        assert!(target.library.rows()?.is_empty());
+        let moved = CreatedStore::in_library(target.library.clone(), id)?;
         assert!(CreatedVault::open_store(moved, "Synthetic-only test password").is_err());
+        Ok(())
     }
 }
