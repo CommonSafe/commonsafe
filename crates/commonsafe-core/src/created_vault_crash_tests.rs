@@ -253,23 +253,24 @@ const WORKSPACE_CODE: &str = "COMMONSAFE_CREATED_RESTART_CODE";
 
 #[test]
 #[ignore = "run only as a subprocess of created_vault_reopens_in_a_new_process"]
-fn restart_created_vault_helper() {
+fn restart_created_vault_helper() -> io::Result<()> {
     let Ok(role) = std::env::var(RESTART_ROLE) else {
-        return;
+        return Ok(());
     };
     let mut editor = match role.as_str() {
-        "create" => CreatedVault::new(PASSWORD).unwrap(),
+        "create" => CreatedVault::new(PASSWORD)?,
         "reopen" => CreatedVault::open_owned(
-            Uuid::parse_str(&std::env::var(WORKSPACE_CODE).unwrap()).unwrap(),
+            Uuid::parse_str(&std::env::var(WORKSPACE_CODE).map_err(io::Error::other)?)
+                .map_err(io::Error::other)?,
             PASSWORD,
-        )
-        .unwrap(),
+        )?,
         "refuse" => {
-            let id = Uuid::parse_str(&std::env::var(WORKSPACE_CODE).unwrap()).unwrap();
+            let id = Uuid::parse_str(&std::env::var(WORKSPACE_CODE).map_err(io::Error::other)?)
+                .map_err(io::Error::other)?;
             assert!(CreatedVault::open_owned(id, "Wrong synthetic password").is_err());
-            return;
+            return Ok(());
         }
-        _ => panic!("unexpected restart phase"),
+        _ => return Err(io::Error::other("Unexpected synthetic restart phase")),
     };
     assert_eq!(
         editor.add(if role == "create" {
@@ -279,13 +280,20 @@ fn restart_created_vault_helper() {
         }),
         0
     );
-    editor.save().unwrap();
+    editor.save()?;
     println!("WORKSPACE={}", editor.workspace.path().display());
     println!(
         "PRIOR={}",
-        editor.latest.as_ref().unwrap().name.to_str().unwrap()
+        editor
+            .latest
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Missing synthetic restart fixture snapshot"))?
+            .name
+            .to_str()
+            .map_err(io::Error::other)?
     );
-    io::stdout().flush().unwrap();
+    io::stdout().flush()?;
+    Ok(())
 }
 
 fn restart_child(role: &str, id: Option<Uuid>) -> io::Result<ChildGuard> {
