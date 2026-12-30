@@ -460,38 +460,40 @@ mod tests {
     }
 
     #[test]
-    fn causal_conflicts_retain_encrypted_siblings_and_refuse_unobserved_parents() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn causal_conflicts_retain_encrypted_siblings_and_refuse_unobserved_parents() -> io::Result<()>
+    {
         use crate::sync::{journal::Journal, Observation, Snapshot, State};
         use sync_adapter::{binding, observe, saved_bytes, stage};
 
-        fn branch(value: &[u8]) -> (SyntheticEditor, Cleanup, [u8; 16]) {
+        fn branch(value: &[u8]) -> io::Result<(SyntheticEditor, Cleanup, [u8; 16])> {
             let (mut editor, cleanup, id) = workspace();
             let session = unlock(&mut editor, MASTER.as_bytes());
             assert_eq!(edit(session, &id, value), 0);
             // SAFETY: The fixture editor is a live exclusive stack borrow with no concurrent use.
             assert_eq!(unsafe { commonsafe_synthetic_save(&mut editor) }, 0);
-            stage(&editor).unwrap();
-            (editor, cleanup, id)
+            stage(&editor)?;
+            Ok((editor, cleanup, id))
         }
 
-        let (local, _local_cleanup, id) = branch(b"local causal edit");
-        let (reverse, _reverse_cleanup, _) = branch(b"reverse causal edit");
-        let (a, _a_cleanup, _) = branch(b"peer A causal edit");
-        let (b, _b_cleanup, _) = branch(b"peer B causal edit");
+        let (local, _local_cleanup, id) = branch(b"local causal edit")?;
+        let (reverse, _reverse_cleanup, _) = branch(b"reverse causal edit")?;
+        let (a, _a_cleanup, _) = branch(b"peer A causal edit")?;
+        let (b, _b_cleanup, _) = branch(b"peer B causal edit")?;
         let binding = binding(local.fixture);
         let read = |editor: &SyntheticEditor| {
-            let reopened = Workspace::reopen_synthetic(editor.workspace.path()).unwrap();
-            Journal::new(&reopened).load(binding).unwrap()
+            let reopened = Workspace::reopen_synthetic(editor.workspace.path())?;
+            Journal::new(&reopened).load(binding)
         };
-        let peer_a = read(&a).pending.candidate;
-        let peer_b = read(&b).pending.candidate;
+        let peer_a = read(&a)?.pending.candidate;
+        let peer_b = read(&b)?.pending.candidate;
 
         for (editor, order) in [(&local, [&a, &b, &a]), (&reverse, [&b, &a, &b])] {
-            let original = read(editor).pending;
+            let original = read(editor)?.pending;
             for peer in order {
-                assert_eq!(observe(editor, peer).unwrap(), State::Conflict);
+                assert_eq!(observe(editor, peer)?, State::Conflict);
             }
-            let mut restored = read(editor);
+            let mut restored = read(editor)?;
             assert_eq!(restored.pending, original);
             assert_eq!(restored.peers.len(), 2);
             for (peer, expected) in [
@@ -499,48 +501,56 @@ mod tests {
                 (&peer_b, b"peer B causal edit"),
             ] {
                 assert!(restored.peers.contains(peer));
-                let vault = Vault::open(&peer.bytes, MASTER).unwrap();
+                let vault = Vault::open(&peer.bytes, MASTER).map_err(|error| {
+                    io::Error::other(format!("Open retained fictional fixture: {error:?}"))
+                })?;
                 let entry = vault
                     .db
                     .entry(keepass::db::EntryId::from_uuid(uuid::Uuid::from_bytes(id)))
-                    .unwrap();
-                assert_eq!(entry.get_password().unwrap().as_bytes(), expected);
+                    .ok_or_else(|| io::Error::other("Find retained fixture entry"))?;
+                assert_eq!(
+                    entry
+                        .get_password()
+                        .ok_or_else(|| io::Error::other("Read retained fixture value"))?
+                        .as_bytes(),
+                    expected
+                );
                 assert!(vault.write_key().is_none());
             }
 
             // Even a valid encrypted KDBX cannot qualify as a sibling if the
             // journal cannot establish its direct ancestry. The second case
             // names a retained sibling, which is not the common base.
-            let (successor, _successor_cleanup, _) = branch(b"unqualified successor");
-            let successor = read(&successor).pending.candidate;
+            let (successor, _successor_cleanup, _) = branch(b"unqualified successor")?;
+            let successor = read(&successor)?.pending.candidate;
             let before = restored.peers.clone();
             for parent in [None, Some(peer_a.revision)] {
-                let claimed =
-                    Snapshot::new(successor.revision, parent, successor.bytes.clone()).unwrap();
-                let (ticket, lookup) = restored.begin(binding).unwrap();
+                let claimed = Snapshot::new(successor.revision, parent, successor.bytes.clone())?;
+                let (ticket, lookup) = restored.begin(binding).map_err(|state| {
+                    io::Error::other(format!("Begin fixture observation: {state:?}"))
+                })?;
                 assert_eq!(
-                    restored
-                        .finish(
-                            ticket,
-                            Observation::Complete {
-                                binding,
-                                base: lookup.base,
-                                siblings: vec![claimed],
-                            },
-                            |_| panic!("unsupported ancestry must not persist")
-                        )
-                        .unwrap(),
+                    restored.finish(
+                        ticket,
+                        Observation::Complete {
+                            binding,
+                            base: lookup.base,
+                            siblings: vec![claimed],
+                        },
+                        |_| panic!("unsupported ancestry must not persist")
+                    )?,
                     State::UnknownLineage
                 );
-                let unchanged = read(editor);
+                let unchanged = read(editor)?;
                 assert_eq!(unchanged.pending, original);
                 assert_eq!(unchanged.peers, before);
             }
-            assert_eq!(saved_bytes(editor).unwrap(), original.candidate.bytes);
-            assert_eq!(editor.workspace.snapshot().unwrap().bytes, FIXTURE);
+            assert_eq!(saved_bytes(editor)?, original.candidate.bytes);
+            assert_eq!(editor.workspace.snapshot()?.bytes, FIXTURE);
         }
-        assert_eq!(saved_bytes(&a).unwrap(), peer_a.bytes);
-        assert_eq!(saved_bytes(&b).unwrap(), peer_b.bytes);
+        assert_eq!(saved_bytes(&a)?, peer_a.bytes);
+        assert_eq!(saved_bytes(&b)?, peer_b.bytes);
+        Ok(())
     }
 
     #[test]
