@@ -313,10 +313,11 @@ fn spreadsheet_staging_interruption_child() -> std::io::Result<()> {
         let store = CreatedStore::open(*id)?;
         store.publish(None, bytes, |phase| {
             if index == 1 && phase == CreatedCheckpoint::StagedAndFlushed {
-                // SAFETY: The synthetic interrupted-write subprocess signals only itself at
-                // the test checkpoint. PID and signal are plain values with no user pointer
-                // arguments.
-                assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
+                // SAFETY: getpid takes no arguments and returns this fixture process ID.
+                let pid = unsafe { libc::getpid() };
+                // SAFETY: The target is this synthetic subprocess only; SIGKILL is a valid
+                // signal and no user pointer is passed.
+                assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
                 loop {
                     std::thread::park();
                 }

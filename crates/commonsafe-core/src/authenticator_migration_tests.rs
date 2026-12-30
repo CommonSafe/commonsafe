@@ -605,9 +605,11 @@ fn auth_migration_interruption_child() -> std::io::Result<()> {
         true,
         || false,
         || {
-            // SAFETY: The synthetic subprocess interrupts only itself, using its own PID and a
-            // valid signal. Neither syscall touches user-owned memory.
-            assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
+            // SAFETY: getpid takes no arguments and returns this fixture process ID.
+            let pid = unsafe { libc::getpid() };
+            // SAFETY: The target is this synthetic subprocess only; SIGKILL is a valid
+            // signal and no user pointer is passed.
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
             loop {
                 std::thread::park();
             }

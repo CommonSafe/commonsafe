@@ -467,9 +467,11 @@ fn recovery_adoption_interruption_child() -> std::io::Result<()> {
         || false,
         |point| {
             if point == target {
-                // SAFETY: The test-only subprocess uses its own PID and a valid signal number; no
-                // user pointers or external process are targeted.
-                assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
+                // SAFETY: getpid takes no arguments and returns this fixture process ID.
+                let pid = unsafe { libc::getpid() };
+                // SAFETY: The target is this synthetic subprocess only; SIGKILL is a valid
+                // signal and no user pointer is passed.
+                assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
                 loop {
                     std::thread::park();
                 }

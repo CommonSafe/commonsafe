@@ -55,9 +55,11 @@ fn recovery_interruption_child() -> std::io::Result<()> {
     )?;
     assert_eq!(editor.add("Interrupted candidate"), 0);
     editor.save_recovery(|| {
-        // SAFETY: The recovery fixture child interrupts only its own process, using a valid
-        // signal and no user pointer arguments.
-        assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
+        // SAFETY: getpid takes no arguments and returns this fixture process ID.
+        let pid = unsafe { libc::getpid() };
+        // SAFETY: The target is this synthetic subprocess only; SIGKILL is a valid
+        // signal and no user pointer is passed.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
         loop {
             std::thread::park();
         }

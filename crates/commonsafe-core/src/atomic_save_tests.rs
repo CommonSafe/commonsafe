@@ -404,10 +404,11 @@ fn process_exits_before_replace_with_source_backup_and_pending_edit() -> io::Res
                 println!("WORKSPACE={}", workspace.path().display());
                 io::stdout().flush()?;
                 // Kill the child before any Rust or libc cleanup can run.
-                // SAFETY: The test-only subprocess uses its own process ID and a valid signal
-                // number; these syscalls dereference no user pointers. The parent fixture is
-                // separate.
-                check(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) })?;
+                // SAFETY: getpid takes no arguments and returns this fixture process ID.
+                let pid = unsafe { libc::getpid() };
+                // SAFETY: The target is this synthetic subprocess only; SIGKILL is a valid
+                // signal and no user pointer is passed.
+                check(unsafe { libc::kill(pid, libc::SIGKILL) })?;
                 // Delivery can lag the syscall return. Never proceed to rename.
                 loop {
                     thread::park();
