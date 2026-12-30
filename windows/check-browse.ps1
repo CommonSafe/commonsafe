@@ -47,7 +47,7 @@ function Set-Edit($control,$text) {
     if (!$control.Current.NativeWindowHandle) { throw 'Missing native edit handle' }
     [void][BrowseFocus]::SendMessage($control.Current.NativeWindowHandle, 12, 0, $text)
 }
-function Command($dialog,$id) {
+function Invoke-DialogCommand($dialog,$id) {
     [void][BrowseFocus]::PostMessage($dialog.Current.NativeWindowHandle, 0x111, $id, 0)
 }
 function Control-Text($control) { [BrowseFocus]::Text($control.Current.NativeWindowHandle) }
@@ -165,21 +165,21 @@ try {
         $picker = Await-State { ByName $main 'Open' } 'File picker missing'
         $edit = Await-State { Find-Control $picker ([Windows.Automation.AutomationElement]::ClassNameProperty) 'Edit' } 'Filename edit missing'
         Set-Edit $edit $file
-        Command $picker 1
+        Invoke-DialogCommand $picker 1
         $dialog = Await-State { ByName $main 'Unlock vault' } 'Password dialog missing'
         $pw = Await-State { ById $dialog 1003 } 'Password field missing'
         if (![BrowseFocus]::Query($pw.Current.NativeWindowHandle,0xD2,0,0).ToInt64()) { throw 'Password masking is off' }
-        if ($attempt -eq 'cancel') { Command $dialog 2; continue }
+        if ($attempt -eq 'cancel') { Invoke-DialogCommand $dialog 2; continue }
         if ($attempt -eq 'wrong') {
             Set-Edit $pw 'incorrect'
-            Command $dialog 1
+            Invoke-DialogCommand $dialog 1
             [void](Await-State { ByName $main 'Unlock failed. Check the vault file and master password.' } 'Missing failure feedback')
             continue
         }
         Set-Edit $pw 'commonsafe-test'
         & $probe $pw.Current.NativeWindowHandle
         if ($LASTEXITCODE) { throw 'Native UI Automation password check failed' }
-        Command $dialog 1
+        Invoke-DialogCommand $dialog 1
     }
     $search = Await-State { $s = ById $main 1005; if ($s.Current.IsEnabled) { $s } } 'Search did not receive focus'
     $tree = ById $main 1006

@@ -56,7 +56,7 @@ try {
     [void](Await-State { ByName $main 'Open' } 'Open dialog missing')
     Send-Key $file
     Send-Key '{ENTER}'
-    $dialog = Await-State { ByName $main 'Unlock vault' } 'Unlock dialog missing'
+    [void](Await-State { ByName $main 'Unlock vault' } 'Unlock dialog missing')
     Send-Key 'commonsafe-test'
     Send-Key '{ENTER}'
     [void](Await-State { ByName $main 'Vault unlocked' } 'Unlock failed')
