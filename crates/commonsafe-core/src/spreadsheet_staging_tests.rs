@@ -287,45 +287,45 @@ const INTERRUPT_HELPER: &str =
 
 #[test]
 #[ignore = "run only via the synthetic spreadsheet staging interruption test"]
-fn spreadsheet_staging_interruption_child() {
+fn spreadsheet_staging_interruption_child() -> std::io::Result<()> {
     use crate::{atomic_save::CreatedCheckpoint, created_vault::CreatedStore};
     use std::io::{self, Read};
 
     if std::env::var_os(INTERRUPT_FIXTURE).as_deref() != Some(std::ffi::OsStr::new("1")) {
-        return;
+        return Ok(());
     }
     let mut stdin = io::stdin().lock();
     let mut candidates = Vec::new();
     for _ in 0..3 {
         let mut id = [0; 16];
         let mut size = [0; 4];
-        stdin.read_exact(&mut id).unwrap();
-        stdin.read_exact(&mut size).unwrap();
+        stdin.read_exact(&mut id)?;
+        stdin.read_exact(&mut size)?;
         let size = u32::from_le_bytes(size) as usize;
         assert!((1..=128 * 1024).contains(&size));
         let mut bytes = vec![0; size];
-        stdin.read_exact(&mut bytes).unwrap();
+        stdin.read_exact(&mut bytes)?;
         assert!(Vault::open(&bytes, PASSWORD).is_ok());
         candidates.push((Uuid::from_bytes(id), bytes));
     }
-    assert_eq!(stdin.read(&mut [0]).unwrap(), 0);
+    assert_eq!(stdin.read(&mut [0])?, 0);
     for (index, (id, bytes)) in candidates.iter().enumerate() {
-        let store = CreatedStore::open(*id).unwrap();
-        store
-            .publish(None, bytes, |phase| {
-                if index == 1 && phase == CreatedCheckpoint::StagedAndFlushed {
-                    // SAFETY: The synthetic interrupted-write subprocess signals only itself at
-                    // the test checkpoint. PID and signal are plain values with no user pointer
-                    // arguments.
-                    assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
-                    loop {
-                        std::thread::park();
-                    }
+        let store = CreatedStore::open(*id)?;
+        store.publish(None, bytes, |phase| {
+            if index == 1 && phase == CreatedCheckpoint::StagedAndFlushed {
+                // SAFETY: The synthetic interrupted-write subprocess signals only itself at
+                // the test checkpoint. PID and signal are plain values with no user pointer
+                // arguments.
+                assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
+                loop {
+                    std::thread::park();
                 }
-            })
-            .unwrap();
+            }
+        })?;
     }
-    panic!("fixture interruption point was not reached");
+    Err(io::Error::other(
+        "fixture interruption point was not reached",
+    ))
 }
 
 #[test]

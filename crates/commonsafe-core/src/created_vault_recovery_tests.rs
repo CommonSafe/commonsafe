@@ -45,11 +45,14 @@ fn has_title(handle: u64, title: &str) -> bool {
 
 #[test]
 #[ignore = "run only as a child of the synthetic recovery interruption test"]
-fn recovery_interruption_child() {
+fn recovery_interruption_child() -> std::io::Result<()> {
     let Ok(id) = std::env::var(CHILD_ID) else {
-        return;
+        return Ok(());
     };
-    let editor = CreatedVault::open_owned(Uuid::parse_str(&id).unwrap(), PASSWORD).unwrap();
+    let editor = CreatedVault::open_owned(
+        Uuid::parse_str(&id).map_err(std::io::Error::other)?,
+        PASSWORD,
+    )?;
     assert_eq!(editor.add("Interrupted candidate"), 0);
     editor.save_recovery(|| {
         // SAFETY: The recovery fixture child interrupts only its own process, using a valid
@@ -59,7 +62,9 @@ fn recovery_interruption_child() {
             std::thread::park();
         }
     });
-    panic!("interruption checkpoint was not reached");
+    Err(std::io::Error::other(
+        "interruption checkpoint was not reached",
+    ))
 }
 
 #[test]
