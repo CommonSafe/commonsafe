@@ -878,7 +878,8 @@ mod tests {
     use crate::{commonsafe_can_edit, Vault};
 
     #[test]
-    fn draft_field_edits_validate_as_a_batch_and_keep_protected_values_on_reopen() {
+    fn draft_field_edits_validate_as_a_batch_and_keep_protected_values_on_reopen(
+    ) -> std::io::Result<()> {
         use keepass::db::fields;
         let key = b"Disposable credential-edit test";
         // SAFETY: The byte literal is initialized and readable for exactly key.len() throughout
@@ -893,7 +894,7 @@ mod tests {
         let id = with_session_result(handle, |vault| {
             vault.db.iter_all_entries().next().map(|entry| entry.id())
         })
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("Read synthetic draft fixture entry"))?;
         let id_bytes = id.uuid().into_bytes();
         let apply = |editor: &DraftEditor,
                      username: &str,
@@ -943,15 +944,13 @@ mod tests {
         );
         with_session_result(handle, |vault| {
             let entry = vault.db.entry(id)?;
-            let version = entry
-                .historical(0)
-                .expect("one snapshot for the whole batch");
+            let version = entry.historical(0)?;
             assert_eq!(version.get(fields::TITLE), Some("Synthetic fields"));
             assert_eq!(version.get(fields::USERNAME), None);
             assert!(entry.historical(1).is_none());
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("Read expected synthetic draft batch history"))?;
         let snapshot = commonsafe_draft_save(&editor, ptr::null_mut(), None);
         assert!(!snapshot.is_null());
         // SAFETY: The asserted non-null snapshot is the caller-owned Rust allocation from
@@ -1003,7 +1002,8 @@ mod tests {
             assert!(entry.historical(2).is_none());
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("Read reopened synthetic draft fixture history"))?;
+        Ok(())
     }
 
     #[test]
