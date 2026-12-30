@@ -152,7 +152,8 @@ pub unsafe extern "C" fn commonsafe_synthetic_auth_visit(
                 return None;
             }
             let advisory = if row.requires_separate_review() { 4 } else { 0 };
-            visit(context, row.position as u32, 32 | advisory);
+            let position = u32::try_from(row.position).ok()?;
+            visit(context, position, 32 | advisory);
         }
         Some(())
     })
@@ -206,5 +207,5 @@ pub unsafe extern "C" fn commonsafe_synthetic_auth_stage(
     let cancelled = || cancel.is_some_and(|probe| probe(context) != 0);
     intake
         .stage(editor, &decisions, true, cancelled, || {})
-        .map_or(-1, |count| count as i32)
+        .map_or(-1, |count| i32::try_from(count).unwrap_or(-1))
 }
