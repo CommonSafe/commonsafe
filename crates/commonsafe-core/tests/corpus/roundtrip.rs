@@ -178,7 +178,8 @@ fn kdbx40_preflight_refuses_to_edit_or_serialize_even_with_a_test_key() {
 }
 
 #[test]
-fn modeled_equality_misses_namespaced_xml_and_force_once_metadata() {
+fn modeled_equality_misses_namespaced_xml_and_force_once_metadata(
+) -> Result<(), Box<dyn std::error::Error>> {
     // Compare the actual embedded XML. The parsed model alone cannot detect these losses.
     let before = xml(NAMESPACED);
     assert_eq!(before.matches("<ext:Extension ").count(), 7);
@@ -198,11 +199,12 @@ fn modeled_equality_misses_namespaced_xml_and_force_once_metadata() {
     }
     assert!(before.contains("<MasterKeyChangeForceOnce>True</MasterKeyChangeForceOnce>"));
 
-    let db = Database::parse(NAMESPACED, key()).unwrap();
-    assert!(db == Database::parse(MATRIX[0].1, key()).unwrap());
+    let db = Database::parse(NAMESPACED, key())?;
+    let &(_, reference) = MATRIX.first().ok_or("Missing reference corpus fixture")?;
+    assert!(db == Database::parse(reference, key())?);
     let mut output = Vec::new();
-    db.save(&mut output, key()).unwrap();
-    assert!(db == Database::parse(&output, key()).unwrap());
+    db.save(&mut output, key())?;
+    assert!(db == Database::parse(&output, key())?);
     let after = xml(&output);
     for marker in [
         "urn:commonsafe:synthetic-extension",
@@ -211,6 +213,7 @@ fn modeled_equality_misses_namespaced_xml_and_force_once_metadata() {
     ] {
         assert!(!after.contains(marker), "unexpectedly retained {marker}");
     }
+    Ok(())
 }
 
 #[test]
