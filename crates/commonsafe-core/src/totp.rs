@@ -202,13 +202,9 @@ impl<'a> Settings<'a> {
                 } else {
                     encoding
                 };
-                let capacity = encoding
-                    .decode_len(encoded_seed.len())
-                    .map_err(OtpError::from)?;
+                let capacity = encoding.decode_len(encoded_seed.len())?;
                 let buffer = seed.get_mut(..capacity).ok_or(INVALID)?;
-                encoding
-                    .decode_mut(encoded_seed, buffer)
-                    .map_err(OtpError::from)?
+                encoding.decode_mut(encoded_seed, buffer)?
             }
             None => {
                 seed.get_mut(..encoded_seed.len())

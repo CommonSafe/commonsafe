@@ -298,10 +298,9 @@ impl Plan {
     }
 }
 
-fn plan_attachments(
-    vault: &Vault,
-    peers: &[EntryRef<'_>],
-) -> Result<BTreeMap<String, AttachmentId>, Refusal> {
+fn collect_merge_attachments<'a>(
+    peers: &'a [EntryRef<'_>],
+) -> Result<Vec<(&'a str, AttachmentId)>, Refusal> {
     let mut all = Vec::new();
     for peer in peers {
         let mut attachments: Vec<_> = peer.attachments_named().collect();
@@ -321,6 +320,14 @@ fn plan_attachments(
             all.push((name, attachment.id()));
         }
     }
+    Ok(all)
+}
+
+fn plan_attachments(
+    vault: &Vault,
+    peers: &[EntryRef<'_>],
+) -> Result<BTreeMap<String, AttachmentId>, Refusal> {
+    let all = collect_merge_attachments(peers)?;
     let reserved: BTreeSet<_> = all.iter().map(|(name, _)| name.to_lowercase()).collect();
     let mut prior = BTreeMap::<&str, Vec<AttachmentId>>::new();
     let mut chosen = BTreeSet::new();

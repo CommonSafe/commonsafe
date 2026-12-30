@@ -32,8 +32,8 @@ function Find-Control($parent, $property, $value) {
     $condition = [Windows.Automation.PropertyCondition]::new($property, $value)
     $parent.FindFirst($scope, $condition)
 }
-function ById($parent, $id) { Find-Control -parent $parent -property ([Windows.Automation.AutomationElement]::AutomationIdProperty) -value ([string]$id) }
-function ByName($parent, $name) { Find-Control -parent $parent -property ([Windows.Automation.AutomationElement]::NameProperty) -value $name }
+function ById($parent, $id) { Find-Control -parent $parent -Property ([Windows.Automation.AutomationElement]::AutomationIdProperty) -Value ([string]$id) }
+function ByName($parent, $name) { Find-Control -parent $parent -Property ([Windows.Automation.AutomationElement]::NameProperty) -Value $name }
 function Await-State($check, $message) {
     $until = [datetime]::UtcNow.AddSeconds(10)
     do {
@@ -163,7 +163,7 @@ try {
         [void][BrowseFocus]::PostMessage($main.Current.NativeWindowHandle, 0x111, 1002, $open.Current.NativeWindowHandle)
         Write-Output "Testing $attempt"
         $picker = Await-State { ByName $main 'Open' } 'File picker missing'
-        $edit = Await-State { Find-Control -parent $picker -property ([Windows.Automation.AutomationElement]::ClassNameProperty) -value 'Edit' } 'Filename edit missing'
+        $edit = Await-State { Find-Control -parent $picker -Property ([Windows.Automation.AutomationElement]::ClassNameProperty) -Value 'Edit' } 'Filename edit missing'
         Set-Edit $edit $file
         Invoke-DialogCommand $picker 1
         $dialog = Await-State { ByName $main 'Unlock vault' } 'Password dialog missing'

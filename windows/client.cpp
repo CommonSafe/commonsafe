@@ -3,6 +3,7 @@
 #include <commdlg.h>
 #include <wtsapi32.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <thread>
 #include <utility>
@@ -626,7 +627,7 @@ static INT_PTR CALLBACK PasswordProc(HWND dialog, UINT message, WPARAM wParam, L
 static void OpenVault(HWND dialog, DialogState& state)
 {
     constexpr DWORD pathCapacity = 32768;
-    std::unique_ptr<wchar_t[]> path(new (std::nothrow) wchar_t[pathCapacity]{});
+    std::unique_ptr<std::array<wchar_t, pathCapacity>> path(new (std::nothrow) std::array<wchar_t, pathCapacity>{});
     if (!path) {
         MessageBoxW(dialog, L"Windows could not open the file picker.", L"Commonsafe", MB_ICONERROR);
         return;
@@ -635,7 +636,7 @@ static void OpenVault(HWND dialog, DialogState& state)
     picker.lStructSize = sizeof(picker);
     picker.hwndOwner = dialog;
     picker.lpstrFilter = L"KeePass vaults (*.kdbx)\0*.kdbx\0All files\0*.*\0";
-    picker.lpstrFile = path.get();
+    picker.lpstrFile = path->data();
     picker.nMaxFile = pathCapacity;
     picker.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
                    OFN_DONTADDTORECENT | OFN_EXPLORER;
@@ -647,7 +648,7 @@ static void OpenVault(HWND dialog, DialogState& state)
                                              dialog, PasswordProc, reinterpret_cast<LPARAM>(&request));
             state.passwordPrompt = nullptr;
             if (result == IDOK && GetActiveWindow() == dialog) {
-                auto file = std::filesystem::path(path.get());
+                auto file = std::filesystem::path(path->data());
                 std::thread([work, file = std::move(file)] {
                     try {
                         auto vault = std::make_unique<Vault>();
