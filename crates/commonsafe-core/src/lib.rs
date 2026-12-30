@@ -1144,22 +1144,24 @@ mod tests {
                 .ok_or_else(|| std::io::Error::other("Register synthetic fixture session"))?;
             let mut details = Vec::<(usize, usize)>::new();
             let mut revealed = Vec::<usize>::new();
-            // SAFETY: Both calls borrow a live UUID and their own distinct, correctly typed output
-            // vectors for synchronous callbacks that record only lengths.
-            let (detail_status, reveal_status) = unsafe {
-                (
-                    commonsafe_details(
-                        handle,
-                        id.uuid().as_bytes().as_ptr(),
-                        std::ptr::from_mut(&mut details).cast(),
-                        Some(collect_details),
-                    ),
-                    commonsafe_reveal(
-                        handle,
-                        id.uuid().as_bytes().as_ptr(),
-                        std::ptr::from_mut(&mut revealed).cast(),
-                        Some(collect_reveal),
-                    ),
+            // SAFETY: The live UUID and unique correctly typed details vector remain valid
+            // throughout the synchronous length-recording callback.
+            let detail_status = unsafe {
+                commonsafe_details(
+                    handle,
+                    id.uuid().as_bytes().as_ptr(),
+                    std::ptr::from_mut(&mut details).cast(),
+                    Some(collect_details),
+                )
+            };
+            // SAFETY: The live UUID and distinct correctly typed reveal vector remain valid
+            // throughout the synchronous length-recording callback.
+            let reveal_status = unsafe {
+                commonsafe_reveal(
+                    handle,
+                    id.uuid().as_bytes().as_ptr(),
+                    std::ptr::from_mut(&mut revealed).cast(),
+                    Some(collect_reveal),
                 )
             };
             assert_eq!(detail_status, i32::from(!details_ok));
@@ -1228,12 +1230,16 @@ mod tests {
                             resume: paused,
                         };
                         let context = (&mut pending as *mut PendingCode).cast();
-                        // SAFETY: The UUID is a copied 16-byte array; context points to the worker's live
-                        // PendingCode for either synchronous callback.
-                        unsafe {
-                            if reveal {
+                        if reveal {
+                            // SAFETY: The UUID is a copied 16-byte array and the context points
+                            // to the worker's live PendingCode for this synchronous callback.
+                            unsafe {
                                 commonsafe_reveal(handle, id.as_ptr(), context, Some(pause_reveal))
-                            } else {
+                            }
+                        } else {
+                            // SAFETY: The UUID is a copied 16-byte array and the context points
+                            // to the worker's live PendingCode for this synchronous callback.
+                            unsafe {
                                 commonsafe_details(
                                     handle,
                                     id.as_ptr(),
