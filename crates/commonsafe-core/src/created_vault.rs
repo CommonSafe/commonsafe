@@ -2769,7 +2769,9 @@ mod tests {
     }
 
     #[test]
-    fn app_owned_passkeys_stay_opaque_and_survive_unrelated_edit() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn app_owned_passkeys_stay_opaque_and_survive_unrelated_edit() -> io::Result<()> {
+        use super::spreadsheet_import::tests::FixtureResult;
         use crate::created_model::custom::CustomEdit;
         use keepass::db::{CustomDataItem, CustomDataValue};
         use std::io::Write;
@@ -2819,7 +2821,7 @@ mod tests {
             entry.set_protected(PRIVATE, LIVE);
             Some(entry.id())
         })
-        .unwrap();
+        .fixture("Seed opaque metadata fixture")?;
         let id_bytes = id.uuid().into_bytes();
         let uuid = id_bytes.as_ptr();
         extern "C" fn on_name(context: *mut c_void, name: *const u8, len: usize, _: u32) {
@@ -2944,9 +2946,14 @@ mod tests {
         );
         assert_eq!(hits, 1);
 
-        editor.save().unwrap();
-        let prior = editor.workspace.load().unwrap();
-        let prior_path = test.path.join(prior.name.to_str().unwrap());
+        editor.save()?;
+        let prior = editor.workspace.load()?;
+        let prior_path = test.path.join(
+            prior
+                .name
+                .to_str()
+                .fixture("Read prior metadata fixture filename")?,
+        );
         let name = "Synthetic entry renamed";
         assert_eq!(
             // SAFETY: The UUID array is live and the name string remains readable for its exact
@@ -2954,9 +2961,9 @@ mod tests {
             unsafe { crate::commonsafe_edit_entry(handle, uuid, 1, name.as_ptr(), name.len()) },
             0
         );
-        editor.save().unwrap();
-        let candidate = editor.workspace.load().unwrap();
-        assert_eq!(fs::read(&prior_path).unwrap(), prior.snapshot.bytes);
+        editor.save()?;
+        let candidate = editor.workspace.load()?;
+        assert_eq!(fs::read(&prior_path)?, prior.snapshot.bytes);
         editor.lock();
         assert_eq!(
             // SAFETY: The editor is live even though locked; the UUID and fresh exclusive output
@@ -3002,7 +3009,7 @@ mod tests {
         );
         assert_eq!(hits, 1);
 
-        let reopened = CreatedVault::open_owned(editor.workspace.id(), MASTER).unwrap();
+        let reopened = CreatedVault::open_owned(editor.workspace.id(), MASTER)?;
         with_session_result(reopened.session(), |vault| {
             let entry = vault.db.entry(id)?;
             let old = entry.historical(0)?;
@@ -3020,15 +3027,16 @@ mod tests {
                     (older.clone(), if key == PRIVATE { PAST } else { value }),
                 ] {
                     assert_eq!(version.get(key), Some(expected));
-                    assert_eq!(version.fields[key].is_protected(), protected);
+                    assert_eq!(version.fields.get(key)?.is_protected(), protected);
                 }
             }
             assert_eq!(entry.custom_data, old.custom_data);
             assert_eq!(entry.custom_data, older.custom_data);
             Some(())
         })
-        .unwrap();
-        let mut imported = Vault::open(&candidate.snapshot.bytes, MASTER).unwrap();
+        .fixture("Verify reopened opaque metadata fixture")?;
+        let mut imported = Vault::open(&candidate.snapshot.bytes, MASTER)
+            .fixture("Open ordinary metadata fixture")?;
         assert_eq!(
             imported.edit_entry(id, crate::EntryField::Title, "Refused"),
             Err(Error::ReadOnly)
@@ -3039,12 +3047,10 @@ mod tests {
                 ("passkey-original.kdbx", prior.snapshot.bytes),
                 ("passkey-edited.kdbx", candidate.snapshot.bytes),
             ] {
-                fs::File::create_new(PathBuf::from(&output).join(name))
-                    .unwrap()
-                    .write_all(&bytes)
-                    .unwrap();
+                fs::File::create_new(PathBuf::from(&output).join(name))?.write_all(&bytes)?;
             }
         }
+        Ok(())
     }
 
     #[test]
