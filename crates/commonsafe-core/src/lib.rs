@@ -101,6 +101,37 @@ pub enum Error {
     Serialization,
 }
 
+/// Closed internal parse causes. Do not retain vendor payloads.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum VaultParseFailure {
+    Admission,
+    Cancelled,
+    Input,
+    Version,
+    Protection,
+    Format,
+    Other,
+}
+
+impl From<keepass::db::DatabaseOpenError> for VaultParseFailure {
+    fn from(error: keepass::db::DatabaseOpenError) -> Self {
+        use keepass::db::DatabaseOpenError as Vendor;
+        match error {
+            Vendor::Io(_) | Vendor::UnexpectedEof => Self::Input,
+            Vendor::VersionParse(_) | Vendor::UnsupportedVersion => Self::Version,
+            Vendor::Key(_) | Vendor::Cryptography(_) => Self::Protection,
+            Vendor::Format(_) => Self::Format,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl From<VaultParseFailure> for Error {
+    fn from(_: VaultParseFailure) -> Self {
+        Self::InvalidDatabase
+    }
+}
+
 /// Closed internal save causes. Vendor errors and their payloads stop here.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum VaultSaveFailure {
@@ -157,12 +188,20 @@ impl Vault {
         password: &str,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, Error> {
+        Self::open_cancellable_with_cause(bytes, password, cancelled).map_err(Error::from)
+    }
+
+    fn open_cancellable_with_cause(
+        bytes: &[u8],
+        password: &str,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, VaultParseFailure> {
         if bytes.len() > commonsafe_max_database_bytes() || password.len() > 4096 {
-            return Err(Error::InvalidDatabase);
+            return Err(VaultParseFailure::Admission);
         }
         let key = DatabaseKey::new().with_password(password);
         let save_key = (bytes == FIXTURE || bytes == DUPLICATES_FIXTURE).then(|| key.clone());
-        let db = Self::parse_bounded(bytes, key, cancelled, false)?;
+        let db = Self::parse_bounded_with_cause(bytes, key, cancelled, false)?;
         Ok(Self {
             db,
             save_key,
@@ -175,25 +214,39 @@ impl Vault {
         })
     }
 
+    #[cfg(any(
+        all(target_os = "macos", feature = "synthetic-editor"),
+        all(target_os = "ios", feature = "mobile-created-vault"),
+        feature = "windows-created-draft"
+    ))]
     fn parse_bounded(
+        bytes: &[u8],
+        key: DatabaseKey,
+        cancelled: impl FnMut() -> bool,
+        write_xml: bool,
+    ) -> Result<Database, Error> {
+        Self::parse_bounded_with_cause(bytes, key, cancelled, write_xml).map_err(Error::from)
+    }
+
+    fn parse_bounded_with_cause(
         bytes: &[u8],
         key: DatabaseKey,
         mut cancelled: impl FnMut() -> bool,
         write_xml: bool,
-    ) -> Result<Database, Error> {
+    ) -> Result<Database, VaultParseFailure> {
         if bytes.len() > commonsafe_max_database_bytes() {
-            return Err(Error::InvalidDatabase);
+            return Err(VaultParseFailure::Admission);
         }
         // Two KeePass signatures followed by a supported little-endian KDBX version.
         if bytes.get(..8) != Some(&[3, 217, 162, 154, 103, 251, 75, 181])
             || !matches!(bytes.get(8..12), Some([0 | 1, 0, 4, 0]))
         {
-            return Err(Error::InvalidDatabase);
+            return Err(VaultParseFailure::Admission);
         }
         // This unit mutex limits concurrent parses, and holds no state to recover.
         let _open = loop {
             if cancelled() {
-                return Err(Error::InvalidDatabase);
+                return Err(VaultParseFailure::Cancelled);
             }
             match OPEN_BUDGET.try_lock() {
                 Ok(permit) => break permit,
@@ -206,7 +259,7 @@ impl Vault {
         } else {
             Database::parse_kdbx4_cancellable(bytes, key, cancelled)
         };
-        db.map_err(|_| Error::InvalidDatabase)
+        db.map_err(VaultParseFailure::from)
     }
 
     fn live_entry(&self, id: EntryId) -> Option<EntryRef<'_>> {

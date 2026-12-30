@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use crate::{
-    redacted_vault_error::{invalid_data as invalid_vault, invalid_save},
+    redacted_vault_error::{invalid_data as invalid_vault, invalid_parse, invalid_save},
     sync::{journal::Journal, State},
     with_session, EntryField, Vault,
 };
@@ -48,7 +48,8 @@ fn entry_changed(left: Option<&EntryRef<'_>>, right: Option<&EntryRef<'_>>) -> b
 }
 
 fn open(bytes: &[u8]) -> io::Result<Vault> {
-    Vault::open(bytes, MASTER).map_err(|error| invalid_vault("invalid saved copy", error))
+    Vault::open_cancellable_with_cause(bytes, MASTER, || false)
+        .map_err(|error| invalid_parse("invalid saved copy", error))
 }
 
 fn replay_fields(target: &mut Vault, source: &EntryRef<'_>) -> io::Result<()> {
@@ -322,6 +323,45 @@ mod merge_tests {
             .and_then(|source| source.downcast_ref::<VaultFailureCategory>())
             .ok_or_else(|| io::Error::other("Missing closed save cause"))?;
         assert_eq!(*cause, VaultFailureCategory::Save(VaultSaveFailure::Io));
+        Ok(())
+    }
+
+    #[test]
+    fn merge_parse_diagnostic_preserves_public_refusal_and_discards_vendor_detail() -> io::Result<()>
+    {
+        use crate::{Error, VaultParseFailure};
+        use keepass::db::DatabaseOpenError;
+
+        let input = VaultParseFailure::from(DatabaseOpenError::Io(io::Error::other(
+            "fictional vendor detail",
+        )));
+        assert_eq!(input, VaultParseFailure::Input);
+        assert_eq!(
+            VaultParseFailure::from(DatabaseOpenError::UnsupportedVersion),
+            VaultParseFailure::Version
+        );
+        assert_eq!(
+            Error::from(VaultParseFailure::Input),
+            Error::InvalidDatabase
+        );
+        assert_eq!(
+            Error::from(VaultParseFailure::Protection),
+            Error::InvalidDatabase
+        );
+        let detail = invalid_parse("invalid saved copy", input);
+        assert_eq!(detail.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(detail.to_string(), "invalid saved copy");
+        assert!(!format!("{detail:?}").contains("fictional vendor detail"));
+        let cause = detail
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<VaultFailure>())
+            .and_then(|source| std::error::Error::source(source))
+            .and_then(|source| source.downcast_ref::<VaultFailureCategory>())
+            .ok_or_else(|| io::Error::other("Missing closed parse cause"))?;
+        assert_eq!(
+            *cause,
+            VaultFailureCategory::Parse(VaultParseFailure::Input)
+        );
         Ok(())
     }
 

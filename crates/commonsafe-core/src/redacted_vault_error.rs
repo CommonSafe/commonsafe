@@ -12,6 +12,8 @@ pub(crate) enum VaultFailureCategory {
     Serialization,
     #[cfg(all(target_os = "macos", feature = "synthetic-editor"))]
     Save(crate::VaultSaveFailure),
+    #[cfg(all(target_os = "macos", feature = "synthetic-editor"))]
+    Parse(crate::VaultParseFailure),
 }
 
 impl From<crate::Error> for VaultFailureCategory {
@@ -36,6 +38,8 @@ impl std::fmt::Display for VaultFailureCategory {
             Self::Serialization => "serialization failed",
             #[cfg(all(target_os = "macos", feature = "synthetic-editor"))]
             Self::Save(_) => "serialization failed",
+            #[cfg(all(target_os = "macos", feature = "synthetic-editor"))]
+            Self::Parse(_) => "invalid database",
         })
     }
 }
@@ -77,5 +81,11 @@ pub(crate) fn invalid_save(message: &'static str, failure: crate::VaultSaveFailu
         crate::VaultSaveFailure::ReadOnly => VaultFailureCategory::ReadOnly,
         other => VaultFailureCategory::Save(other),
     };
+    io::Error::new(io::ErrorKind::InvalidData, VaultFailure { message, cause })
+}
+
+#[cfg(all(target_os = "macos", feature = "synthetic-editor"))]
+pub(crate) fn invalid_parse(message: &'static str, failure: crate::VaultParseFailure) -> io::Error {
+    let cause = VaultFailureCategory::Parse(failure);
     io::Error::new(io::ErrorKind::InvalidData, VaultFailure { message, cause })
 }
