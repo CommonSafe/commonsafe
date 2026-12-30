@@ -13,17 +13,18 @@ impl Drop for Scratch {
     }
 }
 
-fn workspace(count: usize) -> (CreatedVault, Scratch, Vec<EntryId>) {
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+fn workspace(count: usize) -> std::io::Result<(CreatedVault, Scratch, Vec<EntryId>)> {
+    let mut editor = CreatedVault::new(PASSWORD).fixture("Create synthetic merge workspace")?;
     let scratch = Scratch(editor.workspace.path().to_owned());
-    let ids = with_session_result(editor.session(), |vault| Some(seed(vault, count))).unwrap();
-    editor.save().unwrap();
-    (editor, scratch, ids)
+    let ids = with_session_result(editor.session(), |vault| Some(seed(vault, count)))
+        .fixture("Create synthetic merge entries")?;
+    editor.save().fixture("Save synthetic merge workspace")?;
+    Ok((editor, scratch, ids))
 }
 
 #[test]
 fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() -> std::io::Result<()> {
-    let (editor, _scratch, ids) = workspace(3);
+    let (editor, _scratch, ids) = workspace(3)?;
     let first_two = ids
         .first_chunk::<2>()
         .fixture("Expected two merge fixture entries")?;
@@ -151,8 +152,8 @@ fn merge_candidate_reopens_with_survivor_and_original_entries_recoverable() -> s
 #[test]
 fn merge_candidate_refuses_stale_locked_cross_workspace_and_cancelled_reviews(
 ) -> std::io::Result<()> {
-    let (mut editor, _scratch, ids) = workspace(2);
-    let (other, _other, _) = workspace(2);
+    let (mut editor, _scratch, ids) = workspace(2)?;
+    let (other, _other, _) = workspace(2)?;
     let first_two = ids
         .first_chunk::<2>()
         .fixture("Expected two merge fixture entries")?;
@@ -214,7 +215,7 @@ fn merge_candidate_refuses_stale_locked_cross_workspace_and_cancelled_reviews(
 #[test]
 fn merge_candidate_seals_two_and_eight_explicit_entries() -> std::io::Result<()> {
     for count in [2, 8] {
-        let (editor, _scratch, ids) = workspace(count);
+        let (editor, _scratch, ids) = workspace(count)?;
         let first_two = ids
             .first_chunk::<2>()
             .fixture("Expected two merge fixture entries")?;
@@ -251,19 +252,24 @@ fn merge_candidate_seals_two_and_eight_explicit_entries() -> std::io::Result<()>
 }
 
 #[test]
-fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() {
-    let library = std::sync::Arc::new(CreatedLibrary::new_test().unwrap());
+fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() -> std::io::Result<()> {
+    let library = std::sync::Arc::new(
+        CreatedLibrary::new_test().fixture("Create merge ABI fixture library")?,
+    );
     let _scratch = Scratch(PathBuf::from(format!(
         "/private/tmp/commonsafe-library-test.{}",
-        library.test_id().unwrap()
+        library
+            .test_id()
+            .fixture("Read merge ABI fixture library ID")?
     )));
     let mut editor = CreatedVault::new_with(
         || CreatedStore::initialize_in_library(library.clone(), "Merge ABI fixture"),
         PASSWORD,
     )
-    .unwrap();
-    let ids = with_session_result(editor.session(), |vault| Some(seed(vault, 3))).unwrap();
-    editor.save().unwrap();
+    .fixture("Create merge ABI fixture editor")?;
+    let ids = with_session_result(editor.session(), |vault| Some(seed(vault, 3)))
+        .fixture("Create merge ABI fixture entries")?;
+    editor.save().fixture("Save merge ABI fixture editor")?;
     let wire: Vec<_> = ids.iter().map(|id| *id.uuid().as_bytes()).collect();
     let session = editor.session();
     // SAFETY: selection and survivor borrow live initialized UUID arrays and the editor is a live
@@ -277,7 +283,7 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() {
             &wire[0],
         )
     };
-    let (outside, _outside_scratch, _) = workspace(3);
+    let (outside, _outside_scratch, _) = workspace(3)?;
     assert!(begin(&outside, outside.session(), &wire).is_null());
     assert!(begin(&editor, session + 1, &wire).is_null());
     assert!(begin(&editor, session, &[wire[0], wire[0]]).is_null());
@@ -286,10 +292,13 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() {
         || CreatedStore::initialize_in_library(library.clone(), "Other merge ABI fixture"),
         PASSWORD,
     )
-    .unwrap();
+    .fixture("Create second merge ABI fixture editor")?;
     let foreign_id =
-        with_session_result(foreign.session(), |vault| Some(seed(vault, 1)[0])).unwrap();
-    foreign.save().unwrap();
+        with_session_result(foreign.session(), |vault| seed(vault, 1).into_iter().next())
+            .fixture("Create second merge ABI fixture entry")?;
+    foreign
+        .save()
+        .fixture("Save second merge ABI fixture editor")?;
     assert!(begin(&editor, session, &[wire[0], *foreign_id.uuid().as_bytes()]).is_null());
     let review = begin(&editor, session, &wire);
     assert!(!review.is_null());
@@ -430,41 +439,56 @@ fn merge_abi_requires_a_clean_named_fixture_and_explicit_exact_choices() {
         0
     );
     assert_eq!(picks.len(), 2);
-    let base = editor.workspace.load().unwrap();
-    assert_eq!(stage(&editor, &picks, 0), 1);
-    assert_eq!(stage(&foreign, &picks, 1), 1);
-    assert_eq!(stage(&editor, &picks[..1], 1), 1);
-    assert_eq!(
-        stage(
-            &editor,
-            &[MergeChoice {
-                row: 0,
-                id: *foreign_id.uuid().as_bytes()
-            }],
+    let outcome = (|| -> std::io::Result<()> {
+        let base = editor
+            .workspace
+            .load()
+            .fixture("Read merge ABI fixture head")?;
+        assert_eq!(stage(&editor, &picks, 0), 1);
+        assert_eq!(stage(&foreign, &picks, 1), 1);
+        assert_eq!(stage(&editor, &picks[..1], 1), 1);
+        assert_eq!(
+            stage(
+                &editor,
+                &[MergeChoice {
+                    row: 0,
+                    id: *foreign_id.uuid().as_bytes()
+                }],
+                1
+            ),
             1
-        ),
-        1
-    );
-    assert!(editor.workspace.read_recovery(&base).is_err());
-    assert_eq!(stage(&editor, &picks, 1), 0);
-    let (first, _) = editor.workspace.read_recovery(&base).unwrap();
-    assert_eq!(stage(&editor, &picks, 1), 1);
-    assert_eq!(
-        editor.workspace.read_recovery(&base).unwrap().0.bytes,
-        first.bytes
-    );
-    assert_eq!(editor.add("Fictional unsaved comparison edit"), 0);
-    assert_eq!(reveal(&editor, &wire[0], 0, b"Password", &mut matched), 1);
-    assert!(!matched);
-    editor.lock();
-    assert_eq!(
-        // SAFETY: The editor remains a live reference after lock and the still-live review token
-        // has not yet been closed.
-        unsafe { commonsafe_synthetic_merge_current(&editor, review) },
-        0
-    );
-    assert_eq!(stage(&editor, &picks, 1), 1);
+        );
+        assert!(editor.workspace.read_recovery(&base).is_err());
+        assert_eq!(stage(&editor, &picks, 1), 0);
+        let (first, _) = editor
+            .workspace
+            .read_recovery(&base)
+            .fixture("Read first merge ABI fixture recovery")?;
+        assert_eq!(stage(&editor, &picks, 1), 1);
+        assert_eq!(
+            editor
+                .workspace
+                .read_recovery(&base)
+                .fixture("Read repeated merge ABI fixture recovery")?
+                .0
+                .bytes,
+            first.bytes
+        );
+        assert_eq!(editor.add("Fictional unsaved comparison edit"), 0);
+        assert_eq!(reveal(&editor, &wire[0], 0, b"Password", &mut matched), 1);
+        assert!(!matched);
+        editor.lock();
+        assert_eq!(
+            // SAFETY: The editor remains a live reference after lock and the still-live review token
+            // has not yet been closed.
+            unsafe { commonsafe_synthetic_merge_current(&editor, review) },
+            0
+        );
+        assert_eq!(stage(&editor, &picks, 1), 1);
+        Ok(())
+    })();
     // SAFETY: The test owns the single MergeReview token returned by begin. All previous calls have
     // returned and no further use follows this close.
     unsafe { commonsafe_synthetic_merge_close(review) };
+    outcome
 }
