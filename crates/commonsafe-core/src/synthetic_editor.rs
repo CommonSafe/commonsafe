@@ -286,11 +286,46 @@ mod sync_adapter {
     }
     const BASE: Id = [1; 16];
 
+    #[derive(Debug)]
+    struct OperationIdentifierUnavailable(getrandom::Error);
+
+    impl std::fmt::Display for OperationIdentifierUnavailable {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("operation identifier unavailable")
+        }
+    }
+
+    impl std::error::Error for OperationIdentifierUnavailable {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
     fn identifier() -> io::Result<Id> {
         let mut bytes = [0; 16];
+        // Keep the existing public description and error kind. The OS randomness error itself
+        // contains an error code, not the generated identifier or other fixture data.
         getrandom::fill(&mut bytes)
-            .map_err(|_| io::Error::other("operation identifier unavailable"))?;
+            .map_err(|error| io::Error::other(OperationIdentifierUnavailable(error)))?;
         Ok(bytes)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn identifier_failure_retains_safe_source_and_public_description() -> io::Result<()> {
+        let cause = getrandom::Error::UNSUPPORTED;
+        let error = io::Error::other(OperationIdentifierUnavailable(cause));
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert_eq!(error.to_string(), "operation identifier unavailable");
+        let detail = error
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<OperationIdentifierUnavailable>())
+            .ok_or_else(|| io::Error::other("Synthetic identifier failure source missing"))?;
+        let source = std::error::Error::source(detail)
+            .and_then(|source| source.downcast_ref::<getrandom::Error>())
+            .ok_or_else(|| io::Error::other("Synthetic identifier failure cause missing"))?;
+        assert_eq!(*source, cause);
+        Ok(())
     }
 
     pub(super) fn saved_bytes(editor: &SyntheticEditor) -> io::Result<&[u8]> {
