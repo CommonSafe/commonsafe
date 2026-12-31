@@ -86,6 +86,23 @@ Three persistent areas at usable widths: left navigation, middle list, right rea
 - At narrow widths adapt to a smaller sidebar or list/detail navigation rather than overlap or truncate required controls. Maintain keyboard focus, search and selection according to current supported behavior.
 - Native controls and system focus matter. Mac uses SwiftUI/AppKit where needed; Windows uses supported native UI with native keyboard, accessibility and DPI semantics. Custom style only when those semantics can be maintained.
 
+#### Responsive desktop window contract
+
+Desktop windows must be resizable, not merely a fixed-size three-pane dialog. Layout responds to **available content width**, not device name, monitor resolution, or assumed DPI. The following widths are review samples from the v10 design, not hard physical-pixel breakpoints.
+
+| Available width | Layout target | Required behavior |
+| --- | --- | --- |
+| 1440+ logical units | Full workspace | Comfortable 250-unit navigation rail and spacious list/detail; low-density whitespace is intentional. |
+| About 1080 | Compact three-pane | Approximately 215-unit rail, remaining width shared by list/detail; shrink spacing before clipping text or actions. |
+| About 760 | Compact two-area | Compact navigation plus one list-or-detail area; retain selection and make Back/navigation obvious. |
+| About 520 or a constrained window | One main content pane | Reach views/groups through an accessible native navigation menu/drawer, with search and detail navigation available. The browser reference hides the rail; the native app must not strand navigation. |
+
+Allow normal drag-resizing, maximize/restore, and window movement across different-DPI monitors. Choose transitions based on minimum usable content and accessibility text sizes, not literal CSS breakpoints. When a preferred pane will no longer fit, adapt the presentation (collapse or switch panes) rather than imposing the full desktop width. Set a platform minimum only where even the compact view becomes unusable. No horizontal clipping, overlapping controls, cropped labels, off-screen essential actions, or forced tiny text. Ordinary lists and detail content scroll independently where appropriate; persistent actions remain reachable.
+
+Resize in both directions, including while a supported search, selection, scroll position or edit exists; preserve allowed state without silently discarding changes. Existing security/lifecycle rules always take precedence. Ensure focus remains on an appropriate visible native control, avoid focus traps, and keep keyboard navigation and accessibility labels available in every layout. Verify light/dark, high contrast, and large text; Windows DPI changes must not create a different semantic layout.
+
+For review, capture wide, regular, compact, and smallest supported desktop sizes in both native platforms, plus iPad split-window and rotation sizes. Document intentional differences in the issue.
+
 ### iPhone: portrait v3
 
 One pane at a time, a compact mail-style list rather than compressed desktop columns.
@@ -123,13 +140,13 @@ For every native UI issue, review this guide and the versioned approved prototyp
 | --- | --- |
 | Visual fidelity | Side-by-side reference and native ordinary fictional renders at matched logical size; compare panel proportions, surface colors, text hierarchy, selection, stable action positions |
 | Theme | Light/dark and high-contrast environment; verify actual native focus and readable contrast |
-| Resize / density | Desktop minimum and regular window; Windows 100% and high DPI; iPhone compact; iPad portrait and landscape |
+| Resize / density | Desktop wide, regular, compact and smallest supported window; live drag resize both directions; Windows 100% and high DPI; iPhone compact; iPad split-window, portrait and landscape |
 | Interaction | Native keyboard and pointer on desktop, touch on mobile, ordinary search/selection/scroll preservation and supported actions |
 | Access | Accessible names, roles, visible focus, supported keyboard navigation, VoiceOver/Narrator, text scaling; no accessibility regression |
 | Regression | Existing platform build, lint and relevant native tests; maintain existing assertions, protections and no new suppressions |
 | Evidence honesty | Separate native app runs from inert visual studies, build-for-testing from executed tests, and passing tests from environmental blockers |
 | Quality | Check changed files using local linters and Sonar CLI where supported before push; required hosted checks remain authoritative |
 
-Use the reference dimensions of 1080×490 and a wider desktop size (for example 1440×900) for review. On mobile, compare the approved phone portrait and adaptive tablet layouts at matching logical dimensions. Use only fictional ordinary data; if capture is prevented by app protection, retain it and document that limit. An isolated inert visual renderer may demonstrate styling feasibility, but never substitute it for actual app acceptance.
+Use 1440×900, 1080×490, a compact 760×650 sample and a constrained 520×650 sample (or the actual smallest supported native size) for desktop review. On mobile, compare the approved phone portrait and adaptive tablet layouts at matching logical dimensions. Use only fictional ordinary data; if capture is prevented by app protection, retain it and document that limit. An isolated inert visual renderer may demonstrate styling feasibility, but never substitute it for actual app acceptance.
 
 **Definition of done:** each target matches the agreed visual hierarchy and supported interaction design, appropriate native acceptance is recorded, and all existing checks remain intact. A build or screenshot alone is not done.
