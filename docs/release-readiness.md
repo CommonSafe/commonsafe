@@ -85,6 +85,17 @@ both kinds of fictional edits, and allows return to the chooser after an
 acknowledged save. Reopening verified the saved note. All app protections
 and production code were unchanged.
 
+### Ordinary mobile client regression (2026-12-30)
+
+Revision `c33213635adb310624fb656db689fa2251ebc082` was also built and
+tested with the experimental library disabled. The existing
+`testSampleBrowseSearchAndLock` and `testBackgroundLocksAndConceals`
+XCTests passed independently on both iPhone 17 Pro and iPad Pro
+11-inch (M5) iOS 26.5 simulators: four passing executions. This
+qualifies the selected ordinary browse, search, and background lifecycle
+regressions; it does not claim all smoke tests, physical-device or release
+distribution acceptance.
+
 ## Before distribution
 
 - [ ] **Accessibility.** Record keyboard or touch navigation, focus order,
