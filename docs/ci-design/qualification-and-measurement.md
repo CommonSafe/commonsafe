@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Contributor links, format, lint inheritance and suppression policy | Linux quick and full Apple host entrypoints | Linux quick 3.74s; 40 existing helper tests and 23 links, all pass | Exact approved merge base/head, same policy and existing negative tests |
 | Portable full Rust suite, including pinned fictional readers | Linux portable lane | 89/89 pass; exact identity match with old Linux suite, 126.29s fresh build/warm dependencies | Prove on hosted Ubuntu runner; no substitute for Apple tests |
-| Apple host Rust warning and regression policy | Apple entrypoint | 219 pass/7 ignored, exact identity and outcome match to original Mac suite; all six reader hooks configured | Confirm same target/features and fixture-reader execution on hosted Apple Silicon |
+| Apple host Rust warning and regression policy | Apple entrypoint | 237 pass/7 ignored on Dec 30 main; exact identity/outcome match; all six reader hooks configured | Confirm same target/features and fixture-reader execution on hosted Apple Silicon |
 | Both iOS Rust target lint checks, established Swift style | Apple entrypoint | Device and simulator strict lint, pinned SwiftLint 0.61.0 all passed; entire Apple entrypoint 85.11s fresh build/warm dependencies | Validate the exact hosted toolchain/image and preserve both targets |
 | Windows Rust lint and native x64 Release build/tests/artifacts | Windows entrypoint | Both lint checks, three exact CTest identities, two real artifact SHA256 hashes; 51.47s fresh build/warm dependencies | Compare same Windows image and cache state; prove full existing ordinary behavior |
 | Existing Windows dependency audit | Explicit step in Windows candidate draft | Not executed during Windows ordinary local prototype | Validate exact pinned audit, advisory/input coverage, vendored accounting and result; never mark an unexecuted audit passed |
@@ -16,9 +16,10 @@
 
 All three ordinary entrypoints have fictional orchestration tests (Linux 4,
 Apple 3, Windows 2). The root independently compared candidate Apple test
-identities and outcomes with the previous run: exactly 219 passed and 7 ignored
-on both; Linux has 89 exact shared cases and is not silently replacing the 130
-additional Apple library unit tests. The exact current application/test sources,
+identities and outcomes on current main 423a478: exactly 237 passed and 7 ignored
+on both on Dec 30. The Dec 29 historical pilot had 219 Apple passes and 89
+shared Linux cases; the refreshed Linux inventory still needs hosting evidence.
+The exact current application/test sources,
 fixture corpus, Cargo lock/settings, existing CI workflows, and scanner scripts
 are byte-identical to baseline. Only added prototype/test/documentation files
 are present in the isolated candidate. The inactive workflow passed actionlint
@@ -62,3 +63,22 @@ difference as a proved runner speedup. The locally verified Linux and Apple
 measurements are also not hosted job durations. Existing GitHub Actions
 metrics, rather than additional custom reports, should establish the actual
 queue and allocation benefits once a controlled pilot is approved.
+
+### Dec 30 refreshed qualification
+
+The offline Apple entrypoint on current main completed in 66 seconds with all
+244 case identities and outcomes matching the independent local baseline (237
+passed, 7 existing ignored); it also passed host strict lint, both iOS target
+checks and SwiftLint. All seven Python orchestration tests, Ruff, ShellCheck
+and actionlint passed. The two PowerShell scripts parse; PSScriptAnalyzer
+reports five informational positional-parameter warnings in the entrypoint
+and eight global-scope warnings in the standalone fictional-command test. The
+test must run in an isolated PowerShell process, not be dot-sourced. Address
+any future test-harness scope changes independently rather than changing a
+working prototype for an advisory run.
+
+The independent review identified two design questions before cutover: Linux
+executes its quick checks twice, and the consolidated Windows job currently
+runs dependency audit before lint, which can obscure first feedback when the
+audit is unavailable. Measure the candidate as-is and preserve independent
+required evidence; no current workflow or required check is replaced.
