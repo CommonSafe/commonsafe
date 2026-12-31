@@ -1,0 +1,107 @@
+name: Windows cargo-audit provenance experiment
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.repository == 'CommonSafe/commonsafe' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Prepare pinned Rust toolchain
+        shell: pwsh
+        run: rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
+
+      - name: Check published inputs and time the locked source install
+        id: build
+        shell: pwsh
+        env:
+          CARGO_HOME: ${{ runner.temp }}/cargo
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          cargo +1.100.0 info cargo-audit@0.22.1 --registry crates-io
+          if ($LASTEXITCODE) { throw 'Cannot fetch cargo-audit' }
+          $registry = Join-Path $env:CARGO_HOME 'registry'
+          $archive = Get-FileHash "$registry/cache/*/cargo-audit-0.22.1.crate"
+          $lock = Get-FileHash "$registry/src/*/cargo-audit-0.22.1/Cargo.lock"
+          if ($archive.Hash -ne '2f4e27b0ab2d116c87c29db159ad42565cdcdccf77eb62ef0486ddd017a02da6' -or
+              $lock.Hash -ne '34959759819e0d0e1babbb39cef44bd76d04dad0f4558303c80d2e2173726ba4') {
+            throw 'Published archive or lockfile mismatch'
+          }
+          cargo +1.100.0 install cargo-audit --version 0.22.1 --locked --registry crates-io --root tool
+          if ($LASTEXITCODE) { throw 'Locked install failed' }
+          $exe = 'tool/bin/cargo-audit.exe'
+          $version = & "./$exe" --version
+          if ($LASTEXITCODE -or $version -ne 'cargo-audit 0.22.1') { throw 'Unexpected tool version' }
+          $sha = (Get-FileHash $exe).Hash.ToLowerInvariant()
+          "sha256=$sha" >> $env:GITHUB_OUTPUT
+          "Provisioning including input and binary checks took $($timer.ElapsedMilliseconds) ms. $version SHA-256 $sha" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Retain only the experimental executable for one day
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: experimental-cargo-audit-${{ github.run_attempt }}
+          path: tool/bin/cargo-audit.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  attest:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Sign the build digest without running build code in this job
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: cargo-audit.exe
+          subject-digest: sha256:${{ needs.build.outputs.sha256 }}
+          create-storage-record: false
+
+  verify:
+    needs: [build, attest]
+    runs-on: windows-2022
+    timeout-minutes: 5
+    permissions:
+      attestations: read
+      contents: read
+    steps:
+      - name: Start retrieval timer
+        shell: pwsh
+        run: |
+          "START_MS=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())" >> $env:GITHUB_ENV
+      - name: Retrieve the exact artifact from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: received
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Verify digest and GitHub-hosted build identity without executing the download
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ needs.build.outputs.sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $elapsed = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$env:START_MS
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          $exe = 'received/cargo-audit.exe'
+          if ((Get-FileHash $exe).Hash -ne $env:EXPECTED_SHA) { throw 'Build digest mismatch' }
+          gh attestation verify $exe --repo CommonSafe/commonsafe --deny-self-hosted-runners `
+            --signer-workflow CommonSafe/commonsafe/.github/workflows/cargo-audit-provenance.yml `
+            --source-ref refs/heads/main --source-digest $env:GITHUB_SHA --signer-digest $env:GITHUB_SHA `
+            --predicate-type https://slsa.dev/provenance/v1
+          if ($LASTEXITCODE) { throw 'GitHub provenance verification failed' }
+          "Retrieval including step overhead took $elapsed ms. Verification took $($timer.ElapsedMilliseconds) ms." >> $env:GITHUB_STEP_SUMMARY
