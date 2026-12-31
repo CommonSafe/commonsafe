@@ -1,10 +1,10 @@
 """Fictional input tests for the standalone coverage provenance recorder."""
 
 import json
-from pathlib import Path
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("local-coverage-provenance.py")
 REVISION = "abcdef0123456789abcdef0123456789abcdef01"

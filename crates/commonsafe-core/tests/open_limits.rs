@@ -4,30 +4,28 @@ use keepass::{config::KdfConfig, Database, DatabaseKey};
 const MASTER: &str = "synthetic-resource-test";
 
 fn with_nested_groups(group: &mut keepass::db::GroupMut<'_>, remaining: usize) {
-    if remaining > 0 {
-        with_nested_groups(&mut group.add_group(), remaining - 1);
+    if let Some(next) = remaining.checked_sub(1) {
+        with_nested_groups(&mut group.add_group(), next);
     }
 }
 
 #[test]
-fn opens_ordinary_synthetic_xml_and_rejects_excessive_depth() {
+fn opens_ordinary_synthetic_xml_and_rejects_excessive_depth(
+) -> Result<(), keepass::db::DatabaseSaveError> {
     let mut database = Database::new();
     database.config.kdf_config = KdfConfig::Aes { rounds: 1000 };
     let mut bytes = Vec::new();
-    database
-        .save(&mut bytes, DatabaseKey::new().with_password(MASTER))
-        .unwrap();
+    database.save(&mut bytes, DatabaseKey::new().with_password(MASTER))?;
     assert!(Vault::open(&bytes, MASTER).is_ok());
 
     with_nested_groups(&mut database.root_mut(), 50);
     bytes.clear();
-    database
-        .save(&mut bytes, DatabaseKey::new().with_password(MASTER))
-        .unwrap();
+    database.save(&mut bytes, DatabaseKey::new().with_password(MASTER))?;
     assert!(matches!(
         Vault::open(&bytes, MASTER),
         Err(Error::InvalidDatabase)
     ));
+    Ok(())
 }
 
 #[test]
@@ -95,7 +93,8 @@ fn rejects_same_thread_callback_reentry_and_keeps_the_original_session() {
 }
 
 #[test]
-fn rejects_a_valid_synthetic_vault_outside_the_supported_kdf_profile() {
+fn rejects_a_valid_synthetic_vault_outside_the_supported_kdf_profile(
+) -> Result<(), keepass::db::DatabaseSaveError> {
     let mut database = Database::new();
     let KdfConfig::Argon2 {
         ref mut iterations, ..
@@ -105,17 +104,16 @@ fn rejects_a_valid_synthetic_vault_outside_the_supported_kdf_profile() {
     };
     *iterations = 65;
     let mut bytes = Vec::new();
-    database
-        .save(&mut bytes, DatabaseKey::new().with_password(MASTER))
-        .unwrap();
+    database.save(&mut bytes, DatabaseKey::new().with_password(MASTER))?;
     assert!(matches!(
         Vault::open(&bytes, MASTER),
         Err(Error::InvalidDatabase)
     ));
+    Ok(())
 }
 
 #[test]
-fn wipes_current_and_historical_values_and_metadata() {
+fn wipes_current_and_historical_values_and_metadata() -> std::io::Result<()> {
     use keepass::db::{fields, CustomDataItem, CustomDataValue};
 
     let mut database = Database::new();
@@ -140,10 +138,20 @@ fn wipes_current_and_historical_values_and_metadata() {
         entry.id()
     };
     database.wipe_owned_plaintext();
-    let entry = database.entry(entry_id).unwrap();
+    let entry = database
+        .entry(entry_id)
+        .ok_or_else(|| std::io::Error::other("Find fictional metadata fixture entry"))?;
     assert!(entry.fields.is_empty() && entry.custom_data.is_empty());
-    assert!(entry.history.as_ref().unwrap().get_entries()[0]
+    let history = entry
+        .history
+        .as_ref()
+        .ok_or_else(|| std::io::Error::other("Find fictional metadata fixture history"))?;
+    assert!(history
+        .get_entries()
+        .first()
+        .ok_or_else(|| std::io::Error::other("Read fictional metadata fixture history"))?
         .fields
         .is_empty());
     assert!(database.meta.default_username.is_none());
+    Ok(())
 }

@@ -48,6 +48,30 @@ struct Intake {
     pending: Option<Batch>,
 }
 
+// Retain only closed categories at this boundary. In particular never keep raw workspace
+// paths or parser details, and preserve the original cancellation precedence.
+impl Error {
+    fn destination_io(error: std::io::Error) -> Self {
+        Self::DestinationIo(error.kind())
+    }
+
+    fn destination_vault(error: crate::Error, cancelled: bool) -> Self {
+        if cancelled {
+            Self::Cancelled
+        } else {
+            Self::DestinationVault(error.into())
+        }
+    }
+
+    fn storage_io(error: std::io::Error, cancelled: bool) -> Self {
+        if cancelled {
+            Self::Cancelled
+        } else {
+            Self::StorageIo(error.kind())
+        }
+    }
+}
+
 impl Intake {
     fn bind(editor: &CreatedVault, session: u64, group: GroupId) -> Result<Self, Error> {
         if !editor.workspace.is_test_library()
@@ -55,7 +79,7 @@ impl Intake {
         {
             return Err(Error::Destination);
         }
-        let base = editor.workspace.load().map_err(|_| Error::Destination)?;
+        let base = editor.workspace.load().map_err(Error::destination_io)?;
         if editor.latest.as_ref() != Some(&base) {
             return Err(Error::Destination);
         }
@@ -158,13 +182,7 @@ impl Intake {
                 let key = source.write_key().ok_or(Error::Destination)?.clone();
                 let db =
                     Vault::parse_bounded(&self.base.snapshot.bytes, key.clone(), cancelled, true)
-                        .map_err(|_| {
-                        if cancelled() {
-                            Error::Cancelled
-                        } else {
-                            Error::Destination
-                        }
-                    })?;
+                        .map_err(|error| Error::destination_vault(error, cancelled()))?;
                 if source.db != db || !group_is_live(&db, self.group) {
                     return Err(Error::Destination);
                 }
@@ -192,7 +210,7 @@ impl Intake {
                             record.algorithm,
                             record.digits,
                         )
-                        .map_err(|_| Error::Unsupported)?;
+                        .map_err(Error::UnsupportedOtp)?;
                         let mut entry = group.add_entry();
                         entry.set_unprotected(fields::TITLE, record.name.as_str());
                         entry.set_protected(fields::OTP, otp.as_str());
@@ -209,13 +227,7 @@ impl Intake {
                 editor
                     .workspace
                     .write_recovery(&self.base, &bytes, cancelled, checkpoint)
-                    .map_err(|_| {
-                        if cancelled() {
-                            Error::Cancelled
-                        } else {
-                            Error::Storage
-                        }
-                    })?;
+                    .map_err(|error| Error::storage_io(error, cancelled()))?;
                 Ok(approved.len())
             })())
         })

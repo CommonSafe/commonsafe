@@ -37,7 +37,7 @@ def declared_paths(scope):
 def line_counts(summary):
     lines = summary.get("lines") if isinstance(summary, dict) else None
     if not isinstance(lines, dict):
-        raise ValueError("Missing LLVM line counts.")
+        raise TypeError("Missing LLVM line counts.")
     covered, measured = lines.get("covered"), lines.get("count")
     if type(covered) is not int or type(measured) is not int or not 0 <= covered <= measured:
         raise ValueError("Invalid LLVM covered or measured line counts.")
@@ -57,7 +57,7 @@ def reported_files(report):
     files = {}
     for row in rows:
         if not isinstance(row, dict):
-            raise ValueError("Invalid LLVM file row.")
+            raise TypeError("Invalid LLVM file row.")
         filename = required_text(row.get("filename"), "Reported path")
         if filename in files:
             raise ValueError("LLVM report contains duplicate file rows.")
@@ -72,7 +72,7 @@ def reported_files(report):
 
 def record_provenance(document):
     if not isinstance(document, dict):
-        raise ValueError("Expected a provenance object.")
+        raise TypeError("Expected a provenance object.")
     commit = required_text(document.get("commit"), "Commit")
     if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
         raise ValueError("Commit must be a full 40-character lowercase Git revision.")
@@ -114,7 +114,7 @@ def main():
             parse_constant=reject_nonstandard_number,
         )
         record = record_provenance(document)
-    except ValueError as error:
+    except (TypeError, ValueError) as error:
         parser.exit(1, f"Coverage provenance: {error}\n")
     print(json.dumps(record, indent=2, sort_keys=True))
 

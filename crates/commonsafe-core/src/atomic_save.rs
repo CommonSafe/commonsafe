@@ -51,6 +51,69 @@ pub struct Workspace {
     dir: File,
 }
 
+/// Sanitized failure report for the standalone synthetic workspace demonstration.
+/// Legacy workspace constructors still return the original I/O error unchanged.
+pub struct InitializationFailure {
+    primary: io::Error,
+    cleanup: CleanupOutcome,
+}
+
+enum CleanupOutcome {
+    NotAttempted,
+    Completed,
+    Failed(io::ErrorKind),
+}
+
+impl InitializationFailure {
+    fn before_workspace(primary: io::Error) -> Self {
+        Self {
+            primary,
+            cleanup: CleanupOutcome::NotAttempted,
+        }
+    }
+
+    fn with_cleanup(primary: io::Error, cleanup: io::Result<()>) -> Self {
+        Self {
+            primary,
+            cleanup: match cleanup {
+                Ok(()) => CleanupOutcome::Completed,
+                Err(error) => CleanupOutcome::Failed(error.kind()),
+            },
+        }
+    }
+
+    pub fn primary_kind(&self) -> io::ErrorKind {
+        self.primary.kind()
+    }
+
+    fn into_primary(self) -> io::Error {
+        self.primary
+    }
+}
+
+impl std::fmt::Display for InitializationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "workspace initialization failed ({:?}); ",
+            self.primary_kind()
+        )?;
+        match self.cleanup {
+            CleanupOutcome::NotAttempted => f.write_str("cleanup not attempted"),
+            CleanupOutcome::Completed => f.write_str("cleanup completed"),
+            CleanupOutcome::Failed(kind) => write!(f, "cleanup failed ({kind:?})"),
+        }
+    }
+}
+
+impl std::fmt::Debug for InitializationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for InitializationFailure {}
+
 #[derive(Debug, Eq, PartialEq)]
 pub struct Snapshot {
     version: Version,
@@ -118,25 +181,41 @@ impl Workspace {
         Self::from_fixture(SyntheticFixture::Interop)
     }
 
+    /// Create the same disposable fixture as `new`, with a redacted initialization/cleanup report.
+    pub fn new_reported() -> Result<Self, InitializationFailure> {
+        Self::from_fixture_reported(SyntheticFixture::Interop)
+    }
+
     pub(crate) fn from_fixture(fixture: SyntheticFixture) -> io::Result<Self> {
+        Self::from_fixture_reported(fixture).map_err(InitializationFailure::into_primary)
+    }
+
+    fn from_fixture_reported(fixture: SyntheticFixture) -> Result<Self, InitializationFailure> {
         Self::initialize(|workspace| workspace.create_checked(VAULT, fixture.bytes(), || Ok(())))
     }
 
     #[cfg(test)]
     pub(crate) fn empty() -> io::Result<Self> {
-        Self::initialize(|_| Ok(()))
+        Self::initialize(|_| Ok(())).map_err(InitializationFailure::into_primary)
     }
 
     #[deny(clippy::undocumented_unsafe_blocks)]
-    fn initialize(prepare: impl FnOnce(&Self) -> io::Result<()>) -> io::Result<Self> {
+    fn initialize(
+        prepare: impl FnOnce(&Self) -> io::Result<()>,
+    ) -> Result<Self, InitializationFailure> {
         let mut template = b"/private/tmp/commonsafe-atomic-save.XXXXXX\0".to_vec();
         // mkdtemp creates the directory with mode 0700 and edits the writable template in place.
         // SAFETY: The owned mutable template has six trailing X characters followed by a NUL; libc
         // writes only within this live buffer.
         if unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) }.is_null() {
-            return Err(io::Error::last_os_error());
+            return Err(InitializationFailure::before_workspace(
+                io::Error::last_os_error(),
+            ));
         }
-        let path = PathBuf::from(OsStr::from_bytes(&template[..template.len() - 1]));
+        let name = CStr::from_bytes_with_nul(&template)
+            .map_err(io::Error::other)
+            .map_err(InitializationFailure::before_workspace)?;
+        let path = PathBuf::from(OsStr::from_bytes(name.to_bytes()));
         let workspace = (|| {
             let dir = OpenOptions::new()
                 .read(true)
@@ -151,10 +230,9 @@ impl Workspace {
             workspace.dir.sync_all()?;
             Ok(workspace)
         })();
-        if workspace.is_err() {
-            let _ = std::fs::remove_dir_all(path);
-        }
-        workspace
+        workspace.map_err(|primary| {
+            InitializationFailure::with_cleanup(primary, std::fs::remove_dir_all(path))
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -233,7 +311,8 @@ impl Workspace {
                 "sync record exceeds size limit",
             ));
         }
-        let temporary = CString::new(format!("sync-stage-{}", Uuid::new_v4())).unwrap();
+        let temporary =
+            CString::new(format!("sync-stage-{}", Uuid::new_v4())).map_err(io::Error::other)?;
         let mut file = self.create(&temporary)?;
         let result = (|| {
             file.write_all(bytes)?;
@@ -280,12 +359,6 @@ impl Workspace {
         checkpoint: impl FnMut(Checkpoint) -> io::Result<()>,
     ) -> Result<(CString, CString), Failure> {
         self.stage_save(source, candidate, false, checkpoint)
-            .map(|(backup, saved)| {
-                (
-                    backup,
-                    saved.expect("independent save retains its candidate"),
-                )
-            })
     }
 
     #[deny(clippy::undocumented_unsafe_blocks)]
@@ -295,11 +368,8 @@ impl Workspace {
         candidate: &[u8],
         replace_source: bool,
         mut checkpoint: impl FnMut(Checkpoint) -> io::Result<()>,
-    ) -> Result<(CString, Option<CString>), Failure> {
-        let mut phase = Phase::BeforeReplace;
-        let mut pending = None;
-        let mut backup = None;
-        let result = (|| {
+    ) -> Result<(CString, CString), Failure> {
+        let (lock, pending_name, backup_name) = (|| {
             let lock = self.open_regular(LOCK)?;
             // Each save opens a fresh description of the stable lock inode.
             // SAFETY: lock owns a live validated lock descriptor; flock borrows its fd, which is
@@ -308,18 +378,33 @@ impl Workspace {
             checkpoint(Checkpoint::Locked)?;
 
             let id = Uuid::new_v4();
-            let pending_name = CString::new(format!("pending-{id}.kdbx")).unwrap();
-            let backup_name = CString::new(format!("backup-{id}.kdbx")).unwrap();
+            let pending_name =
+                CString::new(format!("pending-{id}.kdbx")).map_err(io::Error::other)?;
+            let backup_name =
+                CString::new(format!("backup-{id}.kdbx")).map_err(io::Error::other)?;
+            Ok((lock, pending_name, backup_name))
+        })()
+        .map_err(|cause| Failure {
+            phase: Phase::BeforeReplace,
+            cause,
+            pending: None,
+            backup: None,
+        })?;
+
+        let mut phase = Phase::BeforeReplace;
+        let mut pending_retained = false;
+        let mut backup_retained = false;
+        let result = (|| {
             self.create_checked(&pending_name, candidate, || {
                 checkpoint(Checkpoint::DuringStageWrite)
             })?;
-            pending = Some(pending_name);
+            pending_retained = true;
             self.dir.sync_all()?;
 
             self.create_checked(&backup_name, &source.bytes, || {
                 checkpoint(Checkpoint::DuringBackupWrite)
             })?;
-            backup = Some(backup_name);
+            backup_retained = true;
             self.dir.sync_all()?;
 
             checkpoint(Checkpoint::BeforeReplace)?;
@@ -332,21 +417,23 @@ impl Workspace {
             phase = Phase::BeforeReplace;
             if replace_source {
                 checkpoint(Checkpoint::Rename)?;
-                self.replace(pending.as_deref().unwrap(), VAULT)?;
-                pending = None;
+                self.replace(&pending_name, VAULT)?;
+                pending_retained = false;
             }
 
             phase = Phase::AfterReplace;
             checkpoint(Checkpoint::BeforeFinalSync)?;
             self.dir.sync_all()
         })();
+        drop(lock);
         match result {
-            Ok(()) => Ok((backup.unwrap(), pending)),
+            // The replacing caller discards the staged name after the rename.
+            Ok(()) => Ok((backup_name, pending_name)),
             Err(cause) => Err(Failure {
                 phase,
                 cause,
-                pending,
-                backup,
+                pending: pending_retained.then_some(pending_name),
+                backup: backup_retained.then_some(backup_name),
             }),
         }
     }
@@ -378,8 +465,8 @@ impl Workspace {
             if staged.bytes != bytes {
                 return Err(io::Error::other("staged ciphertext differs"));
             }
-            Vault::open(&staged.bytes, MASTER).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "staged KDBX could not reopen")
+            Vault::open(&staged.bytes, MASTER).map_err(|error| {
+                crate::redacted_vault_error::invalid_data("staged KDBX could not reopen", error)
             })?;
             Ok(())
         })();

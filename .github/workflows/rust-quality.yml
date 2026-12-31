@@ -11,7 +11,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -26,7 +26,7 @@ jobs:
   rust-macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Prepare pinned Rust formatting and lint tools
@@ -60,12 +60,7 @@ jobs:
             --index-url https://pypi.org/simple --require-hashes --only-binary=:all: \
             --timeout 30 --retries 2 -r ci/requirements-macos-fixtures.txt
           "$fixture_python" -m pip check
-          unset PYTHONPATH
-          export PYTHONDONTWRITEBYTECODE=1
-          for kind in AUTH_MIGRATION BROWSER MERGE IMPORT XLSX ROTATION; do
-            export "COMMONSAFE_${kind}_FIXTURE_PYTHON=$fixture_python"
-          done
-          cargo +1.100.0 test --release --locked --all-targets --all-features
+          sh ci/check-apple-release-regressions.sh "$fixture_python"
       - name: Require the established Swift style gates
         shell: bash
         run: |
@@ -83,7 +78,7 @@ jobs:
   rust-windows:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Prepare pinned Rust lint tools

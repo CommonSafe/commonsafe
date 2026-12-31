@@ -272,7 +272,8 @@ pub unsafe extern "C" fn commonsafe_synthetic_path(
 mod sync_adapter {
     use super::*;
     use crate::sync::{
-        journal::Journal, Binding, Id, Lookup, Observation, Pending, Snapshot, State, Transport,
+        journal::Journal, BeginError, Binding, Id, Lookup, Observation, Pending, Snapshot, State,
+        Transport,
     };
 
     pub(super) fn binding(fixture: SyntheticFixture) -> Binding {
@@ -286,11 +287,94 @@ mod sync_adapter {
     }
     const BASE: Id = [1; 16];
 
+    #[derive(Debug)]
+    struct OperationIdentifierUnavailable(getrandom::Error);
+
+    impl std::fmt::Display for OperationIdentifierUnavailable {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("operation identifier unavailable")
+        }
+    }
+
+    impl std::error::Error for OperationIdentifierUnavailable {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
     fn identifier() -> io::Result<Id> {
         let mut bytes = [0; 16];
+        // Keep the existing public description and error kind. The OS randomness error itself
+        // contains an error code, not the generated identifier or other fixture data.
         getrandom::fill(&mut bytes)
-            .map_err(|_| io::Error::other("operation identifier unavailable"))?;
+            .map_err(|error| io::Error::other(OperationIdentifierUnavailable(error)))?;
         Ok(bytes)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn identifier_failure_retains_safe_source_and_public_description() -> io::Result<()> {
+        let cause = getrandom::Error::UNSUPPORTED;
+        let error = io::Error::other(OperationIdentifierUnavailable(cause));
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert_eq!(error.to_string(), "operation identifier unavailable");
+        let detail = error
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<OperationIdentifierUnavailable>())
+            .ok_or_else(|| io::Error::other("Synthetic identifier failure source missing"))?;
+        let source = std::error::Error::source(detail)
+            .and_then(|source| source.downcast_ref::<getrandom::Error>())
+            .ok_or_else(|| io::Error::other("Synthetic identifier failure cause missing"))?;
+        assert_eq!(*source, cause);
+        Ok(())
+    }
+
+    #[derive(Debug)]
+    struct SyncSessionUnavailable(BeginError);
+
+    impl std::fmt::Display for SyncSessionUnavailable {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("sync session unavailable")
+        }
+    }
+
+    impl std::error::Error for SyncSessionUnavailable {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn sync_begin_preserves_state_and_safe_diagnostic_cause() -> io::Result<()> {
+        for (cause, state) in [
+            (BeginError::Locked, State::Stale),
+            (BeginError::BindingMismatch, State::BindingMismatch),
+            (
+                BeginError::Entropy(getrandom::Error::UNSUPPORTED),
+                State::Stale,
+            ),
+        ] {
+            assert_eq!(cause.state(), state);
+            let failure = io::Error::other(SyncSessionUnavailable(cause));
+            assert_eq!(failure.kind(), io::ErrorKind::Other);
+            assert_eq!(failure.to_string(), "sync session unavailable");
+            let detail = failure
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<SyncSessionUnavailable>())
+                .ok_or_else(|| io::Error::other("Synthetic sync begin detail missing"))?;
+            let cause = std::error::Error::source(detail)
+                .and_then(|source| source.downcast_ref::<BeginError>())
+                .ok_or_else(|| io::Error::other("Synthetic sync begin cause missing"))?;
+            assert_eq!(cause.state(), state);
+            if let BeginError::Entropy(expected) = cause {
+                let entropy = std::error::Error::source(cause)
+                    .and_then(|source| source.downcast_ref::<getrandom::Error>())
+                    .ok_or_else(|| io::Error::other("Synthetic entropy cause missing"))?;
+                assert_eq!(entropy, expected);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn saved_bytes(editor: &SyntheticEditor) -> io::Result<&[u8]> {
@@ -353,8 +437,8 @@ mod sync_adapter {
         let mut local = journal.load(expected)?;
         let remote = Journal::new(&peer.workspace).load(expected)?;
         let (ticket, lookup) = local
-            .begin(expected)
-            .map_err(|_| io::Error::other("sync session unavailable"))?;
+            .begin_detailed(expected)
+            .map_err(|error| io::Error::other(SyncSessionUnavailable(error)))?;
         let observation = FixturePeer(remote.pending).observe(lookup);
         let pending = local.pending.clone();
         let result = local.finish(ticket, observation, |peers| {
@@ -410,20 +494,22 @@ mod tests {
 
     impl Drop for Cleanup {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            crate::report_fixture_cleanup(fs::remove_dir_all(&self.0), module_path!());
         }
     }
 
-    fn workspace() -> (SyntheticEditor, Cleanup, [u8; 16]) {
-        let editor = SyntheticEditor::new().unwrap();
+    fn workspace() -> io::Result<(SyntheticEditor, Cleanup, [u8; 16])> {
+        let editor = SyntheticEditor::new()?;
         let cleanup = Cleanup(editor.workspace.path().to_owned());
         let id = Vault::open(FIXTURE, MASTER)
-            .unwrap()
+            .map_err(|error| {
+                io::Error::other(format!("Open fictional workspace fixture: {error:?}"))
+            })?
             .entries()
             .find(|(_, title)| title == "Interop")
-            .unwrap()
+            .ok_or_else(|| io::Error::other("Find fictional workspace fixture entry"))?
             .0;
-        (editor, cleanup, *id.uuid().as_bytes())
+        Ok((editor, cleanup, *id.uuid().as_bytes()))
     }
 
     fn unlock(editor: &mut SyntheticEditor, key: &[u8]) -> u64 {
@@ -433,9 +519,11 @@ mod tests {
     }
 
     extern "C" fn receive(context: *mut c_void, bytes: *const u8, len: usize) {
-        // SAFETY: Test callers provide live exclusive Vec contexts; the synchronous visitor
-        // supplies len initialized bytes and only copies them.
-        unsafe { *context.cast::<Vec<u8>>() = std::slice::from_raw_parts(bytes, len).to_vec() };
+        // SAFETY: The synchronous synthetic visitor supplies len initialized borrowed bytes;
+        // the copy is completed before returning.
+        let value = unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec();
+        // SAFETY: Test callers provide a live exclusive Vec context.
+        unsafe { *context.cast::<Vec<u8>>() = value };
     }
 
     fn password(handle: u64, id: &[u8; 16]) -> Option<Vec<u8>> {
@@ -460,38 +548,40 @@ mod tests {
     }
 
     #[test]
-    fn causal_conflicts_retain_encrypted_siblings_and_refuse_unobserved_parents() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn causal_conflicts_retain_encrypted_siblings_and_refuse_unobserved_parents() -> io::Result<()>
+    {
         use crate::sync::{journal::Journal, Observation, Snapshot, State};
         use sync_adapter::{binding, observe, saved_bytes, stage};
 
-        fn branch(value: &[u8]) -> (SyntheticEditor, Cleanup, [u8; 16]) {
-            let (mut editor, cleanup, id) = workspace();
+        fn branch(value: &[u8]) -> io::Result<(SyntheticEditor, Cleanup, [u8; 16])> {
+            let (mut editor, cleanup, id) = workspace()?;
             let session = unlock(&mut editor, MASTER.as_bytes());
             assert_eq!(edit(session, &id, value), 0);
             // SAFETY: The fixture editor is a live exclusive stack borrow with no concurrent use.
             assert_eq!(unsafe { commonsafe_synthetic_save(&mut editor) }, 0);
-            stage(&editor).unwrap();
-            (editor, cleanup, id)
+            stage(&editor)?;
+            Ok((editor, cleanup, id))
         }
 
-        let (local, _local_cleanup, id) = branch(b"local causal edit");
-        let (reverse, _reverse_cleanup, _) = branch(b"reverse causal edit");
-        let (a, _a_cleanup, _) = branch(b"peer A causal edit");
-        let (b, _b_cleanup, _) = branch(b"peer B causal edit");
+        let (local, _local_cleanup, id) = branch(b"local causal edit")?;
+        let (reverse, _reverse_cleanup, _) = branch(b"reverse causal edit")?;
+        let (a, _a_cleanup, _) = branch(b"peer A causal edit")?;
+        let (b, _b_cleanup, _) = branch(b"peer B causal edit")?;
         let binding = binding(local.fixture);
         let read = |editor: &SyntheticEditor| {
-            let reopened = Workspace::reopen_synthetic(editor.workspace.path()).unwrap();
-            Journal::new(&reopened).load(binding).unwrap()
+            let reopened = Workspace::reopen_synthetic(editor.workspace.path())?;
+            Journal::new(&reopened).load(binding)
         };
-        let peer_a = read(&a).pending.candidate;
-        let peer_b = read(&b).pending.candidate;
+        let peer_a = read(&a)?.pending.candidate;
+        let peer_b = read(&b)?.pending.candidate;
 
         for (editor, order) in [(&local, [&a, &b, &a]), (&reverse, [&b, &a, &b])] {
-            let original = read(editor).pending;
+            let original = read(editor)?.pending;
             for peer in order {
-                assert_eq!(observe(editor, peer).unwrap(), State::Conflict);
+                assert_eq!(observe(editor, peer)?, State::Conflict);
             }
-            let mut restored = read(editor);
+            let mut restored = read(editor)?;
             assert_eq!(restored.pending, original);
             assert_eq!(restored.peers.len(), 2);
             for (peer, expected) in [
@@ -499,53 +589,62 @@ mod tests {
                 (&peer_b, b"peer B causal edit"),
             ] {
                 assert!(restored.peers.contains(peer));
-                let vault = Vault::open(&peer.bytes, MASTER).unwrap();
+                let vault = Vault::open(&peer.bytes, MASTER).map_err(|error| {
+                    io::Error::other(format!("Open retained fictional fixture: {error:?}"))
+                })?;
                 let entry = vault
                     .db
                     .entry(keepass::db::EntryId::from_uuid(uuid::Uuid::from_bytes(id)))
-                    .unwrap();
-                assert_eq!(entry.get_password().unwrap().as_bytes(), expected);
+                    .ok_or_else(|| io::Error::other("Find retained fixture entry"))?;
+                assert_eq!(
+                    entry
+                        .get_password()
+                        .ok_or_else(|| io::Error::other("Read retained fixture value"))?
+                        .as_bytes(),
+                    expected
+                );
                 assert!(vault.write_key().is_none());
             }
 
             // Even a valid encrypted KDBX cannot qualify as a sibling if the
             // journal cannot establish its direct ancestry. The second case
             // names a retained sibling, which is not the common base.
-            let (successor, _successor_cleanup, _) = branch(b"unqualified successor");
-            let successor = read(&successor).pending.candidate;
+            let (successor, _successor_cleanup, _) = branch(b"unqualified successor")?;
+            let successor = read(&successor)?.pending.candidate;
             let before = restored.peers.clone();
             for parent in [None, Some(peer_a.revision)] {
-                let claimed =
-                    Snapshot::new(successor.revision, parent, successor.bytes.clone()).unwrap();
-                let (ticket, lookup) = restored.begin(binding).unwrap();
+                let claimed = Snapshot::new(successor.revision, parent, successor.bytes.clone())?;
+                let (ticket, lookup) = restored.begin(binding).map_err(|state| {
+                    io::Error::other(format!("Begin fixture observation: {state:?}"))
+                })?;
                 assert_eq!(
-                    restored
-                        .finish(
-                            ticket,
-                            Observation::Complete {
-                                binding,
-                                base: lookup.base,
-                                siblings: vec![claimed],
-                            },
-                            |_| panic!("unsupported ancestry must not persist")
-                        )
-                        .unwrap(),
+                    restored.finish(
+                        ticket,
+                        Observation::Complete {
+                            binding,
+                            base: lookup.base,
+                            siblings: vec![claimed],
+                        },
+                        |_| panic!("unsupported ancestry must not persist")
+                    )?,
                     State::UnknownLineage
                 );
-                let unchanged = read(editor);
+                let unchanged = read(editor)?;
                 assert_eq!(unchanged.pending, original);
                 assert_eq!(unchanged.peers, before);
             }
-            assert_eq!(saved_bytes(editor).unwrap(), original.candidate.bytes);
-            assert_eq!(editor.workspace.snapshot().unwrap().bytes, FIXTURE);
+            assert_eq!(saved_bytes(editor)?, original.candidate.bytes);
+            assert_eq!(editor.workspace.snapshot()?.bytes, FIXTURE);
         }
-        assert_eq!(saved_bytes(&a).unwrap(), peer_a.bytes);
-        assert_eq!(saved_bytes(&b).unwrap(), peer_b.bytes);
+        assert_eq!(saved_bytes(&a)?, peer_a.bytes);
+        assert_eq!(saved_bytes(&b)?, peer_b.bytes);
+        Ok(())
     }
 
     #[test]
-    fn generated_password_survives_save_then_reopens_read_only() {
-        let (mut editor, _cleanup, id) = workspace();
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn generated_password_survives_save_then_reopens_read_only() -> io::Result<()> {
+        let (mut editor, _cleanup, id) = workspace()?;
         assert_eq!(unlock(&mut editor, b"wrong-password"), 0);
         let original = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(commonsafe_can_edit(original), 1);
@@ -554,10 +653,14 @@ mod tests {
         // SAFETY: The fixture editor is exclusively borrowed and remains live during lock.
         unsafe { commonsafe_synthetic_lock(&mut editor) };
         assert!(password(original, &id).is_none());
-        assert_eq!(editor.workspace.snapshot().unwrap().bytes, FIXTURE);
+        assert_eq!(editor.workspace.snapshot()?.bytes, FIXTURE);
 
         let editable = unlock(&mut editor, MASTER.as_bytes());
-        assert_eq!(password(editable, &id).unwrap(), b"synthetic-before");
+        assert_eq!(
+            password(editable, &id)
+                .ok_or_else(|| io::Error::other("Read initial synthetic fixture value"))?,
+            b"synthetic-before"
+        );
         let mut generated = Vec::new();
         assert_eq!(
             commonsafe_generate_password(
@@ -573,62 +676,72 @@ mod tests {
         // SAFETY: The fixture editor is a live exclusive stack borrow with no concurrent use.
         assert_eq!(unsafe { commonsafe_synthetic_save(&mut editor) }, 0);
         assert!(password(editable, &id).is_none());
-        assert_eq!(editor.workspace.snapshot().unwrap().bytes, FIXTURE);
-        let backup = editor
-            .workspace
-            .path()
-            .join(editor.backup.as_ref().unwrap());
-        assert_eq!(fs::read(backup).unwrap(), FIXTURE);
+        assert_eq!(editor.workspace.snapshot()?.bytes, FIXTURE);
+        let backup = editor.workspace.path().join(
+            editor
+                .backup
+                .as_ref()
+                .ok_or_else(|| io::Error::other("Find fixture backup filename"))?,
+        );
+        assert_eq!(fs::read(backup)?, FIXTURE);
         let reopened = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(commonsafe_can_edit(reopened), 0);
-        assert_eq!(password(reopened, &id).unwrap(), generated);
+        assert_eq!(
+            password(reopened, &id)
+                .ok_or_else(|| io::Error::other("Read reopened synthetic fixture value"))?,
+            generated
+        );
         assert_ne!(edit(reopened, &id, b"read only"), 0);
         // SAFETY: The editor is a live exclusive mutable fixture borrow; refusal concerns
         // synthetic source state.
         assert_ne!(unsafe { commonsafe_synthetic_save(&mut editor) }, 0);
+        Ok(())
     }
 
     #[test]
-    fn refuses_another_fixture_before_unlock() {
-        let (mut editor, _cleanup, _) = workspace();
+    fn refuses_another_fixture_before_unlock() -> io::Result<()> {
+        let (mut editor, _cleanup, _) = workspace()?;
         // The core can edit this other fixture, but this editor admits only Interop.
         fs::write(
             editor.workspace.path().join("vault.kdbx"),
             crate::DUPLICATES_FIXTURE,
-        )
-        .unwrap();
+        )?;
         assert_eq!(unlock(&mut editor, MASTER.as_bytes()), 0);
         // SAFETY: The editor is a live exclusive mutable fixture borrow; refusal concerns
         // synthetic source state.
         assert_ne!(unsafe { commonsafe_synthetic_save(&mut editor) }, 0);
         assert_eq!(
-            editor.workspace.snapshot().unwrap().bytes,
+            editor.workspace.snapshot()?.bytes,
             crate::DUPLICATES_FIXTURE
         );
+        Ok(())
     }
 
     #[test]
-    fn conflict_locks_and_keeps_the_other_writers_copy() {
-        let (mut editor, _cleanup, id) = workspace();
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn conflict_locks_and_keeps_the_other_writers_copy() -> io::Result<()> {
+        let (mut editor, _cleanup, id) = workspace()?;
         let handle = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(edit(handle, &id, b"pending editor change"), 0);
         let live = editor.workspace.path().join("vault.kdbx");
         // An independently staged replacement with identical bytes is still a different source.
         let replacement = editor.workspace.path().join("other-writer.kdbx");
-        fs::write(&replacement, FIXTURE).unwrap();
-        fs::rename(replacement, &live).unwrap();
-        let replacement_version = editor.workspace.snapshot().unwrap();
+        fs::write(&replacement, FIXTURE)?;
+        fs::rename(replacement, &live)?;
+        let replacement_version = editor.workspace.snapshot()?;
         // SAFETY: The fixture editor is live and exclusively borrowed during conflict refusal.
         assert_eq!(unsafe { commonsafe_synthetic_save(&mut editor) }, 2);
-        assert_eq!(editor.workspace.snapshot().unwrap(), replacement_version);
+        assert_eq!(editor.workspace.snapshot()?, replacement_version);
         assert!(editor.pending.is_some() && editor.backup.is_some());
         assert!(password(handle, &id).is_none());
         assert_eq!(unlock(&mut editor, MASTER.as_bytes()), 0);
+        Ok(())
     }
 
     #[test]
-    fn a_late_external_update_survives_a_successful_candidate_save() {
-        let (mut editor, _cleanup, id) = workspace();
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn a_late_external_update_survives_a_successful_candidate_save() -> io::Result<()> {
+        let (mut editor, _cleanup, id) = workspace()?;
         let handle = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(edit(handle, &id, b"independent candidate"), 0);
         let source = editor.workspace.path().join("vault.kdbx");
@@ -641,15 +754,21 @@ mod tests {
             }),
             0
         );
-        assert_eq!(fs::read(source).unwrap(), crate::DUPLICATES_FIXTURE);
+        assert_eq!(fs::read(source)?, crate::DUPLICATES_FIXTURE);
         let reopened = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(commonsafe_can_edit(reopened), 0);
-        assert_eq!(password(reopened, &id).unwrap(), b"independent candidate");
+        assert_eq!(
+            password(reopened, &id)
+                .ok_or_else(|| io::Error::other("Read reopened synthetic fixture value"))?,
+            b"independent candidate"
+        );
+        Ok(())
     }
 
     #[test]
-    fn failure_status_preserves_retry_and_reports_uncertain_durability() {
-        let (mut editor, _cleanup, id) = workspace();
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn failure_status_preserves_retry_and_reports_uncertain_durability() -> io::Result<()> {
+        let (mut editor, _cleanup, id) = workspace()?;
         let handle = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(edit(handle, &id, b"retry value"), 0);
         assert_eq!(
@@ -660,8 +779,12 @@ mod tests {
             }),
             1
         );
-        assert_eq!(editor.workspace.snapshot().unwrap().bytes, FIXTURE);
-        assert_eq!(password(handle, &id).unwrap(), b"retry value");
+        assert_eq!(editor.workspace.snapshot()?.bytes, FIXTURE);
+        assert_eq!(
+            password(handle, &id)
+                .ok_or_else(|| io::Error::other("Read retained synthetic fixture value"))?,
+            b"retry value"
+        );
 
         assert_eq!(
             editor.save(|point| if point == Checkpoint::BeforeFinalSync {
@@ -675,17 +798,24 @@ mod tests {
         assert!(password(handle, &id).is_none());
         let reopened = unlock(&mut editor, MASTER.as_bytes());
         assert_eq!(commonsafe_can_edit(reopened), 0);
-        assert_eq!(password(reopened, &id).unwrap(), b"retry value");
+        assert_eq!(
+            password(reopened, &id)
+                .ok_or_else(|| io::Error::other("Read reopened synthetic fixture value"))?,
+            b"retry value"
+        );
 
         let Contents::Saved { name, .. } = &editor.contents else {
-            panic!("expected the independent save")
+            return Err(io::Error::other("Expected the independent fixture save"));
         };
         fs::write(
-            editor.workspace.path().join(name.to_str().unwrap()),
+            editor
+                .workspace
+                .path()
+                .join(name.to_str().map_err(io::Error::other)?),
             FIXTURE,
-        )
-        .unwrap();
+        )?;
         assert_eq!(unlock(&mut editor, MASTER.as_bytes()), 0);
         assert!(password(reopened, &id).is_none());
+        Ok(())
     }
 }

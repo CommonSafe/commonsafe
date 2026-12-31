@@ -36,53 +36,62 @@ const BOUNDARIES: [(&str, CreatedCheckpoint); 6] = [
 
 #[test]
 #[ignore = "run only as a subprocess of created_snapshots_survive_interruption"]
-fn interrupt_created_vault_helper() {
+fn interrupt_created_vault_helper() -> io::Result<()> {
     let Ok(name) = std::env::var(PHASE) else {
-        return;
+        return Ok(());
     };
     let step = BOUNDARIES
         .iter()
         .find(|(label, _)| *label == name)
-        .expect("known interruption")
+        .ok_or_else(|| io::Error::other("Unknown synthetic interruption label"))?
         .1;
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+    let mut editor = CreatedVault::new(PASSWORD)?;
     assert_eq!(editor.add("Previously saved"), 0);
-    editor.save().unwrap();
+    editor.save()?;
     println!("WORKSPACE={}", editor.workspace.path().display());
     println!(
         "PRIOR={}",
-        editor.latest.as_ref().unwrap().name.to_str().unwrap()
+        editor
+            .latest
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Missing synthetic prior snapshot"))?
+            .name
+            .to_str()
+            .map_err(io::Error::other)?
     );
-    io::stdout().flush().unwrap();
+    io::stdout().flush()?;
 
     let mut proceed = [0];
-    io::stdin().read_exact(&mut proceed).unwrap();
+    io::stdin().read_exact(&mut proceed)?;
     assert_eq!(proceed, *b"Y");
     assert_eq!(editor.add("New candidate"), 0);
-    editor
-        .save_checked(|checkpoint| {
-            if checkpoint == step {
-                // SAFETY: The synthetic interrupted-write subprocess signals only itself at the
-                // test checkpoint. PID and signal are plain values with no user pointer
-                // arguments.
-                assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGKILL) }, 0);
-                loop {
-                    thread::park();
-                }
+    editor.save_checked(|checkpoint| {
+        if checkpoint == step {
+            // SAFETY: getpid takes no arguments and returns this synthetic subprocess's PID.
+            let pid = unsafe { libc::getpid() };
+            // SAFETY: The target is only this synthetic subprocess; the same existing test signal
+            // is valid and no user pointer is passed.
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+            loop {
+                thread::park();
             }
-        })
-        .unwrap();
-    panic!("requested interruption was not reached");
+        }
+    })?;
+    Err(io::Error::other(
+        "Synthetic interruption checkpoint not reached",
+    ))
 }
 
 pub(super) struct ChildGuard(pub(super) Child);
 
 impl ChildGuard {
-    pub(super) fn wait_bounded(&mut self) -> ExitStatus {
-        let deadline = Instant::now() + Duration::from_secs(15);
+    pub(super) fn wait_bounded(&mut self) -> io::Result<ExitStatus> {
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(15))
+            .ok_or_else(|| io::Error::other("Synthetic child wait deadline overflow"))?;
         loop {
-            if let Some(status) = self.0.try_wait().unwrap() {
-                return status;
+            if let Some(status) = self.0.try_wait()? {
+                return Ok(status);
             }
             assert!(Instant::now() < deadline, "interruption child did not exit");
             thread::sleep(Duration::from_millis(20));
@@ -92,8 +101,12 @@ impl ChildGuard {
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let killed = self.0.kill();
+        // A successful wait confirms the fixture child has exited even if kill was unnecessary.
+        if let Err(error) = self.0.wait() {
+            crate::report_fixture_cleanup(killed, "Synthetic child termination");
+            crate::report_fixture_cleanup(Err(error), "Synthetic child wait");
+        }
     }
 }
 
@@ -101,20 +114,25 @@ struct DisposableDir(PathBuf);
 
 impl Drop for DisposableDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        crate::report_fixture_cleanup(fs::remove_dir_all(&self.0), module_path!());
     }
 }
 
-fn inspect(bytes: &[u8], expected: &[&str]) {
-    let vault = Vault::open(bytes, PASSWORD).unwrap();
+fn inspect(bytes: &[u8], expected: &[&str]) -> io::Result<()> {
+    let vault = Vault::open(bytes, PASSWORD)
+        .map_err(|error| io::Error::other(format!("Read synthetic snapshot fixture: {error:?}")))?;
     assert!(vault.write_key().is_none());
     let mut titles: Vec<_> = vault.entries().map(|(_, title)| title).collect();
     titles.sort();
     assert_eq!(titles, expected);
+    Ok(())
 }
 
-fn saved_context(child: &mut Child) -> (PathBuf, String) {
-    let output = child.stdout.take().unwrap();
+fn saved_context(child: &mut Child) -> io::Result<(PathBuf, String)> {
+    let output = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("Missing fixture subprocess output"))?;
     let (ready, started) = mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut workspace = None;
@@ -123,57 +141,67 @@ fn saved_context(child: &mut Child) -> (PathBuf, String) {
                 workspace = Some(PathBuf::from(path));
             } else if let Some(name) = line.strip_prefix("PRIOR=") {
                 if let Some(workspace) = workspace.take() {
-                    let _ = ready.send((workspace, name.to_owned()));
+                    if ready.send((workspace, name.to_owned())).is_err() {
+                        eprintln!("Synthetic fixture context receiver closed before readback");
+                    }
                 }
             }
         }
     });
     started
         .recv_timeout(Duration::from_secs(15))
-        .expect("previous snapshot ready")
+        .map_err(|error| {
+            io::Error::other(format!("Previous fixture snapshot was not ready: {error}"))
+        })
 }
 
 #[test]
-fn created_snapshots_survive_interruption() {
+fn created_snapshots_survive_interruption() -> io::Result<()> {
     for (label, step) in BOUNDARIES {
         let mut child = ChildGuard(
-            Command::new(std::env::current_exe().unwrap())
+            Command::new(std::env::current_exe()?)
                 .args(["--exact", HELPER, "--ignored", "--nocapture"])
                 .env(PHASE, label)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .spawn()
-                .unwrap(),
+                .spawn()?,
         );
-        let (path, prior_name) = saved_context(&mut child.0);
+        let (path, prior_name) = saved_context(&mut child.0)?;
         assert_eq!(path.parent(), Some(Path::new("/private/tmp")));
         assert!(path
             .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
+            .and_then(std::ffi::OsStr::to_str)
+            .ok_or_else(|| io::Error::other("Missing interruption workspace name"))?
             .starts_with("commonsafe-created-prototype."));
-        let id = code_from_path(&path);
+        let id = code_from_path(&path)?;
         let dir = DisposableDir(path);
         assert_eq!(
             Path::new(&prior_name).file_name(),
             Some(std::ffi::OsStr::new(&prior_name))
         );
         let prior_path = dir.0.join(prior_name);
-        let prior = fs::read(&prior_path).unwrap();
-        inspect(&prior, &["Previously saved"]);
-        child.0.stdin.take().unwrap().write_all(b"Y").unwrap();
+        let prior = fs::read(&prior_path)?;
+        inspect(&prior, &["Previously saved"])?;
+        child
+            .0
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("Missing interruption subprocess input"))?
+            .write_all(b"Y")?;
         assert_eq!(
-            child.wait_bounded().signal(),
+            child.wait_bounded()?.signal(),
             Some(libc::SIGKILL),
             "{label}"
         );
 
-        assert_eq!(fs::read(&prior_path).unwrap(), prior, "{label}");
+        assert_eq!(fs::read(&prior_path)?, prior, "{label}");
         let (mut published, mut staged) = (Vec::new(), Vec::new());
-        for entry in fs::read_dir(&dir.0).unwrap().map(Result::unwrap) {
+        for entry in fs::read_dir(&dir.0)? {
+            let entry = entry?;
             let name = entry.file_name();
-            let name = name.to_str().unwrap();
+            let name = name
+                .to_str()
+                .ok_or_else(|| io::Error::other("Missing fixture artifact filename"))?;
             if name.starts_with("created-") && entry.path() != prior_path {
                 published.push(entry.path());
             } else if name.starts_with("sync-stage-") {
@@ -185,12 +213,12 @@ fn created_snapshots_survive_interruption() {
             CreatedCheckpoint::StagedAndFlushed | CreatedCheckpoint::BeforePublish => {
                 assert!(published.is_empty());
                 let [candidate] = staged.as_slice() else {
-                    panic!("expected one staged file")
+                    return Err(io::Error::other("Expected one staged fixture file"));
                 };
                 inspect(
-                    &fs::read(candidate).unwrap(),
+                    &fs::read(candidate)?,
                     &["New candidate", "Previously saved"],
-                );
+                )?;
             }
             CreatedCheckpoint::AfterPublish
             | CreatedCheckpoint::BeforeManifestCommit
@@ -201,35 +229,40 @@ fn created_snapshots_survive_interruption() {
                     assert!(staged.is_empty());
                 }
                 let [candidate] = published.as_slice() else {
-                    panic!("expected one new published file")
+                    return Err(io::Error::other("Expected one published fixture file"));
                 };
                 inspect(
-                    &fs::read(candidate).unwrap(),
+                    &fs::read(candidate)?,
                     &["New candidate", "Previously saved"],
-                );
+                )?;
             }
         }
-        let restarted = CreatedVault::open_owned(id, PASSWORD).unwrap();
-        let selected = &restarted.latest.as_ref().unwrap().snapshot.bytes;
+        let restarted = CreatedVault::open_owned(id, PASSWORD)?;
+        let selected = &restarted
+            .latest
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Missing restarted fixture generation"))?
+            .snapshot
+            .bytes;
         if step == CreatedCheckpoint::AfterManifestCommit {
-            inspect(selected, &["New candidate", "Previously saved"]);
+            inspect(selected, &["New candidate", "Previously saved"])?;
         } else {
             assert_eq!(selected, &prior);
         }
         println!("PASS process interruption at {label}");
     }
+    Ok(())
 }
 
-fn code_from_path(path: &Path) -> Uuid {
-    Uuid::parse_str(
-        path.file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .strip_prefix("commonsafe-created-prototype.")
-            .unwrap(),
-    )
-    .unwrap()
+fn code_from_path(path: &Path) -> io::Result<Uuid> {
+    let name = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or_else(|| io::Error::other("Missing fixture workspace directory name"))?;
+    let id = name
+        .strip_prefix("commonsafe-created-prototype.")
+        .ok_or_else(|| io::Error::other("Unexpected fixture workspace prefix"))?;
+    Uuid::parse_str(id).map_err(io::Error::other)
 }
 
 const RESTART_ROLE: &str = "COMMONSAFE_CREATED_RESTART_ROLE";
@@ -237,23 +270,24 @@ const WORKSPACE_CODE: &str = "COMMONSAFE_CREATED_RESTART_CODE";
 
 #[test]
 #[ignore = "run only as a subprocess of created_vault_reopens_in_a_new_process"]
-fn restart_created_vault_helper() {
+fn restart_created_vault_helper() -> io::Result<()> {
     let Ok(role) = std::env::var(RESTART_ROLE) else {
-        return;
+        return Ok(());
     };
     let mut editor = match role.as_str() {
-        "create" => CreatedVault::new(PASSWORD).unwrap(),
+        "create" => CreatedVault::new(PASSWORD)?,
         "reopen" => CreatedVault::open_owned(
-            Uuid::parse_str(&std::env::var(WORKSPACE_CODE).unwrap()).unwrap(),
+            Uuid::parse_str(&std::env::var(WORKSPACE_CODE).map_err(io::Error::other)?)
+                .map_err(io::Error::other)?,
             PASSWORD,
-        )
-        .unwrap(),
+        )?,
         "refuse" => {
-            let id = Uuid::parse_str(&std::env::var(WORKSPACE_CODE).unwrap()).unwrap();
+            let id = Uuid::parse_str(&std::env::var(WORKSPACE_CODE).map_err(io::Error::other)?)
+                .map_err(io::Error::other)?;
             assert!(CreatedVault::open_owned(id, "Wrong synthetic password").is_err());
-            return;
+            return Ok(());
         }
-        _ => panic!("unexpected restart phase"),
+        _ => return Err(io::Error::other("Unexpected synthetic restart phase")),
     };
     assert_eq!(
         editor.add(if role == "create" {
@@ -263,17 +297,24 @@ fn restart_created_vault_helper() {
         }),
         0
     );
-    editor.save().unwrap();
+    editor.save()?;
     println!("WORKSPACE={}", editor.workspace.path().display());
     println!(
         "PRIOR={}",
-        editor.latest.as_ref().unwrap().name.to_str().unwrap()
+        editor
+            .latest
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Missing synthetic restart fixture snapshot"))?
+            .name
+            .to_str()
+            .map_err(io::Error::other)?
     );
-    io::stdout().flush().unwrap();
+    io::stdout().flush()?;
+    Ok(())
 }
 
-fn restart_child(role: &str, id: Option<Uuid>) -> ChildGuard {
-    let mut child = Command::new(std::env::current_exe().unwrap());
+fn restart_child(role: &str, id: Option<Uuid>) -> io::Result<ChildGuard> {
+    let mut child = Command::new(std::env::current_exe()?);
     child
         .args([
             "--exact",
@@ -290,39 +331,37 @@ fn restart_child(role: &str, id: Option<Uuid>) -> ChildGuard {
     if let Some(id) = id {
         child.env(WORKSPACE_CODE, id.to_string());
     }
-    ChildGuard(child.spawn().unwrap())
+    Ok(ChildGuard(child.spawn()?))
 }
 
 #[test]
-fn created_vault_reopens_in_a_new_process() {
-    let mut creator = restart_child("create", None);
-    let (path, first_name) = saved_context(&mut creator.0);
-    assert!(creator.wait_bounded().success());
+fn created_vault_reopens_in_a_new_process() -> io::Result<()> {
+    let mut creator = restart_child("create", None)?;
+    let (path, first_name) = saved_context(&mut creator.0)?;
+    assert!(creator.wait_bounded()?.success());
     assert_eq!(path.parent(), Some(Path::new("/private/tmp")));
-    let id = code_from_path(&path);
+    let id = code_from_path(&path)?;
     let dir = DisposableDir(path);
     let first = dir.0.join(first_name);
-    let first_bytes = fs::read(&first).unwrap();
-    inspect(&first_bytes, &["First process"]);
+    let first_bytes = fs::read(&first)?;
+    inspect(&first_bytes, &["First process"])?;
 
-    let mut denied = restart_child("refuse", Some(id));
-    assert!(denied.wait_bounded().success());
-    let mut editing = restart_child("reopen", Some(id));
-    let (reopened_path, second_name) = saved_context(&mut editing.0);
-    assert!(editing.wait_bounded().success());
+    let mut denied = restart_child("refuse", Some(id))?;
+    assert!(denied.wait_bounded()?.success());
+    let mut editing = restart_child("reopen", Some(id))?;
+    let (reopened_path, second_name) = saved_context(&mut editing.0)?;
+    assert!(editing.wait_bounded()?.success());
     assert_eq!(reopened_path, dir.0);
     let second = dir.0.join(second_name);
     assert_ne!(first, second);
-    assert_eq!(fs::read(&first).unwrap(), first_bytes);
-    inspect(
-        &fs::read(second).unwrap(),
-        &["First process", "Second process"],
-    );
+    assert_eq!(fs::read(&first)?, first_bytes);
+    inspect(&fs::read(second)?, &["First process", "Second process"])?;
+    Ok(())
 }
 
 #[test]
-fn changed_manifest_directory_and_snapshot_are_refused() {
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+fn changed_manifest_directory_and_snapshot_are_refused() -> std::io::Result<()> {
+    let mut editor = CreatedVault::new(PASSWORD)?;
     let id = editor.workspace.id();
     let dir = DisposableDir(editor.workspace.path().to_owned());
     assert!(
@@ -330,44 +369,51 @@ fn changed_manifest_directory_and_snapshot_are_refused() {
         "a directory is not provenance"
     );
     assert_eq!(editor.add("Saved"), 0);
-    editor.save().unwrap();
+    editor.save()?;
     let commit_file = dir.0.join("committed-vault");
-    let manifest = fs::read(&commit_file).unwrap();
-    fs::set_permissions(&commit_file, fs::Permissions::from_mode(0o644)).unwrap();
+    let manifest = fs::read(&commit_file)?;
+    fs::set_permissions(&commit_file, fs::Permissions::from_mode(0o644))?;
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    fs::set_permissions(&commit_file, fs::Permissions::from_mode(0o600)).unwrap();
-    fs::write(&commit_file, [&manifest[..], &[0u8]].concat()).unwrap();
+    fs::set_permissions(&commit_file, fs::Permissions::from_mode(0o600))?;
+    fs::write(&commit_file, [&manifest[..], &[0u8]].concat())?;
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    fs::write(&commit_file, manifest).unwrap();
-    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&commit_file, manifest)?;
+    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o755))?;
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o700))?;
     assert!(CreatedVault::open_owned(id, PASSWORD).is_ok());
 
-    let saved = editor.latest.as_ref().unwrap();
-    let snapshot_path = dir.0.join(saved.name.to_str().unwrap());
+    let saved = editor
+        .latest
+        .as_ref()
+        .ok_or_else(|| std::io::Error::other("Read synthetic fixture snapshot metadata"))?;
+    let snapshot_path = dir.0.join(saved.name.to_str().map_err(|error| {
+        std::io::Error::other(format!("Read synthetic fixture filename: {error}"))
+    })?);
     let moved = dir.0.join("moved.kdbx");
-    fs::rename(&snapshot_path, &moved).unwrap();
-    symlink(&moved, &snapshot_path).unwrap();
+    fs::rename(&snapshot_path, &moved)?;
+    symlink(&moved, &snapshot_path)?;
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    fs::remove_file(&snapshot_path).unwrap();
-    fs::copy(&moved, &snapshot_path).unwrap();
+    fs::remove_file(&snapshot_path)?;
+    fs::copy(&moved, &snapshot_path)?;
     // Bytes can still open read-only by the generic entry point, but the changed
     // version identity can no longer grant access through the committed workspace.
     assert!(CreatedVault::open_owned(id, PASSWORD).is_err());
-    inspect(&fs::read(snapshot_path).unwrap(), &["Saved"]);
+    inspect(&fs::read(snapshot_path)?, &["Saved"])?;
+    Ok(())
 }
 
 #[test]
-fn a_second_editor_cannot_publish_over_a_newer_commit() {
-    let mut first = CreatedVault::new(PASSWORD).unwrap();
+fn a_second_editor_cannot_publish_over_a_newer_commit() -> io::Result<()> {
+    let mut first = CreatedVault::new(PASSWORD)?;
     let _dir = DisposableDir(first.workspace.path().to_owned());
-    first.save().unwrap();
-    let mut second = CreatedVault::open_owned(first.workspace.id(), PASSWORD).unwrap();
+    first.save()?;
+    let mut second = CreatedVault::open_owned(first.workspace.id(), PASSWORD)?;
     assert_eq!(first.add("From first"), 0);
-    first.save().unwrap();
+    first.save()?;
     assert_eq!(second.add("Stale edit"), 0);
     assert!(second.save().is_err());
-    let latest = first.workspace.load().unwrap();
-    inspect(&latest.snapshot.bytes, &["From first"]);
+    let latest = first.workspace.load()?;
+    inspect(&latest.snapshot.bytes, &["From first"])?;
+    Ok(())
 }

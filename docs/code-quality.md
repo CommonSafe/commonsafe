@@ -18,10 +18,94 @@ The pull-request CI job compares first-party Rust and Swift source lint directiv
 
 Do not lower the warning threshold to land ordinary changes. Fix the source. Any genuinely necessary exception must be narrowly scoped, documented with its rationale and independently reviewed. Lint success is not a security certification: test cancellation, boundaries, lifecycle and error handling, and review new unsafe or secret-handling changes independently. The Windows CMake build enables MSVC `/W4 /WX` for all C++ targets without changing normal exception handling. Resource compiler and third-party Rust code are not subject to these C++ flags. Native Debug and Release tests and separate static analysis remain required.
 
+For newly created disposable test vaults, generate a fresh fictional credential for each test and retain it only for the lifetime of that test scenario, including its application restarts. Fixed public compatibility vectors may require deterministic known test inputs; document the fictional fixture origin and why the fixed input is required. Never use a real credential. Run the applicable secret and quality checks on the proposed changes before publishing; record any unavailable analysis explicitly. A scanner finding needs review or a genuine correction, not a renamed value, concealment, or a weakened gate.
+
 The Apple application targets require complete Swift strict-concurrency checking and treat compiler warnings as errors. These flags apply to ordinary and experimental app builds; UI test targets require separate qualification. SwiftLint 0.61.0 is currently being hardened in stages. Run `./ci/check-swift-style.sh` to require the currently clean rules listed in the script, including exact notification observer detachment and the test file-length gate. Also run the complete unfiltered audit using `cd apple && swiftlint lint --strict App Tests`. The macOS Rust quality CI job also enforces this targeted gate using the official SwiftLint 0.61.0 portable archive verified against a pinned SHA-256 digest. The full audit is not yet clean, and the targeted gate is not a substitute for it. Keep remaining warnings visible and eliminate them through focused refactors; don't rebaseline or disable broad rules.
+
+## Linux fast feedback
+
+The [Linux workflow](../.github/workflows/linux-fast-feedback.yml) provides
+early pull request feedback. Quick checks cover formatting, contributor
+links, reporting helpers, and lint inheritance. The portable step runs
+both strict Rust lints and the full host-selected release suite with pinned
+[Linux fixture readers](../ci/requirements-linux-fixtures.txt). The separate
+PR suppression guard, macOS and Windows qualification, and security scans
+remain in place. Linux exercises the portable tests available on that host.
+
+To run the same stages locally from a clean checkout with Rust 1.100.0,
+cached dependencies, and an existing pinned Python 3.13.9 fixture environment:
+
+```sh
+python3 -B ci/test-fast-feedback.py
+sh ci/check-fast-feedback.sh quick
+COMMONSAFE_FIXTURE_PYTHON=/path/to/venv/bin/python sh ci/check-fast-feedback.sh portable
+```
+
+## macOS release regression entry point
+
+The `rust-macos` job provisions the pinned Python 3.13.9 fixture environment
+from the same hash-locked requirements and runs `pip check` before calling
+the [release regression script](../ci/check-apple-release-regressions.sh).
+The script runs the same locked release suite with all Cargo targets and
+features selected for the macOS host. It sets all six independent reader
+variables and returns Cargo's exit status. Formatting, Clippy, SwiftLint,
+and provisioning still run in their existing workflow steps.
+
+To run that suite from the repository root with already cached Rust
+dependencies and an existing pinned fixture environment, use
+`CARGO_NET_OFFLINE=true sh ci/check-apple-release-regressions.sh /path/to/venv/bin/python`.
+
+## Windows Release qualification entry point
+
+The [Windows client workflow](../.github/workflows/windows.yml) calls
+the [qualification script](../ci/check-windows-qualification.ps1) in four
+existing steps. Each stage can also run on its own with PowerShell 7.
+
+| Existing workflow step | Script stage | Work preserved |
+| --- | --- | --- |
+| Configure x64 release | `-Stage Configure` | Visual Studio 2022 x64 generation in `build/windows` |
+| Build native executable | `-Stage Build` | Release build |
+| Verify fixture unlock and relock | `-Stage Test` | Release CTest with failure output |
+| Hash Windows CI artifacts | `-Stage Hash` | SHA-256 of the EXE and DLL, in that order, in the existing ASCII manifest |
+
+The locked dependency audit runs before configuration. The native launch
+and close smoke test runs after CTest and before hashing. The separate
+Windows Rust lint job retains its own result. To test orchestration without
+building or launching CommonSafe, run
+`pwsh -NoProfile -File ci/test-windows-qualification.ps1`.
+
+## Source timestamp diagnostics
+
+Browser import review keeps source timestamp errors private. For Firefox timestamp
+metadata, the parser distinguishes non-decimal input from integer conversion
+failure using an error type that carries no source text. The row review presents
+both as the existing source-time issue. Empty and zero values still count as
+unknown. The accepted values and imported metadata stay the same.
+
+Preserve useful typed causes internally when the cause cannot contain input data.
+Normalize at the caller-facing boundary where the existing contract calls for a
+stable category. Review deliberate error normalization against that contract
+before treating a lint finding as a defect.
 
 ## Assisted development acceptance
 
 Code from any worker, including an alternate coding model, is an untrusted proposal until an independent review and local gates pass. Use an isolated branch; do not give an experimental worker credentials, live data, publication or production access. For high-risk changes, require focused test-first negative cases, the full regression suite, an independent source review, and platform-specific checks. Apply the lint rules uniformly to all contributors. No worker may add unreviewed dependencies, broad suppressions, weakened tests or altered release gates to obtain a green result. The remaining safety-comment, SwiftLint, static analysis and fuzz/sanitizer work stays an explicit acceptance backlog.
 
 Use the [local candidate review workflow](local-candidate-review.md) for third-party assistant proposals and exact optional-audit comparisons.
+
+## Advisory unit line coverage
+
+The [Rust unit coverage advisory](../.github/workflows/rust-unit-coverage.yml) runs on manual dispatch. It reports aggregate covered and total instrumented lines for the `commonsafe-core` library unit harness in release mode with all features. The scope is tracked Rust source under `crates/commonsafe-core/src/` and `crates/commonsafe-core/tests/corpus/`, which the unit harness includes. The total can include test code. The summary also reports how many selected source files have a row in the LLVM export. An unreported file has unknown coverage and adds no lines to the denominator. A file reported with zero instrumented lines remains in the reported file count. Integration test binaries, examples, doctests, native clients and the independent Python fixture-reader environment are outside this metric. The required Rust quality workflow still runs the full regression suite.
+
+The script uses fresh build and run profile directories, selects the one library unit executable from Cargo metadata, and runs the tests through Cargo. The artifact must be a regular file inside the fresh native target's
+`release` tree. Artifact verification matches local directory entries and does
+not follow links within that tree. The summary compares LLVM filenames directly with
+the selected Git source paths and does not resolve paths from the report.
+An empty profile set, ambiguous artifact or LLVM diagnostic fails the advisory run. The job summary has no coverage threshold. Compare percentages only across like-for-like toolchains, scopes and test environments.
+
+Run locally with the pinned Rust 1.100.0 `llvm-tools` component and Python 3.13.9 available:
+
+```sh
+python3 ci/test-rust-unit-coverage.py
+bash ci/run-rust-unit-coverage.sh
+```
