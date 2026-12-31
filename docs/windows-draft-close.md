@@ -23,3 +23,10 @@ window, stores no field values, and changes no filesystem or save policy.
 A portable state test covers clean and dirty close, acknowledgement, refusal,
 cancellation, discard and lock. Native acceptance additionally needs a Windows
 Debug fixture build and explicit keyboard, timeout and window-close checks.
+
+The three close-choice control IDs are shared numeric resource identifiers in
+`windows/resource.h`, used by both C++ and the Windows resource script
+`client.rc`. Microsoft's [RC preprocessor documentation](https://learn.microsoft.com/en-us/windows/win32/menurc/preprocessor-directives)
+describes the shared preprocessor convention. RC does not interpret C++
+`constexpr` or enum declarations as resource symbol definitions. Keep a single
+definition per ID rather than duplicating the values across the two compilers.

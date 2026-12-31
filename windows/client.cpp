@@ -539,7 +539,7 @@ static bool DraftSavePending(const DialogState& state)
 static void ShowDraftCloseChoice(HWND dialog, const DialogState& state)
 {
     const bool show = state.draftClose.confirming();
-    const HWND focused = GetFocus();
+    const auto* const focused = GetFocus();
     const auto keepOpen = GetDlgItem(dialog, IDC_DRAFT_KEEP_OPEN);
     const auto discard = GetDlgItem(dialog, IDC_DRAFT_DISCARD_CLOSE);
     for (int id : {IDC_STATUS, IDCANCEL, IDC_ORG_OPEN, IDC_CUSTOM_OPEN, IDC_ATTACH_OPEN}) {
@@ -997,6 +997,21 @@ static void SaveDraft(HWND dialog, DialogState& state)
         SetDlgItemTextW(dialog, IDC_STATUS, L"Could not start the test save.");
     }
 }
+
+#ifdef COMMONSAFE_PERSISTENT_DRAFT
+static void FinishPersistentDraftSave(HWND dialog, DialogState& state, UnlockWork& work)
+{
+    const bool saved = state.vault->draftSession() && work.store == state.draftStore &&
+        work.draftLabel == state.draftLabel && work.committed.has_value();
+    if (saved) state.draftCommit = std::move(work.committed);
+    const bool wasConfirming = state.draftClose.confirming();
+    state.draftClose.saveFinished(saved);
+    if (wasConfirming) ShowDraftCloseChoice(dialog, state);
+    UpdateDraftControls(dialog, state);
+    SetDlgItemTextW(dialog, IDC_STATUS, saved ? L"Encrypted test snapshot saved."
+        : L"Test save was not acknowledged. Lock and reopen by name to check the saved snapshot.");
+}
+#endif
 
 using DraftUtf8 = FieldBuffer<char, fieldByteLimit>;
 
@@ -2073,15 +2088,7 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
             }
             if (work->draftAction == DraftAction::Save) {
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
-                const bool saved = state->vault->draftSession() && work->store == state->draftStore &&
-                    work->draftLabel == state->draftLabel && work->committed.has_value();
-                if (saved) state->draftCommit = std::move(work->committed);
-                const bool wasConfirming = state->draftClose.confirming();
-                state->draftClose.saveFinished(saved);
-                if (wasConfirming) ShowDraftCloseChoice(dialog, *state);
-                UpdateDraftControls(dialog, *state);
-                SetDlgItemTextW(dialog, IDC_STATUS, saved ? L"Encrypted test snapshot saved."
-                    : L"Test save was not acknowledged. Lock and reopen by name to check the saved snapshot.");
+                FinishPersistentDraftSave(dialog, *state, *work);
 #else
                 bool saved = false;
                 try {
