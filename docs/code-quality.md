@@ -55,6 +55,25 @@ To run that suite from the repository root with already cached Rust
 dependencies and an existing pinned fixture environment, use
 `CARGO_NET_OFFLINE=true sh ci/check-apple-release-regressions.sh /path/to/venv/bin/python`.
 
+## Windows Release qualification entry point
+
+The [Windows client workflow](../.github/workflows/windows.yml) calls
+the [qualification script](../ci/check-windows-qualification.ps1) in four
+existing steps. Each stage can also run on its own with PowerShell 7.
+
+| Existing workflow step | Script stage | Work preserved |
+| --- | --- | --- |
+| Configure x64 release | `-Stage Configure` | Visual Studio 2022 x64 generation in `build/windows` |
+| Build native executable | `-Stage Build` | Release build |
+| Verify fixture unlock and relock | `-Stage Test` | Release CTest with failure output |
+| Hash Windows CI artifacts | `-Stage Hash` | SHA-256 of the EXE and DLL, in that order, in the existing ASCII manifest |
+
+The locked dependency audit runs before configuration. The native launch
+and close smoke test runs after CTest and before hashing. The separate
+Windows Rust lint job retains its own result. To test orchestration without
+building or launching CommonSafe, run
+`pwsh -NoProfile -File ci/test-windows-qualification.ps1`.
+
 ## Source timestamp diagnostics
 
 Browser import review keeps source timestamp errors private. For Firefox timestamp
