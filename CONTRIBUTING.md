@@ -2,7 +2,7 @@
 
 This is a pre-release project. Contributions to CommonSafe's original source are offered under the same [Mozilla Public License 2.0](LICENSE). Submit only material that you have the right to contribute under that license; do not include employer-owned material, confidential information, actual vault data, credentials, or other people's private data. Existing third-party code retains its existing license and notices. Identify and document provenance and license terms for any proposed third-party addition.
 
-Use synthetic fixtures, preserve applicable notices, and follow the repository's [code quality policy](docs/code-quality.md). Report suspected security issues privately as described in [SECURITY.md](SECURITY.md).
+Use synthetic fixtures, preserve applicable notices, and follow the repository's [code quality policy](docs/code-quality.md). Native interface changes must follow the [cross-platform native UI style guide](docs/native-ui-style-guide.md). Report suspected security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## Record fictional fixture provenance
 
