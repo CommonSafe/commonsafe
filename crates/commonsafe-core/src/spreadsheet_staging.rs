@@ -19,6 +19,10 @@ pub(super) enum StagingError {
     Review,
     Preview(Failure),
     Destination,
+    #[cfg(test)]
+    WorkbookPreview(super::xlsx::WorkbookReviewCause),
+    #[cfg(test)]
+    WorkbookProjection(super::xlsx::WorkbookReviewCause),
 }
 
 pub(super) struct Authorized {

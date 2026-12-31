@@ -292,3 +292,19 @@ fn quoted_and_unquoted_fields_preserve_multibyte_boundaries_at_the_byte_limit(
     );
     Ok(())
 }
+
+pub(in crate::created_vault) trait FixtureResult<T> {
+    fn fixture(self, context: &'static str) -> std::io::Result<T>;
+}
+
+impl<T> FixtureResult<T> for Option<T> {
+    fn fixture(self, context: &'static str) -> std::io::Result<T> {
+        self.ok_or_else(|| std::io::Error::other(context))
+    }
+}
+
+impl<T, E: std::fmt::Debug> FixtureResult<T> for Result<T, E> {
+    fn fixture(self, context: &'static str) -> std::io::Result<T> {
+        self.map_err(|error| std::io::Error::other(format!("{context}: {error:?}")))
+    }
+}

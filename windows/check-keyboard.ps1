@@ -27,8 +27,8 @@ function Find-Control($parent, $property, $value) {
     $condition = [Windows.Automation.PropertyCondition]::new($property, $value)
     $parent.FindFirst($scope, $condition)
 }
-function ByName($parent, $name) { Find-Control $parent ([Windows.Automation.AutomationElement]::NameProperty) $name }
-function ById($parent, $id) { Find-Control $parent ([Windows.Automation.AutomationElement]::AutomationIdProperty) ([string]$id) }
+function ByName($parent, $name) { Find-Control -parent $parent -Property ([Windows.Automation.AutomationElement]::NameProperty) -Value $name }
+function ById($parent, $id) { Find-Control -parent $parent -Property ([Windows.Automation.AutomationElement]::AutomationIdProperty) -Value ([string]$id) }
 function Await-State($check, $message) {
     $until = [datetime]::UtcNow.AddSeconds(10)
     do {
@@ -56,7 +56,7 @@ try {
     [void](Await-State { ByName $main 'Open' } 'Open dialog missing')
     Send-Key $file
     Send-Key '{ENTER}'
-    $dialog = Await-State { ByName $main 'Unlock vault' } 'Unlock dialog missing'
+    [void](Await-State { ByName $main 'Unlock vault' } 'Unlock dialog missing')
     Send-Key 'commonsafe-test'
     Send-Key '{ENTER}'
     [void](Await-State { ByName $main 'Vault unlocked' } 'Unlock failed')

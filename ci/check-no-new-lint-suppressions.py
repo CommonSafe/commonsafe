@@ -4,13 +4,13 @@ This guard complements, not replaces, complete lint and independent diff review.
 It compares directive multiplicities within each path (not individual item scopes);
 moves or changes within an existing attribute still need independent review.
 """
-from collections import Counter
-from pathlib import PurePosixPath
 import argparse
 import re
 import subprocess
 import sys
 import tomllib
+from collections import Counter
+from pathlib import PurePosixPath
 
 RUST_ATTRIBUTE = re.compile(
     r"#\s*!?\s*\[\s*(?:allow|expect|cfg_attr)\s*\(.*?\)\s*\]",
@@ -112,7 +112,8 @@ def compare(base, head):
     if entries[-1:] != [""] or len(entries[:-1]) % 2:
         raise ValueError("Unexpected changed-path record")
     failures = []
-    for status, path in zip(entries[::2], entries[1::2]):
+    records = entries[:-1]
+    for status, path in zip(records[::2], records[1::2], strict=True):
         # Vendor provenance and changes are handled in a separate review.
         if PurePosixPath(path).parts[0] == "vendor":
             continue

@@ -40,10 +40,9 @@ impl Policy {
             if required & SYMBOL_CLASS == 0
                 || symbols.is_empty()
                 || symbols.len() > SYMBOLS.len()
-                || symbols
-                    .iter()
-                    .enumerate()
-                    .any(|(index, byte)| !SYMBOLS.contains(byte) || symbols[..index].contains(byte))
+                || symbols.iter().enumerate().any(|(index, byte)| {
+                    !SYMBOLS.contains(byte) || symbols.iter().take(index).any(|prior| prior == byte)
+                })
             {
                 return None;
             }
@@ -89,20 +88,21 @@ impl Policy {
     ) -> Option<Zeroizing<[u8; 128]>> {
         let mut output = Zeroizing::new([0; 128]);
         let mut random = Zeroizing::new([0; 128]);
+        let random = random.get_mut(..self.length)?;
         for _ in 0..MAX_CANDIDATES {
-            let mut position = 0;
+            let mut position = 0usize;
             let mut seen = 0;
             for _ in 0..MAX_DRAW_BLOCKS {
                 if cancelled() {
                     return None;
                 }
-                fill(&mut random[..self.length])?;
-                for &byte in &random[..self.length] {
+                fill(random)?;
+                for &byte in random.iter() {
                     if let Some(index) = unbiased_index(byte, self.alphabet.len()) {
-                        let (character, class) = self.alphabet[index];
-                        output[position] = character;
+                        let &(character, class) = self.alphabet.get(index)?;
+                        *output.get_mut(position)? = character;
                         seen |= class;
-                        position += 1;
+                        position = position.checked_add(1)?;
                         if position == self.length {
                             break;
                         }
@@ -128,7 +128,9 @@ impl Policy {
 
 fn unbiased_index(byte: u8, alphabet_len: usize) -> Option<usize> {
     let count = usize::from(byte);
-    (count < 256 - 256 % alphabet_len).then(|| count % alphabet_len)
+    let remainder = 256usize.checked_rem(alphabet_len)?;
+    let limit = 256usize.checked_sub(remainder)?;
+    (count < limit).then_some(count)?.checked_rem(alphabet_len)
 }
 
 /// Generate and apply only to a selected editable synthetic entry's in-memory draft.
@@ -180,7 +182,7 @@ pub unsafe extern "C" fn commonsafe_synthetic_password_policy_apply(
         vault.write_key()?;
         vault.live_entry(entry)?;
         let bytes = policy.generate(|dst| getrandom::fill(dst).ok(), cancelled)?;
-        let password = std::str::from_utf8(&bytes[..length]).ok()?;
+        let password = std::str::from_utf8(bytes.get(..length)?).ok()?;
         if cancelled() {
             return None;
         }
@@ -386,7 +388,7 @@ mod tests {
         struct Cleanup(std::path::PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
+                crate::report_fixture_cleanup(std::fs::remove_dir_all(&self.0), module_path!());
             }
         }
 

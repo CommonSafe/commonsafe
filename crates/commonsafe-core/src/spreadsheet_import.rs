@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 #[cfg(test)]
 #[path = "spreadsheet_import_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[path = "spreadsheet_staging.rs"]
 mod staging;

@@ -2,9 +2,10 @@ use super::{details, edit, generate, reveal, save, visit_entries};
 use commonsafe_core::{commonsafe_can_edit, commonsafe_lock, commonsafe_open, EntryField};
 
 #[path = "fixtures.rs"]
-#[allow(dead_code)] // The unit and ABI harnesses share fixture declarations.
 mod fixtures;
 use fixtures::*;
+
+const GROUP_PATH: &str = "Compatibility / Équipe / 深い";
 
 fn open(bytes: &[u8], master: &str) -> (i32, u64) {
     let mut handle = 99;
@@ -93,7 +94,7 @@ fn arbitrary_kdbx4_inputs_browse_and_stay_read_only() {
 }
 
 #[test]
-fn unsupported_and_damaged_inputs_create_no_session() {
+fn unsupported_and_damaged_inputs_create_no_session() -> std::io::Result<()> {
     assert_eq!(open(LEGACY, MASTER), (1, 0), "authentic KDBX 3.1");
     assert_eq!(
         open(DUPLICATE_UUID, MASTER),
@@ -108,17 +109,27 @@ fn unsupported_and_damaged_inputs_create_no_session() {
 
     for &(name, bytes) in MATRIX {
         assert_eq!(open(bytes, "different synthetic key"), (1, 0), "{name}");
-        for length in [0, 11, 12, bytes.len() / 2, bytes.len() - 1] {
-            assert_eq!(
-                open(&bytes[..length], MASTER),
-                (1, 0),
-                "{name} truncated to {length}"
-            );
+        let last = bytes
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| std::io::Error::other("Synthetic corpus fixture is empty"))?;
+        for length in [0, 11, 12, bytes.len() / 2, last] {
+            let prefix = bytes
+                .get(..length)
+                .ok_or_else(|| std::io::Error::other("Synthetic corpus fixture is too short"))?;
+            assert_eq!(open(prefix, MASTER), (1, 0), "{name} truncated to {length}");
         }
         let mut damaged = bytes.to_vec();
-        damaged[bytes.len() / 2] ^= 1;
+        let midpoint = damaged.get_mut(bytes.len() / 2).ok_or_else(|| {
+            std::io::Error::other("Synthetic corpus fixture midpoint unavailable")
+        })?;
+        *midpoint ^= 1;
         assert_eq!(open(&damaged, MASTER), (1, 0), "{name} damaged payload");
-        damaged[0] ^= 1;
+        let first = damaged.first_mut().ok_or_else(|| {
+            std::io::Error::other("Synthetic corpus fixture first byte unavailable")
+        })?;
+        *first ^= 1;
         assert_eq!(open(&damaged, MASTER), (1, 0), "{name} incorrect signature");
     }
+    Ok(())
 }

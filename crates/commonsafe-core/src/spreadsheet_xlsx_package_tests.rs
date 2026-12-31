@@ -1,4 +1,5 @@
 use super::super::super::staging::{Authorized, Decision, Route, StagingError};
+use super::super::super::tests::FixtureResult;
 use super::*;
 use crate::{
     atomic_save::created_store::CreatedStore, created_vault::CreatedVault, with_session_result,
@@ -128,17 +129,22 @@ struct Cleanup(PathBuf);
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        crate::report_fixture_cleanup(fs::remove_dir_all(&self.0), module_path!());
     }
 }
 
 #[test]
-fn xlsx_packages_stage_only_selected_text_and_preserve_encrypted_original() {
-    let workbook = Workbook::read(fixture!("selected-deflated")).unwrap();
-    let family = workbook.select(1, "Synthetic Family").unwrap();
-    let other = workbook.select(2, "Synthetic Other").unwrap();
+fn xlsx_packages_stage_only_selected_text_and_preserve_encrypted_original() -> std::io::Result<()> {
+    let workbook =
+        Workbook::read(fixture!("selected-deflated")).fixture("Open workbook fixture")?;
+    let family = workbook
+        .select(1, "Synthetic Family")
+        .fixture("Select Family sheet")?;
+    let other = workbook
+        .select(2, "Synthetic Other")
+        .fixture("Select Other sheet")?;
     let columns = super::super::super::tests::mapping();
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+    let mut editor = CreatedVault::new(PASSWORD).fixture("Create XLSX staging fixture")?;
     let _cleanup = Cleanup(editor.workspace.path().to_owned());
     let groups = with_session_result(editor.session(), |vault| {
         let mut root = vault.db.root_mut();
@@ -150,10 +156,14 @@ fn xlsx_packages_stage_only_selected_text_and_preserve_encrypted_original() {
             group.id()
         }))
     })
-    .unwrap();
-    editor.save().unwrap();
-    let auth = Authorized::bind(&editor).unwrap();
-    let base = editor.verified_latest().unwrap();
+    .fixture("Read XLSX fixture groups")?;
+    editor
+        .save()
+        .fixture("Save original workbook destination")?;
+    let auth = Authorized::bind(&editor).fixture("Authorize XLSX destination")?;
+    let base = editor
+        .verified_latest()
+        .fixture("Read original XLSX destination")?;
     let choose = |group, literal, separate| Decision::Add {
         route: Route {
             vault: editor.workspace.id(),
@@ -183,7 +193,7 @@ fn xlsx_packages_stage_only_selected_text_and_preserve_encrypted_original() {
     selected[0] = choose(groups[0], false, true);
     let exact = family
         .stage_text_rows(&columns, &selected, &auth, &editor)
-        .unwrap();
+        .fixture("Stage exact Family rows")?;
     let mut literal = [Decision::Skip; 4];
     literal[0] = choose(groups[2], false, false);
     assert_eq!(
@@ -195,18 +205,25 @@ fn xlsx_packages_stage_only_selected_text_and_preserve_encrypted_original() {
     literal[0] = choose(groups[2], true, false);
     let reviewed = other
         .stage_text_rows(&columns, &literal, &auth, &editor)
-        .unwrap();
+        .fixture("Stage reviewed Other rows")?;
     for (kind, stage, expected) in [
         ("family", exact, &["Fixture Mail", "Fixture Bank"][..]),
         ("other", reviewed, &["Fixture Router"][..]),
     ] {
-        let scratch = CreatedStore::new().unwrap();
+        let scratch = CreatedStore::new().fixture("Create XLSX readback workspace")?;
         let _candidate_cleanup = Cleanup(scratch.path().to_owned());
-        let published = scratch.publish(None, &stage.bytes, |_| {}).unwrap();
-        let path = scratch.path().join(published.name.to_str().unwrap());
-        let encrypted = fs::read(path).unwrap();
+        let published = scratch
+            .publish(None, &stage.bytes, |_| {})
+            .fixture("Publish disposable XLSX candidate")?;
+        let path = scratch.path().join(
+            published
+                .name
+                .to_str()
+                .fixture("Decode staged generation name")?,
+        );
+        let encrypted = fs::read(path).fixture("Read staged XLSX bytes")?;
         assert!(encrypted == stage.bytes);
-        let candidate = Vault::open(&encrypted, PASSWORD).unwrap();
+        let candidate = Vault::open(&encrypted, PASSWORD).fixture("Open staged XLSX candidate")?;
         assert_eq!(stage.vault, editor.workspace.id());
         assert!(candidate.write_key().is_none());
         assert_eq!(candidate.db.iter_all_entries().count(), expected.len() + 1);
@@ -216,12 +233,17 @@ fn xlsx_packages_stage_only_selected_text_and_preserve_encrypted_original() {
         assert!(!candidate
             .entries()
             .any(|(_, title)| title == "Fixture Formula Review"));
-        let original_path = editor
-            .workspace
-            .path()
-            .join(editor.latest.as_ref().unwrap().name.to_str().unwrap());
-        assert!(fs::read(original_path).unwrap() == base.bytes);
-        independent(kind, &base.bytes, &encrypted);
+        let original_path = editor.workspace.path().join(
+            editor
+                .latest
+                .as_ref()
+                .fixture("Read committed XLSX generation")?
+                .name
+                .to_str()
+                .fixture("Decode committed XLSX name")?,
+        );
+        assert!(fs::read(original_path).fixture("Read original XLSX bytes")? == base.bytes);
+        independent(kind, &base.bytes, &encrypted)?;
     }
     let other_id = GroupId::from_uuid(uuid::Uuid::new_v4());
     selected[0] = choose(other_id, false, true);
@@ -231,15 +253,16 @@ fn xlsx_packages_stage_only_selected_text_and_preserve_encrypted_original() {
             .err(),
         Some(StagingError::Destination)
     );
+    Ok(())
 }
 
-fn independent(kind: &str, original: &[u8], candidate: &[u8]) {
+fn independent(kind: &str, original: &[u8], candidate: &[u8]) -> std::io::Result<()> {
     use std::{
         io::Write,
         process::{Command, Stdio},
     };
     let Some(python) = std::env::var_os("COMMONSAFE_XLSX_FIXTURE_PYTHON") else {
-        return;
+        return Ok(());
     };
     let check = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/spreadsheet-import/xlsx-packages/check_staging.py");
@@ -248,14 +271,20 @@ fn independent(kind: &str, original: &[u8], candidate: &[u8]) {
         .arg(kind)
         .stdin(Stdio::piped())
         .spawn()
-        .unwrap();
-    let mut pipe = process.stdin.take().unwrap();
+        .fixture("Launch workbook fixture reader")?;
+    let mut pipe = process.stdin.take().fixture("Get workbook reader input")?;
     for bytes in [original, candidate] {
-        pipe.write_all(&(bytes.len() as u32).to_le_bytes()).unwrap();
-        pipe.write_all(bytes).unwrap();
+        let length = u32::try_from(bytes.len()).fixture("XLSX fixture frame exceeds u32")?;
+        pipe.write_all(&length.to_le_bytes())
+            .fixture("Write XLSX frame length")?;
+        pipe.write_all(bytes).fixture("Write XLSX frame bytes")?;
     }
     drop(pipe);
-    assert!(process.wait().unwrap().success());
+    assert!(process
+        .wait()
+        .fixture("Wait for XLSX fixture reader")?
+        .success());
+    Ok(())
 }
 
 #[deny(clippy::arithmetic_side_effects)]
@@ -347,10 +376,14 @@ fn xlsx_projection_limits_rectangular_slots_even_for_empty_ignored_cells() -> Re
 }
 
 #[test]
-fn oversized_xlsx_destination_review_creates_no_recovery_candidate() {
+fn oversized_xlsx_destination_review_creates_no_recovery_candidate() -> std::io::Result<()> {
     use super::super::super::browser::BrowserCsv;
     let mut workbook = repeated_text_sheet(MAX_INPUT / MAX_FIELD + 2, MAX_FIELD);
-    let sheet = &mut workbook.sheets[0].1;
+    let sheet = &mut workbook
+        .sheets
+        .first_mut()
+        .fixture("Missing oversized fixture sheet")?
+        .1;
     for (index, name) in ["Title", "Address", "User"].into_iter().enumerate() {
         let column = index + 2;
         sheet
@@ -362,11 +395,18 @@ fn oversized_xlsx_destination_review_creates_no_recovery_candidate() {
                 .insert((row, column), Cell::Inline(Text::new("fixture".to_owned())));
         }
     }
-    let mut editor = CreatedVault::new(PASSWORD).unwrap();
+    let mut editor =
+        CreatedVault::new(PASSWORD).fixture("Create oversized workbook fixture destination")?;
     let _cleanup = Cleanup(editor.workspace.path().to_owned());
-    let group = with_session_result(editor.session(), |live| Some(live.db.root().id())).unwrap();
-    editor.save().unwrap();
-    let base = editor.workspace.load().unwrap();
+    let group = with_session_result(editor.session(), |live| Some(live.db.root().id()))
+        .fixture("Locate oversized workbook destination group")?;
+    editor
+        .save()
+        .fixture("Save oversized workbook destination")?;
+    let base = editor
+        .workspace
+        .load()
+        .fixture("Read oversized workbook fixture head")?;
     let review = BrowserCsv::bind_workbook(
         &editor,
         group,
@@ -384,6 +424,13 @@ fn oversized_xlsx_destination_review_creates_no_recovery_candidate() {
         ],
     );
     assert!(matches!(review, Err(XlsxError::Limit)));
-    assert!(editor.workspace.load().unwrap() == base);
+    assert!(
+        editor
+            .workspace
+            .load()
+            .fixture("Verify oversized workbook fixture head")?
+            == base
+    );
     assert!(editor.workspace.recovery_slot_empty(&base));
+    Ok(())
 }

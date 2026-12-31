@@ -30,9 +30,20 @@ pub(crate) enum Event {
     Tick,
 }
 
+#[cfg(all(debug_assertions, target_os = "macos", feature = "synthetic-editor"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MetadataDecodeCause {
+    Io,
+    Syntax,
+    Data,
+    Eof,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Failure {
     Corrupted,
+    #[cfg(all(debug_assertions, target_os = "macos", feature = "synthetic-editor"))]
+    MetadataDecode(MetadataDecodeCause),
     BindingMismatch,
     Offline,
     Incomplete,
@@ -262,6 +273,8 @@ impl From<Failure> for ReadState {
     fn from(error: Failure) -> Self {
         match error {
             Failure::Corrupted => Self::Observed(State::Corrupted),
+            #[cfg(all(debug_assertions, target_os = "macos", feature = "synthetic-editor"))]
+            Failure::MetadataDecode(_) => Self::Observed(State::Corrupted),
             Failure::BindingMismatch => Self::Observed(State::BindingMismatch),
             Failure::Offline => Self::Observed(State::Offline),
             Failure::Incomplete => Self::Observed(State::Incomplete),
@@ -286,21 +299,21 @@ mod tests {
         file: [3; 16],
     };
 
-    fn local() -> Coordinator {
+    fn local() -> io::Result<Coordinator> {
         let pending = Pending::new(
             SELECTION.binding,
             [4; 16],
-            Snapshot::new([5; 16], None, b"opaque fixture base".to_vec()).unwrap(),
-            Snapshot::new([6; 16], Some([5; 16]), b"opaque fixture candidate".to_vec()).unwrap(),
-        )
-        .unwrap();
-        Coordinator::new(pending, vec![]).unwrap()
+            Snapshot::new([5; 16], None, b"opaque fixture base".to_vec())?,
+            Snapshot::new([6; 16], Some([5; 16]), b"opaque fixture candidate".to_vec())?,
+        )?;
+        Coordinator::new(pending, vec![])
     }
 
     struct Fake {
         metadata: Metadata,
         bytes: Vec<u8>,
         reads: (usize, usize),
+        counter_overflow: bool,
         failure: Option<Failure>,
         cancel_after_media: bool,
     }
@@ -316,6 +329,7 @@ mod tests {
                 },
                 bytes: bytes.to_vec(),
                 reads: (0, 0),
+                counter_overflow: false,
                 failure: None,
                 cancel_after_media: false,
             }
@@ -327,7 +341,7 @@ mod tests {
             local: &mut Coordinator,
             now: u64,
             peer: Option<&Snapshot>,
-        ) -> ReadState {
+        ) -> io::Result<ReadState> {
             self.probe_event(life, local, Event::Reconnect, now, peer)
         }
 
@@ -338,8 +352,8 @@ mod tests {
             event: Event,
             now: u64,
             peer: Option<&Snapshot>,
-        ) -> ReadState {
-            life.poll(
+        ) -> io::Result<ReadState> {
+            let state = life.poll(
                 local,
                 Poll {
                     selection: SELECTION,
@@ -350,20 +364,38 @@ mod tests {
                 },
                 self,
                 |_| Ok(()),
-            )
-            .unwrap()
+            );
+            self.check_counters()?;
+            state
+        }
+
+        fn check_counters(&self) -> io::Result<()> {
+            if self.counter_overflow {
+                return Err(io::Error::other(
+                    "Synthetic transport read counters overflowed",
+                ));
+            }
+            Ok(())
         }
     }
 
     impl ReadOnlyTransport for Fake {
         fn metadata(&mut self, selection: Selection) -> Result<Metadata, Failure> {
             assert_eq!(selection, SELECTION);
-            self.reads.0 += 1;
+            let Some(reads) = self.reads.0.checked_add(1) else {
+                self.counter_overflow = true;
+                return Err(Failure::Incomplete);
+            };
+            self.reads.0 = reads;
             self.failure.map_or(Ok(self.metadata), Err)
         }
         fn media(&mut self, selection: Selection) -> Result<Vec<u8>, Failure> {
             assert_eq!(selection, SELECTION);
-            self.reads.1 += 1;
+            let Some(reads) = self.reads.1.checked_add(1) else {
+                self.counter_overflow = true;
+                return Err(Failure::Incomplete);
+            };
+            self.reads.1 = reads;
             Ok(self.bytes.clone())
         }
         fn cancelled(&self) -> bool {
@@ -372,20 +404,20 @@ mod tests {
     }
 
     #[test]
-    fn explicit_open_and_resume_probe_blocked_reads_without_rebinding() {
+    fn explicit_open_and_resume_probe_blocked_reads_without_rebinding() -> io::Result<()> {
         let mut life = Lifecycle::new(SELECTION);
-        let mut local = local();
+        let mut local = local()?;
         let expected = local.pending.clone();
         let mut response = Fake::new(2, &expected.base.bytes);
 
         // An initial open verifies the exact selected file; a premature tick does no I/O.
         assert_eq!(
-            response.probe_event(&mut life, &mut local, Event::Open, 0, None),
+            response.probe_event(&mut life, &mut local, Event::Open, 0, None)?,
             ReadState::Observed(State::Pending)
         );
         assert_eq!(response.reads, (2, 1));
         assert_eq!(
-            response.probe_event(&mut life, &mut local, Event::Tick, 1, None),
+            response.probe_event(&mut life, &mut local, Event::Tick, 1, None)?,
             ReadState::Deferred
         );
         assert_eq!(response.reads, (2, 1));
@@ -393,116 +425,118 @@ mod tests {
         // A resume can detect expired access immediately, even before the next tick.
         response.failure = Some(Failure::Denied);
         assert_eq!(
-            response.probe_event(&mut life, &mut local, Event::Resume, 2, None),
+            response.probe_event(&mut life, &mut local, Event::Resume, 2, None)?,
             ReadState::Observed(State::Denied)
         );
         assert_eq!(response.reads, (3, 1));
         response.failure = None;
         assert_eq!(
-            response.probe_event(&mut life, &mut local, Event::Tick, 100, None),
+            response.probe_event(&mut life, &mut local, Event::Tick, 100, None)?,
             ReadState::Deferred
         );
         assert_eq!(response.reads, (3, 1));
 
         // Explicit resume probes access again and re-verifies media, not stale metadata.
         assert_eq!(
-            response.probe_event(&mut life, &mut local, Event::Resume, 101, None),
+            response.probe_event(&mut life, &mut local, Event::Resume, 101, None)?,
             ReadState::Observed(State::Pending)
         );
         assert_eq!(response.reads, (5, 2));
         assert_eq!(local.pending, expected);
         assert!(local.peers.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn corrupt_and_wrong_binding_transport_failures_do_not_publish() {
+    fn corrupt_and_wrong_binding_transport_failures_do_not_publish() -> io::Result<()> {
         for (failure, expected_state) in [
             (Failure::Corrupted, State::Corrupted),
             (Failure::BindingMismatch, State::BindingMismatch),
         ] {
             let mut life = Lifecycle::new(SELECTION);
-            let mut local = local();
+            let mut local = local()?;
             let expected = local.pending.clone();
             let mut response = Fake::new(2, &expected.base.bytes);
             response.failure = Some(failure);
-            let state = life
-                .poll(
-                    &mut local,
-                    Poll {
-                        selection: SELECTION,
-                        exact_file_scope: true,
-                        event: Event::Open,
-                        now: 0,
-                        known_peer: None,
-                    },
-                    &mut response,
-                    |_| panic!("failed transport must not persist anything"),
-                )
-                .unwrap();
+            let state = life.poll(
+                &mut local,
+                Poll {
+                    selection: SELECTION,
+                    exact_file_scope: true,
+                    event: Event::Open,
+                    now: 0,
+                    known_peer: None,
+                },
+                &mut response,
+                |_| panic!("failed transport must not persist anything"),
+            )?;
+            response.check_counters()?;
             assert_eq!(state, ReadState::Observed(expected_state));
             assert_eq!(response.reads, (1, 0));
             assert_eq!(local.pending, expected);
             assert!(local.peers.is_empty());
         }
+        Ok(())
     }
 
     #[test]
-    fn unchanged_metadata_requires_prior_byte_verification_for_current_selection() {
+    fn unchanged_metadata_requires_prior_byte_verification_for_current_selection() -> io::Result<()>
+    {
         let mut life = Lifecycle::new(SELECTION);
-        let mut local = local();
+        let mut local = local()?;
         let mut response = Fake::new(2, &local.pending.base.bytes);
         assert_eq!(
-            response.probe(&mut life, &mut local, 0, None),
+            response.probe(&mut life, &mut local, 0, None)?,
             ReadState::Observed(State::Pending)
         );
         assert_eq!(response.reads, (2, 1));
         assert_eq!(
-            response.probe(&mut life, &mut local, 1, None),
+            response.probe(&mut life, &mut local, 1, None)?,
             ReadState::Unchanged
         );
         assert_eq!(response.reads, (3, 1));
         response.metadata.version = 1;
         assert_eq!(
-            response.probe(&mut life, &mut local, 2, None),
+            response.probe(&mut life, &mut local, 2, None)?,
             ReadState::Observed(State::Incomplete)
         );
         assert_eq!(response.reads, (4, 1));
         let mut restart = Lifecycle::new(SELECTION);
         response.metadata.version = 2;
         assert_eq!(
-            response.probe(&mut restart, &mut local, 0, None),
+            response.probe(&mut restart, &mut local, 0, None)?,
             ReadState::Observed(State::Pending)
         );
         assert_eq!(response.reads, (6, 2));
         restart.lock();
         assert_eq!(
-            response.probe(&mut restart, &mut local, 1, None),
+            response.probe(&mut restart, &mut local, 1, None)?,
             ReadState::Observed(State::Stale)
         );
         assert_eq!(response.reads, (6, 2));
+        Ok(())
     }
 
     #[test]
-    fn changed_response_needs_checked_bytes_lineage_and_retention() {
+    fn changed_response_needs_checked_bytes_lineage_and_retention() -> io::Result<()> {
         let mut life = Lifecycle::new(SELECTION);
-        let mut local = local();
+        let mut local = local()?;
         let initial = local.pending.clone();
         let peer = Snapshot::new(
             [7; 16],
             Some([5; 16]),
             b"independently verified fixture sibling".to_vec(),
-        )
-        .unwrap();
+        )?;
         let mut response = Fake::new(2, &peer.bytes);
         assert_eq!(
-            response.probe(&mut life, &mut local, 0, None),
+            response.probe(&mut life, &mut local, 0, None)?,
             ReadState::Observed(State::UnknownLineage)
         );
         assert!(local.peers.is_empty());
         let mut cancelled = Fake::new(2, &peer.bytes);
         cancelled.cancel_after_media = true;
         assert_eq!(
-            cancelled.probe(&mut life, &mut local, 1, Some(&peer)),
+            cancelled.probe(&mut life, &mut local, 1, Some(&peer))?,
             ReadState::Observed(State::Stale)
         );
         assert_eq!(cancelled.reads, (1, 1));
@@ -520,49 +554,50 @@ mod tests {
             &mut response,
             |_| Err(io::Error::other("fixture retention interrupted")),
         );
+        response.check_counters()?;
         assert!(denied.is_err() && local.peers.is_empty());
         assert_eq!(
-            response.probe(&mut life, &mut local, 3, Some(&peer)),
+            response.probe(&mut life, &mut local, 3, Some(&peer))?,
             ReadState::Observed(State::Conflict)
         );
         assert_eq!(local.pending, initial);
         assert_eq!(local.peers, [peer]);
+        Ok(())
     }
 
     #[test]
-    fn throttle_backoff_is_bounded_and_offline_cache_has_no_rebind() {
+    fn throttle_backoff_is_bounded_and_offline_cache_has_no_rebind() -> io::Result<()> {
         let mut life = Lifecycle::new(SELECTION);
-        let mut local = local();
+        let mut local = local()?;
         let mut response = Fake::new(1, &local.pending.base.bytes);
         response.failure = Some(Failure::Throttled);
         for (now, delay) in [(0, 5), (5, 10), (15, 20), (35, 40), (75, 60), (135, 60)] {
             assert_eq!(
-                response.probe(&mut life, &mut local, now, None),
+                response.probe(&mut life, &mut local, now, None)?,
                 ReadState::Throttled
             );
             let calls = response.reads;
             assert_eq!(
-                response.probe(&mut life, &mut local, now + delay - 1, None),
+                response.probe(&mut life, &mut local, now + delay - 1, None)?,
                 ReadState::Deferred
             );
             assert_eq!(response.reads, calls);
         }
         let mut other = SELECTION;
         other.binding.account[0] ^= 1;
-        let result = life
-            .poll(
-                &mut local,
-                Poll {
-                    selection: other,
-                    exact_file_scope: true,
-                    event: Event::Reconnect,
-                    now: 200,
-                    known_peer: None,
-                },
-                &mut response,
-                |_| Ok(()),
-            )
-            .unwrap();
+        let result = life.poll(
+            &mut local,
+            Poll {
+                selection: other,
+                exact_file_scope: true,
+                event: Event::Reconnect,
+                now: 200,
+                known_peer: None,
+            },
+            &mut response,
+            |_| Ok(()),
+        )?;
+        response.check_counters()?;
         assert_eq!(result, ReadState::Observed(State::BindingMismatch));
         assert_eq!(response.reads, (6, 0));
         for failure in [
@@ -575,11 +610,12 @@ mod tests {
             let mut restarted = Lifecycle::new(SELECTION);
             response.failure = Some(failure);
             assert_eq!(
-                response.probe(&mut restarted, &mut local, 0, None),
+                response.probe(&mut restarted, &mut local, 0, None)?,
                 failure.into()
             );
             assert_eq!(local.pending.base.bytes, b"opaque fixture base");
             assert_eq!(local.pending.candidate.bytes, b"opaque fixture candidate");
         }
+        Ok(())
     }
 }
