@@ -22,6 +22,20 @@ For newly created disposable test vaults, generate a fresh fictional credential 
 
 The Apple application targets require complete Swift strict-concurrency checking and treat compiler warnings as errors. These flags apply to ordinary and experimental app builds; UI test targets require separate qualification. SwiftLint 0.61.0 is currently being hardened in stages. Run `./ci/check-swift-style.sh` to require the currently clean rules listed in the script, including exact notification observer detachment and the test file-length gate. Also run the complete unfiltered audit using `cd apple && swiftlint lint --strict App Tests`. The macOS Rust quality CI job also enforces this targeted gate using the official SwiftLint 0.61.0 portable archive verified against a pinned SHA-256 digest. The full audit is not yet clean, and the targeted gate is not a substitute for it. Keep remaining warnings visible and eliminate them through focused refactors; don't rebaseline or disable broad rules.
 
+## macOS release regression entry point
+
+The `rust-macos` job provisions the pinned Python 3.13.9 fixture environment
+from the same hash-locked requirements and runs `pip check` before calling
+the [release regression script](../ci/check-apple-release-regressions.sh).
+The script runs the same locked release suite with all Cargo targets and
+features selected for the macOS host. It sets all six independent reader
+variables and returns Cargo's exit status. Formatting, Clippy, SwiftLint,
+and provisioning still run in their existing workflow steps.
+
+To run that suite from the repository root with already cached Rust
+dependencies and an existing pinned fixture environment, use
+`CARGO_NET_OFFLINE=true sh ci/check-apple-release-regressions.sh /path/to/venv/bin/python`.
+
 ## Source timestamp diagnostics
 
 Browser import review keeps source timestamp errors private. For Firefox timestamp
