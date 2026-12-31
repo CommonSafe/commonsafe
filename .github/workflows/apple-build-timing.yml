@@ -1,0 +1,21 @@
+name: Ordinary Apple build timing
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apple-build-timing:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare Rust targets and locked dependencies
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup target add --toolchain 1.100.0 aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios
+          rustup run 1.100.0 cargo fetch --locked
+      - name: Time ordinary macOS and iOS Release builds
+        run: bash ci/time-apple-builds.sh
