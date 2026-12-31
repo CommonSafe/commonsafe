@@ -3,17 +3,20 @@
 import json
 import sys
 
+DEPENDENCY_PREPARATION = "dependency preparation"
+TEST_EXECUTION = "test execution"
+
 PHASES = {
-    "Prepare pinned Rust": "dependency preparation",
-    "Prepare pinned Rust toolchain": "dependency preparation",
-    "Prepare pinned Rust lint tools": "dependency preparation",
-    "Prepare pinned Rust formatting and lint tools": "dependency preparation",
-    "Prepare pinned iOS device and simulator targets": "dependency preparation",
-    "Prepare locked dependencies and synthetic readers": "dependency preparation",
-    "Test the fast-feedback entry point": "test execution",
-    "Test lint suppression guard": "test execution",
-    "Test local Clippy audit comparison helper": "test execution",
-    "Verify fixture unlock and relock": "test execution",
+    "Prepare pinned Rust": DEPENDENCY_PREPARATION,
+    "Prepare pinned Rust toolchain": DEPENDENCY_PREPARATION,
+    "Prepare pinned Rust lint tools": DEPENDENCY_PREPARATION,
+    "Prepare pinned Rust formatting and lint tools": DEPENDENCY_PREPARATION,
+    "Prepare pinned iOS device and simulator targets": DEPENDENCY_PREPARATION,
+    "Prepare locked dependencies and synthetic readers": DEPENDENCY_PREPARATION,
+    "Test the fast-feedback entry point": TEST_EXECUTION,
+    "Test lint suppression guard": TEST_EXECUTION,
+    "Test local Clippy audit comparison helper": TEST_EXECUTION,
+    "Verify fixture unlock and relock": TEST_EXECUTION,
     "Run release Rust regressions with independent fixture readers": "unknown (combined step)",
     "Run strict Linux lint and release regressions": "unknown (combined step)",
 }
