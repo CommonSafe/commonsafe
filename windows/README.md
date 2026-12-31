@@ -65,7 +65,7 @@ The suite creates uniquely named synthetic fixture directories directly under Lo
 
 ## App-owned synthetic test saves
 
-To test persistence through the actual chooser, use a separate build with both Debug options explicitly enabled. The persistent build uses a name-selected, app-owned synthetic LocalAppData directory. It keeps earlier encrypted snapshots. A vault can be edited during its original creation session. Once locked or restarted, enter the same name to reopen the acknowledged app-owned synthetic snapshot for editing when eligible. Ineligible snapshots and ordinary imports remain read-only. Earlier snapshots are retained. Deliberate close prompts for an explicit choice if applied edits are unsaved; see the [close design and acceptance scope](../docs/windows-draft-close.md).
+To test persistence through the actual chooser, use a separate build with both Debug options explicitly enabled. The persistent build uses a name-selected, app-owned synthetic LocalAppData directory. It keeps earlier encrypted snapshots. A vault can be edited during its original creation session. Once locked or restarted, enter the same name to reopen the acknowledged app-owned synthetic snapshot for editing when eligible. Reopen by name refuses snapshots that fail its eligibility checks. Ordinary imports use the separate read-only path. Earlier snapshots are retained. Deliberate close prompts for an explicit choice if applied edits are unsaved; see the [close design and acceptance scope](../docs/windows-draft-close.md).
 
 ```powershell
 $env:CARGO_NET_OFFLINE = 'true'

@@ -48,7 +48,7 @@ final class CreatedVaultMobileSmoke: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         let label = "Notes only \(UUID().uuidString.prefix(8))"
-        let password = "Sandbox-only 42!"
+        let password = UUID().uuidString
         let original = "Fictional first note\nSecond line"
         let revised = "Fictional revised note\nAnother line"
 
@@ -96,7 +96,7 @@ final class CreatedVaultMobileSmoke: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         let label = "Dirty notes \(UUID().uuidString.prefix(8))"
-        let password = "Sandbox-only 42!"
+        let password = UUID().uuidString
         let notes = "Fictional pending note"
 
         app.launch()

@@ -70,7 +70,7 @@ The new focused `testOrdinaryNotesSurviveTwoRestarts` XCTest ran on
 fresh iPhone 17 Pro and iPad Pro 11-inch (M5) simulators with iOS 26.5.
 Both passed. The fictional multiline note survived a save and process
 restart, a second edit survived another save and restart, and the other
-entry remained untouched. No production application code or protection
+entry displayed no note. No production application code or protection
 changed. This closes the previously noted native simulator notes coverage
 gap, not physical-device or interrupted-save recovery qualification.
 The test and documentation change is based on application revision
