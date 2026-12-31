@@ -42,6 +42,13 @@ configurations were outside this inventory. Test use alone does not
 establish build exclusion. No generation or payload inspection was needed
 for this inventory.
 
+Membership was rechecked on protected main at
+`0957bb87a35f43f99ef75cbfea589eaf561a9c8a` on 2026-12-31. The same 88
+tracked paths remain in scope. Seven support-file blobs changed (three Rust
+harness files and four Python checkers); the other 81 blobs are unchanged.
+This is a filename and Git-object metadata comparison, not new payload
+inspection or fresh attestation of exact authoring recipes.
+
 To compare membership against the recorded revision, use Git's filename
 manifest. The result should have 88 distinct paths. Count only direct
 children for the two rows with a single asterisk.

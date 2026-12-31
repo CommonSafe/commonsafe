@@ -2,8 +2,6 @@ pub const MASTER: &str = "commonsafe-corpus";
 pub const EDITED: &str = " updated 🔑 ";
 pub const TARGET: u128 = 11;
 pub const TITLE: &str = "Café & 雪";
-pub const GROUP_PATH: &str = "Compatibility / Équipe / 深い";
-pub const ATTACHMENT: &[u8] = &[0, 255, 10, 128, 0, 65, 13];
 
 macro_rules! fixture {
     ($name:literal) => {

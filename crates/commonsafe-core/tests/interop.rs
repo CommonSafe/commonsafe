@@ -6,30 +6,41 @@ use commonsafe_core::{
 use keepass::{db::fields, Database, DatabaseKey};
 use std::{ffi::c_void, ptr, slice, str};
 const MASTER: &str = "commonsafe-test";
-fn read(bytes: &[u8]) -> Database {
-    Database::parse(bytes, DatabaseKey::new().with_password(MASTER)).unwrap()
+fn read(bytes: &[u8]) -> std::io::Result<Database> {
+    Database::parse(bytes, DatabaseKey::new().with_password(MASTER))
+        .map_err(|error| std::io::Error::other(format!("read fictional fixture: {error:?}")))
 }
 
 #[test]
-fn one_edit_preserves_database() {
-    let mut expected = read(FIXTURE);
-    let mut vault = Vault::open(FIXTURE, MASTER).unwrap();
-    let (id, title) = vault.entries().next().unwrap();
+fn one_edit_preserves_database() -> std::io::Result<()> {
+    let mut expected = read(FIXTURE)?;
+    let mut vault = Vault::open(FIXTURE, MASTER)
+        .map_err(|error| std::io::Error::other(format!("open fixture: {error:?}")))?;
+    let (id, title) = vault
+        .entries()
+        .next()
+        .ok_or_else(|| std::io::Error::other("fictional fixture has no entries"))?;
     assert_eq!(title, "Interop");
     expected
         .entry_mut(id)
-        .unwrap()
+        .ok_or_else(|| std::io::Error::other("expected fixture entry is absent"))?
         .set_protected(fields::PASSWORD, "synthetic-after");
-    vault.change_password(id, "synthetic-after").unwrap();
-    let output = vault.serialize(MASTER).unwrap();
-    assert!(read(&output) == expected, "database contents changed");
-    let mut reopened = Vault::open(&output, MASTER).unwrap();
+    vault
+        .change_password(id, "synthetic-after")
+        .map_err(|error| std::io::Error::other(format!("edit fixture: {error:?}")))?;
+    let output = vault
+        .serialize(MASTER)
+        .map_err(|error| std::io::Error::other(format!("serialize fixture: {error:?}")))?;
+    assert!(read(&output)? == expected, "database contents changed");
+    let mut reopened = Vault::open(&output, MASTER)
+        .map_err(|error| std::io::Error::other(format!("reopen fixture: {error:?}")))?;
     assert_eq!(reopened.change_password(id, "again"), Err(Error::ReadOnly));
     assert_eq!(reopened.serialize(MASTER), Err(Error::ReadOnly));
+    Ok(())
 }
 
 #[test]
-fn abi_rejects_wrong_keys_and_damage() {
+fn abi_rejects_wrong_keys_and_damage() -> std::io::Result<()> {
     let open = |bytes: &[u8], key: &str| {
         let mut handle = 99;
         // SAFETY: Both safe input slices remain live for their exact lengths, and handle is
@@ -45,12 +56,22 @@ fn abi_rejects_wrong_keys_and_damage() {
         };
         (status, handle)
     };
-    for len in [0, 11, 12, FIXTURE.len() / 2, FIXTURE.len() - 1] {
-        assert_eq!(open(&FIXTURE[..len], MASTER), (1, 0), "length {len}");
+    let last = FIXTURE
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| std::io::Error::other("Synthetic interop fixture is empty"))?;
+    for len in [0, 11, 12, FIXTURE.len() / 2, last] {
+        let prefix = FIXTURE
+            .get(..len)
+            .ok_or_else(|| std::io::Error::other("Synthetic interop fixture is too short"))?;
+        assert_eq!(open(prefix, MASTER), (1, 0), "length {len}");
     }
     let mut damaged = FIXTURE.to_vec();
     let midpoint = damaged.len() / 2;
-    damaged[midpoint] ^= 1;
+    let byte = damaged
+        .get_mut(midpoint)
+        .ok_or_else(|| std::io::Error::other("Synthetic interop fixture midpoint unavailable"))?;
+    *byte ^= 1;
     assert_eq!(open(&damaged, MASTER), (1, 0));
     assert_eq!(open(FIXTURE, "wrong"), (1, 0));
     let (status, first) = open(FIXTURE, MASTER);
@@ -61,6 +82,7 @@ fn abi_rejects_wrong_keys_and_damage() {
     assert_eq!(status, 0);
     assert_ne!(first, second);
     commonsafe_lock(second);
+    Ok(())
 }
 
 #[test]
@@ -167,6 +189,11 @@ fn visit(session: u64, query: &[u8]) -> (i32, Rows) {
 
 type EntryRows = Vec<([u8; 16], String, String)>;
 
+struct EntryCapture {
+    rows: EntryRows,
+    valid_utf8: bool,
+}
+
 extern "C" fn collect_entry(
     context: *mut c_void,
     id16: *const u8,
@@ -175,25 +202,27 @@ extern "C" fn collect_entry(
     title: *const u8,
     title_len: usize,
 ) {
-    // SAFETY: The caller supplies an exclusive live EntryRows context plus a 16-byte initialized
-    // UUID and path/title spans valid for the synchronous visitor; all data is copied.
-    unsafe {
-        let rows = &mut *context.cast::<EntryRows>();
-        rows.push((
-            id16.cast::<[u8; 16]>().read(),
-            str::from_utf8(slice::from_raw_parts(path, path_len))
-                .unwrap()
-                .into(),
-            str::from_utf8(slice::from_raw_parts(title, title_len))
-                .unwrap()
-                .into(),
-        ));
-    }
+    // SAFETY: The caller supplies an exclusive live EntryCapture context for this synchronous visitor.
+    let capture = unsafe { &mut *context.cast::<EntryCapture>() };
+    // SAFETY: The fixture visitor supplies the initialized 16-byte UUID for this call.
+    let id = unsafe { id16.cast::<[u8; 16]>().read() };
+    // SAFETY: The borrowed path span is initialized and remains live until the visitor returns.
+    let path = unsafe { slice::from_raw_parts(path, path_len) };
+    // SAFETY: The borrowed title span is initialized and remains live until the visitor returns.
+    let title = unsafe { slice::from_raw_parts(title, title_len) };
+    let (Ok(path), Ok(title)) = (str::from_utf8(path), str::from_utf8(title)) else {
+        capture.valid_utf8 = false;
+        return;
+    };
+    capture.rows.push((id, path.into(), title.into()));
 }
 
 fn visit_entries(session: u64, query: &[u8]) -> (i32, EntryRows) {
-    let mut rows = EntryRows::new();
-    // SAFETY: The query spans a live immutable string, or is null at zero length; rows is a
+    let mut capture = EntryCapture {
+        rows: EntryRows::new(),
+        valid_utf8: true,
+    };
+    // SAFETY: The query spans a live immutable string, or is null at zero length; capture is a
     // separate exclusive live callback context.
     let status = unsafe {
         commonsafe_visit_entries(
@@ -204,11 +233,15 @@ fn visit_entries(session: u64, query: &[u8]) -> (i32, EntryRows) {
                 query.as_ptr()
             },
             query.len(),
-            (&mut rows as *mut EntryRows).cast(),
+            (&mut capture as *mut EntryCapture).cast(),
             Some(collect_entry),
         )
     };
-    (status, rows)
+    assert!(
+        capture.valid_utf8,
+        "Synthetic entry visitor returned invalid UTF-8"
+    );
+    (status, capture.rows)
 }
 
 fn details(session: u64, id: &[u8; 16]) -> (i32, Rows) {
@@ -226,36 +259,47 @@ fn details(session: u64, id: &[u8; 16]) -> (i32, Rows) {
     (status, rows)
 }
 
+struct PasswordCapture {
+    results: Vec<String>,
+    valid_utf8: bool,
+}
+
 extern "C" fn collect_password(context: *mut c_void, password: *const u8, len: usize) {
-    // SAFETY: The caller passes its exclusive live vector context and exactly len initialized
-    // password bytes during the synchronous callback; test copies the synthetic value.
-    unsafe {
-        let results = &mut *context.cast::<Vec<String>>();
-        results.push(
-            str::from_utf8(slice::from_raw_parts(password, len))
-                .unwrap()
-                .into(),
-        );
+    // SAFETY: The caller passes an exclusive live PasswordCapture context.
+    let capture = unsafe { &mut *context.cast::<PasswordCapture>() };
+    // SAFETY: The callback borrows exactly len initialized bytes and copies the synthetic value.
+    let bytes = unsafe { slice::from_raw_parts(password, len) };
+    if let Ok(value) = str::from_utf8(bytes) {
+        capture.results.push(value.into());
+    } else {
+        capture.valid_utf8 = false;
     }
 }
 
 fn reveal(session: u64, id: &[u8; 16]) -> (i32, Vec<String>) {
-    let mut results = Vec::new();
-    // SAFETY: The UUID and exclusive results context stay live through reveal; the visitor copies
+    let mut capture = PasswordCapture {
+        results: Vec::new(),
+        valid_utf8: true,
+    };
+    // SAFETY: The UUID and exclusive capture context stay live through reveal; the visitor copies
     // the borrowed data synchronously.
     let status = unsafe {
         commonsafe_reveal(
             session,
             id.as_ptr(),
-            (&mut results as *mut Vec<String>).cast(),
+            (&mut capture as *mut PasswordCapture).cast(),
             Some(collect_password),
         )
     };
-    (status, results)
+    assert!(
+        capture.valid_utf8,
+        "Synthetic reveal visitor returned invalid UTF-8"
+    );
+    (status, capture.results)
 }
 
 #[test]
-fn abi_visits_group_paths_and_matches_only_current_titles() {
+fn abi_visits_group_paths_and_matches_only_current_titles() -> std::io::Result<()> {
     let mut db = Database::new();
     let mut root = db.root_mut();
     root.name = "Vault".into();
@@ -281,7 +325,7 @@ fn abi_visits_group_paths_and_matches_only_current_titles() {
     entry.add_attachment("attachment-only", keepass::db::Value::unprotected(vec![42]));
     let mut bytes = Vec::new();
     db.save(&mut bytes, DatabaseKey::new().with_password(MASTER))
-        .unwrap();
+        .map_err(|error| std::io::Error::other(format!("save fictional hierarchy: {error:?}")))?;
 
     let session = open_for_visit(&bytes);
     let nested = ("Vault / Private / Café".into(), "Équipe account".into());
@@ -318,17 +362,21 @@ fn abi_visits_group_paths_and_matches_only_current_titles() {
     assert_eq!(visit(session, &[0xff]), (1, vec![]));
     assert_eq!(visit_entries(session, &[0xff]), (1, vec![]));
     commonsafe_lock(session);
+    Ok(())
 }
 
 #[test]
-fn duplicate_titles_resolve_current_fields_by_stored_uuid() {
+fn duplicate_titles_resolve_current_fields_by_stored_uuid() -> std::io::Result<()> {
     let session = open_for_visit(DUPLICATES_FIXTURE);
     let (status, rows) = visit_entries(session, b"sHaReD");
     assert_eq!(status, 0);
     assert_eq!(rows.len(), 2);
-    assert_ne!(rows[0].0, rows[1].0);
+    let [first, second] = rows.as_slice() else {
+        return Err(std::io::Error::other("expected exactly two fixture rows"));
+    };
+    assert_ne!(first.0, second.0);
 
-    let db = read(DUPLICATES_FIXTURE);
+    let db = read(DUPLICATES_FIXTURE)?;
     for (username, url, password) in [
         ("first-user", "https://first.example", "synthetic-first"),
         ("second-user", "https://second.example", "synthetic-second"),
@@ -336,11 +384,11 @@ fn duplicate_titles_resolve_current_fields_by_stored_uuid() {
         let stored = db
             .iter_all_entries()
             .find(|e| e.get_username() == Some(username))
-            .unwrap();
+            .ok_or_else(|| std::io::Error::other("fixture entry not found"))?;
         let (id, path, title) = rows
             .iter()
             .find(|row| row.0 == *stored.id().uuid().as_bytes())
-            .unwrap();
+            .ok_or_else(|| std::io::Error::other("fixture row not found"))?;
         assert_eq!(path, "Synthetic / Duplicates");
         assert_eq!(title, "Shared login");
         assert_eq!(
@@ -355,24 +403,29 @@ fn duplicate_titles_resolve_current_fields_by_stored_uuid() {
     let reopened = open_for_visit(DUPLICATES_FIXTURE);
     assert_ne!(session, reopened);
     assert_eq!(visit_entries(session, b""), (1, vec![]));
-    assert_eq!(details(session, &rows[0].0), (1, vec![]));
-    assert_eq!(reveal(session, &rows[0].0), (1, vec![]));
+    assert_eq!(details(session, &first.0), (1, vec![]));
+    assert_eq!(reveal(session, &first.0), (1, vec![]));
     commonsafe_lock(reopened);
+    Ok(())
 }
 
 #[test]
-fn interop_lookups_exclude_history_and_handle_absent_fields() {
+fn interop_lookups_exclude_history_and_handle_absent_fields() -> std::io::Result<()> {
     let session = open_for_visit(FIXTURE);
     let (status, rows) = visit_entries(session, b"");
     assert_eq!(status, 0);
     assert_eq!(rows.len(), 1);
-    let id = &rows[0].0;
+    let id = &rows
+        .first()
+        .ok_or_else(|| std::io::Error::other("fixture row is missing"))?
+        .0;
     assert_eq!(
         details(session, id),
         (0, vec![(String::new(), String::new())])
     );
     assert_eq!(reveal(session, id), (0, vec!["synthetic-before".into()]));
     commonsafe_lock(session);
+    Ok(())
 }
 
 #[test]
@@ -391,61 +444,91 @@ fn abi_never_visits_stale_handles() {
 struct PausedReveal {
     entered: std::sync::mpsc::Sender<()>,
     resume: std::sync::mpsc::Receiver<()>,
+    channel_failed: std::cell::Cell<bool>,
 }
 
 extern "C" fn pause_reveal(context: *mut c_void, _: *const u8, _: usize) {
     // SAFETY: The worker creates a live PausedReveal context whose lifetime encloses the
-    // synchronous callback; it reads only its channel handles.
+    // synchronous callback; only its channels and thread-local failure flag are accessed.
     let paused = unsafe { &*context.cast::<PausedReveal>() };
-    if paused.entered.send(()).is_ok() {
-        let _ = paused.resume.recv();
+    if paused.entered.send(()).is_err() || paused.resume.recv().is_err() {
+        paused.channel_failed.set(true);
     }
 }
 
 #[test]
-fn abi_lock_of_another_session_does_not_wait_for_reveal() {
+fn abi_lock_of_another_session_does_not_wait_for_reveal() -> std::io::Result<()> {
     use std::{sync::mpsc, thread, time::Duration};
 
     let first = open_for_visit(FIXTURE);
     let second = open_for_visit(FIXTURE);
-    let id = visit_entries(first, b"").1[0].0;
-    let (entered, ready) = mpsc::channel();
-    let (resume, paused) = mpsc::channel();
-    let active_reveal = thread::spawn(move || {
-        let mut context = PausedReveal {
-            entered,
-            resume: paused,
-        };
-        // SAFETY: The worker owns the initialized UUID and live stack context through the
-        // synchronous reveal; a separate test coordinator only uses the channels.
-        unsafe {
-            commonsafe_reveal(
-                first,
-                id.as_ptr(),
-                (&mut context as *mut PausedReveal).cast(),
-                Some(pause_reveal),
-            )
-        }
-    });
-    let timeout = Duration::from_secs(3);
-    ready.recv_timeout(timeout).unwrap();
+    let outcome = (|| -> std::io::Result<()> {
+        let id = visit_entries(first, b"")
+            .1
+            .first()
+            .map(|entry| entry.0)
+            .ok_or_else(|| std::io::Error::other("Find synthetic reveal fixture entry"))?;
+        let (entered, ready) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        thread::scope(|scope| -> std::io::Result<()> {
+            let resume = resume;
+            let active_reveal = scope.spawn(move || {
+                let mut context = PausedReveal {
+                    entered,
+                    resume: paused,
+                    channel_failed: std::cell::Cell::new(false),
+                };
+                // SAFETY: The worker owns the initialized UUID and live stack context through the
+                // synchronous reveal; a separate test coordinator only uses the channels.
+                let status = unsafe {
+                    commonsafe_reveal(
+                        first,
+                        id.as_ptr(),
+                        (&mut context as *mut PausedReveal).cast(),
+                        Some(pause_reveal),
+                    )
+                };
+                if context.channel_failed.get() {
+                    return Err(std::io::Error::other(
+                        "Synthetic reveal callback channel failed",
+                    ));
+                }
+                Ok(status)
+            });
+            let timeout = Duration::from_secs(3);
+            ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
 
-    let (locked, finished) = mpsc::channel();
-    let lock = thread::spawn(move || {
+            let (locked, finished) = mpsc::channel();
+            let lock = scope.spawn(move || {
+                commonsafe_lock(second);
+                locked.send(())
+            });
+            let lock_finished = finished.recv_timeout(timeout);
+            resume.send(()).map_err(std::io::Error::other)?;
+            let reveal_status = match active_reveal.join() {
+                Ok(status) => status?,
+                Err(_) => return Err(std::io::Error::other("Synthetic reveal worker panicked")),
+            };
+            assert_eq!(reveal_status, 0);
+            match lock.join() {
+                Ok(result) => result.map_err(std::io::Error::other)?,
+                Err(_) => return Err(std::io::Error::other("Synthetic lock worker panicked")),
+            }
+            commonsafe_lock(first);
+
+            assert!(
+                lock_finished.is_ok(),
+                "another session's reveal delayed lock"
+            );
+            assert_eq!(reveal(second, &id), (1, vec![]));
+            Ok(())
+        })
+    })();
+    if outcome.is_err() {
+        commonsafe_lock(first);
         commonsafe_lock(second);
-        locked.send(()).unwrap();
-    });
-    let lock_finished = finished.recv_timeout(timeout);
-    resume.send(()).unwrap();
-    assert_eq!(active_reveal.join().unwrap(), 0);
-    lock.join().unwrap();
-    commonsafe_lock(first);
-
-    assert!(
-        lock_finished.is_ok(),
-        "another session's reveal delayed lock"
-    );
-    assert_eq!(reveal(second, &id), (1, vec![]));
+    }
+    outcome
 }
 
 fn edit(session: u64, id: &[u8; 16], field: EntryField, value: &[u8]) -> i32 {
@@ -493,13 +576,13 @@ fn generate(session: u64, length: usize) -> (i32, Vec<Vec<u8>>) {
 }
 
 #[test]
-fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() {
+fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() -> std::io::Result<()> {
     let session = open_for_visit(DUPLICATES_FIXTURE);
-    let original_db = read(DUPLICATES_FIXTURE);
+    let original_db = read(DUPLICATES_FIXTURE)?;
     let original = original_db
         .iter_all_entries()
         .find(|entry| entry.get_username() == Some("second-user"))
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("selected fictional fixture entry missing"))?;
     let id = original.id();
     let uuid = id.uuid();
     assert_eq!(commonsafe_can_edit(session), 1);
@@ -522,20 +605,33 @@ fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() {
     );
     let (status, output) = save(session);
     assert_eq!((status, output.len()), (0, 1));
-    let bytes = &output[0];
+    let bytes = output
+        .first()
+        .ok_or_else(|| std::io::Error::other("fixture save returned no snapshot"))?;
 
-    let saved_db = read(bytes);
-    let entry = saved_db.entry(id).unwrap();
+    let saved_db = read(bytes)?;
+    let entry = saved_db
+        .entry(id)
+        .ok_or_else(|| std::io::Error::other("saved fixture entry missing"))?;
     assert_eq!(entry.get_title(), Some(edits[0].1));
     assert_eq!(entry.get_username(), Some(edits[1].1));
     assert_eq!(entry.get_url().unwrap_or_default(), "");
     assert_eq!(entry.get_password(), Some(edits[3].1));
-    assert!(entry.fields[fields::PASSWORD].is_protected());
+    assert!(entry
+        .fields
+        .get(fields::PASSWORD)
+        .ok_or_else(|| std::io::Error::other("saved fixture field missing"))?
+        .is_protected());
     let untouched = original_db
         .iter_all_entries()
         .find(|entry| entry.id() != id)
-        .unwrap();
-    assert!(*saved_db.entry(untouched.id()).unwrap() == *untouched);
+        .ok_or_else(|| std::io::Error::other("unselected fictional fixture entry missing"))?;
+    assert!(
+        *saved_db
+            .entry(untouched.id())
+            .ok_or_else(|| std::io::Error::other("unselected saved fixture entry missing"))?
+            == *untouched
+    );
     let mut invalid = 99;
     assert_eq!(
         // SAFETY: The ciphertext Vec and wrong synthetic password literal are live readable
@@ -574,12 +670,17 @@ fn abi_edits_only_selected_uuid_and_saves_an_encrypted_snapshot() {
         (0, vec!["synthetic-second".into()])
     );
     commonsafe_lock(fresh);
+    Ok(())
 }
 
 #[test]
-fn abi_rejects_invalid_edits_without_mutating_the_entry() {
+fn abi_rejects_invalid_edits_without_mutating_the_entry() -> std::io::Result<()> {
     let session = open_for_visit(FIXTURE);
-    let id = visit_entries(session, b"").1[0].0;
+    let id = visit_entries(session, b"")
+        .1
+        .first()
+        .ok_or_else(|| std::io::Error::other("fictional fixture row missing"))?
+        .0;
     for (field, value) in [
         (EntryField::Title, &b" \t"[..]),
         (EntryField::Username, b"bad\0value"),
@@ -612,69 +713,106 @@ fn abi_rejects_invalid_edits_without_mutating_the_entry() {
     assert_eq!(commonsafe_save(session, ptr::null_mut(), None), 1);
     let (status, bytes) = save(session);
     assert_eq!((status, bytes.len()), (0, 1));
-    assert!(read(&bytes[0]) == read(FIXTURE));
+    let snapshot = bytes
+        .first()
+        .ok_or_else(|| std::io::Error::other("fictional fixture snapshot missing"))?;
+    assert!(read(snapshot)? == read(FIXTURE)?);
     commonsafe_lock(session);
+    Ok(())
 }
 
 #[test]
-fn abi_does_not_authorize_reencoded_fixtures_or_modified_metadata() {
-    let mut db = read(FIXTURE);
+fn abi_does_not_authorize_reencoded_fixtures_or_modified_metadata() -> std::io::Result<()> {
+    let mut db = read(FIXTURE)?;
     for modified in [false, true] {
         if modified {
             db.meta
                 .custom_data
                 .get_mut("org.example.unknown")
-                .unwrap()
+                .ok_or_else(|| std::io::Error::other("fictional fixture metadata missing"))?
                 .value = Some(keepass::db::CustomDataValue::String(
                 "different opaque metadata".into(),
             ));
         }
         let mut bytes = Vec::new();
         db.save(&mut bytes, DatabaseKey::new().with_password(MASTER))
-            .unwrap();
+            .map_err(|error| std::io::Error::other(format!("save fictional fixture: {error:?}")))?;
         assert_ne!(bytes, FIXTURE);
         let session = open_for_visit(&bytes);
         assert_eq!(commonsafe_can_edit(session), 0);
-        let id = visit_entries(session, b"").1[0].0;
+        let id = visit_entries(session, b"")
+            .1
+            .first()
+            .ok_or_else(|| std::io::Error::other("fictional fixture row missing"))?
+            .0;
         assert_eq!(edit(session, &id, EntryField::Password, b"new"), 1);
         assert_eq!(save(session), (1, vec![]));
         assert_eq!(generate(session, 24), (1, vec![]));
         commonsafe_lock(session);
     }
+    Ok(())
 }
 
 #[test]
-fn abi_generates_without_editing_and_checks_lengths_and_session() {
+fn abi_generates_without_editing_and_checks_lengths_and_session() -> std::io::Result<()> {
     let session = open_for_visit(FIXTURE);
-    let id = visit_entries(session, b"").1[0].0;
-    for length in [0, 15, 129, usize::MAX] {
-        assert_eq!(generate(session, length), (1, vec![]));
-    }
-    assert_eq!(
-        commonsafe_generate_password(session, 24, ptr::null_mut(), None),
-        1
-    );
-    for length in [16, 24, 128] {
-        let (status, passwords) = generate(session, length);
-        assert_eq!((status, passwords.len()), (0, 1));
-        assert_eq!(passwords[0].len(), length);
-        assert!(passwords[0]
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte)));
-    }
-    let generated = generate(session, 24).1.pop().unwrap();
-    assert_ne!(generated, generate(session, 24).1[0]);
-    assert_eq!(reveal(session, &id), (0, vec!["synthetic-before".into()]));
-    assert_eq!(edit(session, &id, EntryField::Password, &generated), 0);
-    let bytes = save(session).1.pop().unwrap();
-    let reopened = open_for_visit(&bytes);
-    assert_eq!(
-        reveal(reopened, &id),
-        (0, vec![String::from_utf8(generated).unwrap()])
-    );
-    commonsafe_lock(reopened);
+    let result = (|| -> std::io::Result<()> {
+        let id = visit_entries(session, b"")
+            .1
+            .first()
+            .ok_or_else(|| std::io::Error::other("Read synthetic fixture entry"))?
+            .0;
+        for length in [0, 15, 129, usize::MAX] {
+            assert_eq!(generate(session, length), (1, vec![]));
+        }
+        assert_eq!(
+            commonsafe_generate_password(session, 24, ptr::null_mut(), None),
+            1
+        );
+        for length in [16, 24, 128] {
+            let (status, passwords) = generate(session, length);
+            assert_eq!((status, passwords.len()), (0, 1));
+            assert_eq!(passwords.first().map(Vec::len), Some(length));
+            assert!(passwords.first().is_some_and(|password| password
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte))));
+        }
+        let generated = generate(session, 24)
+            .1
+            .pop()
+            .ok_or_else(|| std::io::Error::other("Read synthetic generated fixture"))?;
+        let comparison = generate(session, 24).1;
+        assert_ne!(
+            &generated,
+            comparison
+                .first()
+                .ok_or_else(|| std::io::Error::other("Read synthetic comparison fixture"))?
+        );
+        assert_eq!(reveal(session, &id), (0, vec!["synthetic-before".into()]));
+        assert_eq!(edit(session, &id, EntryField::Password, &generated), 0);
+        let bytes = save(session)
+            .1
+            .pop()
+            .ok_or_else(|| std::io::Error::other("Read synthetic saved fixture"))?;
+        let reopened = open_for_visit(&bytes);
+        let readback = (|| -> std::io::Result<()> {
+            assert_eq!(
+                reveal(reopened, &id),
+                (
+                    0,
+                    vec![String::from_utf8(generated)
+                        .map_err(|error| std::io::Error::other(error.utf8_error()))?]
+                )
+            );
+            Ok(())
+        })();
+        commonsafe_lock(reopened);
+        readback
+    })();
     commonsafe_lock(session);
+    result?;
     assert_eq!(generate(session, 24), (1, vec![]));
+    Ok(())
 }
 
 #[path = "corpus/abi.rs"]

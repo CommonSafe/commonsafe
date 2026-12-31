@@ -31,7 +31,7 @@ impl CreatedVault {
         }
         let latest = self.latest.as_ref()?;
         let (record, offset) = self.workspace.read_recovery(latest).ok()?;
-        let mut draft = open_authored(&record.bytes[offset..], password, || false)?;
+        let mut draft = open_authored(record.bytes.get(offset..)?, password, || false)?;
         draft.save_key = None;
         draft.app_owned_revision = None;
         // Authenticate first, then recheck the selected workspace and head.

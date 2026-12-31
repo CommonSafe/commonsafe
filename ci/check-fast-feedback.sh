@@ -1,0 +1,58 @@
+#!/bin/sh
+# Separate quick checks from the full host-selected Rust regression suite.
+set -eu
+
+if [ "$#" -ne 1 ] || { [ "$1" != quick ] && [ "$1" != portable ]; }; then
+    printf 'Usage: %s {quick|portable}\n' "$0" >&2
+    exit 2
+fi
+
+stage=$1
+cd "$(dirname "$0")/.."
+status=$(git status --porcelain)
+if [ -n "$status" ]; then
+    printf 'Use a clean checkout so the checks cover the reported commit.\n' >&2
+    exit 2
+fi
+head=$(git rev-parse HEAD)
+export CARGO_NET_OFFLINE=true PYTHONDONTWRITEBYTECODE=1
+unset PYTHONPATH
+
+run_check() {
+    label=$1
+    shift
+    printf 'Running: %s\n' "$label"
+    if "$@"; then
+        printf 'Passed: %s\n' "$label"
+    else
+        result=$?
+        printf 'Failed: %s (exit %s)\n' "$label" "$result" >&2
+        exit "$result"
+    fi
+}
+
+printf '%s checks on %s at %s\n' "$stage" "$(uname -sm)" "$head"
+if [ "$stage" = quick ]; then
+    run_check 'Rust formatting' rustup run 1.100.0 cargo fmt --all -- --check
+    run_check 'Contributor link checker tests' python3 -B ci/test-contributor-doc-links.py
+    run_check 'Release evidence reporter tests' python3 -B ci/test-release-evidence-matrix.py
+    run_check 'Contributor links' python3 -B ci/check-contributor-doc-links.py
+    run_check 'Rust lint inheritance' rustup run 1.100.0 python3 -B ci/check-rust-lint-inheritance.py
+    printf 'Quick checks passed.\n'
+    exit 0
+fi
+
+fixture_python=${COMMONSAFE_FIXTURE_PYTHON:-}
+if [ ! -x "$fixture_python" ] || [ "$("$fixture_python" --version)" != 'Python 3.13.9' ]; then
+    printf 'Set COMMONSAFE_FIXTURE_PYTHON to the existing pinned Python 3.13.9 fixture environment.\n' >&2
+    exit 2
+fi
+run_check 'Fixture dependencies' "$fixture_python" -m pip check
+for reader in AUTH_MIGRATION BROWSER MERGE IMPORT XLSX ROTATION; do
+    export "COMMONSAFE_${reader}_FIXTURE_PYTHON=$fixture_python"
+done
+
+run_check 'Strict Rust lint' rustup run 1.100.0 cargo clippy --offline --locked --all-targets --all-features -- -D warnings
+run_check 'Production unsafe lint' rustup run 1.100.0 cargo clippy --offline --locked --all-features --lib --bins -- -D clippy::multiple_unsafe_ops_per_block -D warnings
+run_check 'Release Rust regressions' rustup run 1.100.0 cargo test --offline --release --locked --all-targets --all-features
+printf 'Portable checks passed on this host.\n'

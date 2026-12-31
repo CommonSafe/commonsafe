@@ -21,8 +21,13 @@ impl CreatedStore {
                 path: self.workspace.path.clone(),
                 dir: self.workspace.dir.try_clone()?,
             };
-            let name = CString::new(format!("import-fixture-{}", Uuid::new_v4()))
-                .map_err(|_| invalid())?;
+            let name =
+                CString::new(format!("import-fixture-{}", Uuid::new_v4())).map_err(|error| {
+                    crate::redacted_io_error::invalid_encoding_data(
+                        "created-vault workspace or commit did not verify",
+                        error.into(),
+                    )
+                })?;
             let mut version = None;
             self.workspace.write_record(
                 expected,

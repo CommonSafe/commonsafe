@@ -1,0 +1,36 @@
+name: Linux fast feedback
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  portable-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+          printf '%s\n' "$(dirname "$(rustup which --toolchain 1.100.0 cargo-clippy)")" >> "$GITHUB_PATH"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+      - name: Test the fast-feedback entry point
+        run: python3 -B ci/test-fast-feedback.py
+      - name: Run quick checks
+        run: sh ci/check-fast-feedback.sh quick
+      - name: Prepare locked dependencies and synthetic readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup run 1.100.0 cargo fetch --locked
+          fixture_env="$(mktemp -d "$RUNNER_TEMP/commonsafe-fixture-python.XXXXXX")"
+          python3 -m venv "$fixture_env"
+          "$fixture_env/bin/python" -m pip --disable-pip-version-check install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --timeout 30 --retries 2 -r ci/requirements-linux-fixtures.txt
+          printf 'COMMONSAFE_FIXTURE_PYTHON=%s\n' "$fixture_env/bin/python" >> "$GITHUB_ENV"
+      - name: Run strict Linux lint and release regressions
+        run: sh ci/check-fast-feedback.sh portable

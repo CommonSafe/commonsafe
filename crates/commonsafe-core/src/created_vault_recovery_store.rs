@@ -30,7 +30,13 @@ impl CreatedStore {
                 return Err(invalid());
             }
             let encoded = self.encode_commit(base)?;
-            let mut record = Vec::with_capacity(MARKER.len() + encoded.len() + 32 + bytes.len());
+            let capacity = MARKER
+                .len()
+                .checked_add(encoded.len())
+                .and_then(|length| length.checked_add(32))
+                .and_then(|length| length.checked_add(bytes.len()))
+                .ok_or_else(invalid)?;
+            let mut record = Vec::with_capacity(capacity);
             record.extend_from_slice(MARKER);
             record.extend_from_slice(&encoded);
             record.extend_from_slice(&Sha256::digest(bytes));
@@ -112,7 +118,11 @@ impl CreatedStore {
         if bytes.is_empty() || Sha256::digest(bytes).as_slice() != digest {
             return Err(invalid());
         }
-        let offset = record.bytes.len() - bytes.len();
+        let offset = record
+            .bytes
+            .len()
+            .checked_sub(bytes.len())
+            .ok_or_else(invalid)?;
         Ok((record, offset))
     }
 
@@ -161,11 +171,10 @@ impl CreatedStore {
         self.locked(|| {
             let (draft, offset) = self.read_recovery_record(head, false)?;
             let encoded = self.encode_commit(head)?;
-            let recorded_base = &draft.bytes[MARKER.len()..MARKER.len() + encoded.len()];
-            Ok(
-                recorded_base != encoded
-                    && head.snapshot.bytes.as_slice() == &draft.bytes[offset..],
-            )
+            let rest = draft.bytes.get(MARKER.len()..).ok_or_else(invalid)?;
+            let recorded_base = rest.get(..encoded.len()).ok_or_else(invalid)?;
+            let candidate = draft.bytes.get(offset..).ok_or_else(invalid)?;
+            Ok(recorded_base != encoded && head.snapshot.bytes.as_slice() == candidate)
         })
     }
 
