@@ -65,15 +65,17 @@ The suite creates uniquely named synthetic fixture directories directly under Lo
 
 ## App-owned synthetic test saves
 
-To test persistence through the actual chooser, use a separate build with both Debug options explicitly enabled. The persistent build uses a name-selected, app-owned synthetic LocalAppData directory. It keeps earlier encrypted snapshots. A vault can be edited during its original creation session. Once locked or restarted, enter the same name to open the verified saved snapshot read-only.
+To test persistence through the actual chooser, use a separate build with both Debug options explicitly enabled. The persistent build uses a name-selected, app-owned synthetic LocalAppData directory. It keeps earlier encrypted snapshots. A vault can be edited during its original creation session. Once locked or restarted, enter the same name to reopen the acknowledged app-owned synthetic snapshot for editing when eligible. Reopen by name refuses snapshots that fail its eligibility checks. Ordinary imports use the separate read-only path. Earlier snapshots are retained. Deliberate close prompts for an explicit choice if applied edits are unsaved; see the [close design and acceptance scope](../docs/windows-draft-close.md).
 
 ```powershell
 $env:CARGO_NET_OFFLINE = 'true'
 cmake -S windows -B build/windows-app-persistence -G "Visual Studio 17 2022" -A x64 -DCOMMONSAFE_EXPERIMENTAL_DRAFT=ON -DCOMMONSAFE_EXPERIMENTAL_PERSISTENCE=ON
 if ($LASTEXITCODE -ne 0) { throw 'Persistent test app configure failed' }
-cmake --build build/windows-app-persistence --config Debug --target runtime check-draft
+cmake --build build/windows-app-persistence --config Debug --target runtime check-draft check-details
 if ($LASTEXITCODE -ne 0) { throw 'Persistent test app build failed' }
-ctest --test-dir build/windows-app-persistence -C Debug --timeout 60 --output-on-failure -R '^(fixture|duplicate-fixture|temporary-draft)$'
+ctest --test-dir build/windows-app-persistence -C Debug --timeout 60 --output-on-failure -R '^(fixture|duplicate-fixture|provisional-details|temporary-draft|persistent-draft-close)$'
 ```
 
-Use a fresh synthetic name made of letters, digits, spaces or hyphens. Create it, add a test entry, save, add another test entry and save again. Quit and relaunch, type the same name, and verify that the wrong password fails and the correct password shows both test entries. Verify that editing, saving and reveal are unavailable after reopening, and that creating another vault with the same saved name fails. Native execution is pending. The ordinary Debug and Release apps and the separate in-memory experiment keep their existing behavior.
+Use a fresh synthetic name made of letters, digits, spaces or hyphens. Create it, add a fictional entry, and explicitly save. Quit and relaunch, type the same name, and reopen the saved vault. Add another fictional entry and save again. Quit and relaunch once more; verify both entries are present. On a dirty close, Keep open should preserve the applied changes; after a successful save, clean Close should exit. Separately verify the wrong password leaves the test vault locked, creating another vault with the same saved name is refused, and an ordinary imported snapshot remains read-only. The ordinary Debug and Release apps and the separate in-memory experiment keep their existing behavior.
+
+**Local acceptance, 2026-12-30:** revision `630624163b47393c60d21bb7091937d214435e4c`, Windows x64, Rust 1.100.0, and MSVC 19.44 passed all five persistent Debug checks and all three ordinary Release checks. A human-operated native walkthrough confirmed Keep open, acknowledged save, clean Close, reopening and editing in a second process, and both saved fictional entries in a third process. This is pre-release local evidence; the independent security review, actual recovery and distribution qualification remain separate.
