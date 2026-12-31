@@ -190,7 +190,7 @@ pub(crate) fn exercise_native_icons<E>(
     inspect: unsafe extern "C" fn(*const E, *const u8, *mut IconState) -> i32,
     apply: unsafe extern "C" fn(*const E, *const u8, *const IconState) -> i32,
     visit: unsafe extern "C" fn(*const E, *mut c_void, Option<IconVisitor>) -> i32,
-) {
+) -> std::io::Result<()> {
     let uuid = id.as_bytes().as_ptr();
     let custom = with_session_result(handle, |vault| {
         Some(
@@ -202,14 +202,14 @@ pub(crate) fn exercise_native_icons<E>(
                 .uuid(),
         )
     })
-    .unwrap();
+    .ok_or_else(|| std::io::Error::other("Set up custom icon fixture"))?;
     let mut choices = Vec::<Uuid>::new();
     extern "C" fn receive(context: *mut c_void, id: *const u8) {
-        // SAFETY: The fixture visitor supplies 16 initialized borrowed UUID bytes; context
-        // identifies the unique Vec out-parameter for this synchronous visitor.
-        unsafe {
-            (*context.cast::<Vec<Uuid>>()).push(Uuid::from_bytes(*id.cast::<[u8; 16]>()));
-        }
+        // SAFETY: Context identifies the unique live Vec out-parameter for this synchronous visitor.
+        let choices = unsafe { &mut *context.cast::<Vec<Uuid>>() };
+        // SAFETY: The fixture visitor supplies 16 initialized borrowed UUID bytes.
+        let bytes = unsafe { *id.cast::<[u8; 16]>() };
+        choices.push(Uuid::from_bytes(bytes));
     }
     let context = std::ptr::from_mut(&mut choices).cast();
     // SAFETY: Both fixture bridge functions borrow the live editor and the callback's unique Vec.
@@ -252,6 +252,12 @@ pub(crate) fn exercise_native_icons<E>(
     let mut actual = IconState::default();
     assert_eq!(inspect(&mut actual), 0);
     assert_eq!(actual, initial);
+    let revision_after = |increments| {
+        initial
+            .revision
+            .checked_add(increments)
+            .ok_or_else(|| std::io::Error::other("Synthetic icon fixture revision overflow"))
+    };
     let selected = IconState {
         kind: 2,
         custom: custom.into_bytes(),
@@ -263,13 +269,13 @@ pub(crate) fn exercise_native_icons<E>(
     assert_eq!(
         actual,
         IconState {
-            revision: initial.revision + 1,
+            revision: revision_after(1)?,
             ..selected
         }
     );
     assert_eq!(apply(&actual), 0);
     assert_eq!(inspect(&mut actual), 0);
-    assert_eq!(actual.revision, initial.revision + 1);
+    assert_eq!(actual.revision, revision_after(1)?);
     let built_in = IconState {
         kind: 1,
         built_in: 68,
@@ -281,7 +287,7 @@ pub(crate) fn exercise_native_icons<E>(
     assert_eq!(
         actual,
         IconState {
-            revision: initial.revision + 2,
+            revision: revision_after(2)?,
             ..built_in
         }
     );
@@ -295,7 +301,7 @@ pub(crate) fn exercise_native_icons<E>(
     assert_eq!(
         actual,
         IconState {
-            revision: initial.revision + 3,
+            revision: revision_after(3)?,
             ..clear
         }
     );
@@ -313,7 +319,10 @@ pub(crate) fn exercise_native_icons<E>(
         vault.db.validate_kdbx4_attachment_graph()?;
         Some(())
     })
-    .unwrap();
+    .ok_or_else(|| {
+        std::io::Error::other("Read icon fixture history and validate the attachment graph")
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -321,14 +330,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icon_visitor_is_bound_to_the_session_until_callback_returns() {
+    fn icon_visitor_is_bound_to_the_session_until_callback_returns() -> std::io::Result<()> {
         extern "C" fn receive(context: *mut c_void, _: *const u8) {
             // SAFETY: This call uses a live, uniquely borrowed bool context.
             unsafe { *context.cast::<bool>() = crate::VISITING.get() };
         }
-        let mut vault = super::super::create("Fictional icon callback fixture").unwrap();
+        let mut vault = super::super::create("Fictional icon callback fixture")?;
         vault.db.root_mut().set_icon_custom_new(vec![1]);
-        let handle = crate::register_session(vault).unwrap();
+        let handle = crate::register_session(vault)
+            .ok_or_else(|| std::io::Error::other("Register synthetic icon fixture session"))?;
         let mut guarded = false;
         let status = visit_abi(
             handle,
@@ -337,12 +347,13 @@ mod tests {
         );
         crate::commonsafe_lock(handle);
         assert_eq!((status, guarded), (0, true));
+        Ok(())
     }
 
     #[test]
-    fn icon_visitor_output_is_provisional_when_lock_begins() {
+    fn icon_visitor_output_is_provisional_when_lock_begins() -> std::io::Result<()> {
         use std::{
-            sync::{atomic::Ordering, mpsc, Arc},
+            sync::{atomic::Ordering, mpsc},
             thread,
             time::{Duration, Instant},
         };
@@ -350,38 +361,88 @@ mod tests {
         struct Pending {
             ready: mpsc::Sender<()>,
             resume: mpsc::Receiver<()>,
+            channel_failed: std::cell::Cell<bool>,
         }
         extern "C" fn pause(context: *mut c_void, _: *const u8) {
             // SAFETY: The reader's live stack context is borrowed only during this callback.
             let pending = unsafe { &*context.cast::<Pending>() };
-            if pending.ready.send(()).is_ok() {
-                let _ = pending.resume.recv_timeout(Duration::from_secs(3));
+            if pending.ready.send(()).is_err()
+                || pending.resume.recv_timeout(Duration::from_secs(3)).is_err()
+            {
+                pending.channel_failed.set(true);
             }
         }
 
-        let mut vault = super::super::create("Fictional icon lock fixture").unwrap();
+        let mut vault = super::super::create("Fictional icon lock fixture")?;
         vault.db.root_mut().set_icon_custom_new(vec![7]);
-        let handle = crate::register_session(vault).unwrap();
-        let session = Arc::clone(crate::SESSIONS.lock().unwrap().open.get(&handle).unwrap());
-        let (ready, entered) = mpsc::channel();
-        let (continue_reading, resume) = mpsc::channel();
-        let reader = thread::spawn(move || {
-            let mut pending = Pending { ready, resume };
-            visit_abi(handle, std::ptr::from_mut(&mut pending).cast(), Some(pause))
-        });
-        let timeout = Duration::from_secs(3);
-        entered.recv_timeout(timeout).unwrap();
-        let closer = thread::spawn(move || crate::commonsafe_lock(handle));
-        let deadline = Instant::now() + timeout;
-        while !session.closing.load(Ordering::Acquire) {
-            assert!(Instant::now() < deadline, "icon lock never began");
-            thread::yield_now();
+        let handle = crate::register_session(vault)
+            .ok_or_else(|| std::io::Error::other("Register synthetic icon fixture"))?;
+        let outcome = (|| -> std::io::Result<()> {
+            let session =
+                {
+                    let sessions = match crate::SESSIONS.lock() {
+                        Ok(sessions) => sessions,
+                        Err(_) => {
+                            return Err(std::io::Error::other(
+                                "Synthetic icon session registry lock poisoned",
+                            ))
+                        }
+                    };
+                    sessions.open.get(&handle).cloned().ok_or_else(|| {
+                        std::io::Error::other("Find synthetic icon fixture session")
+                    })?
+                };
+            let (ready, entered) = mpsc::channel();
+            let (continue_reading, resume) = mpsc::channel();
+            thread::scope(|scope| -> std::io::Result<()> {
+                let continue_reading = continue_reading;
+                let reader = scope.spawn(move || {
+                    let mut pending = Pending {
+                        ready,
+                        resume,
+                        channel_failed: std::cell::Cell::new(false),
+                    };
+                    let status =
+                        visit_abi(handle, std::ptr::from_mut(&mut pending).cast(), Some(pause));
+                    if pending.channel_failed.get() {
+                        return Err(std::io::Error::other(
+                            "Synthetic icon callback channel failed",
+                        ));
+                    }
+                    Ok(status)
+                });
+                let timeout = Duration::from_secs(3);
+                entered
+                    .recv_timeout(timeout)
+                    .map_err(std::io::Error::other)?;
+                let closer = scope.spawn(move || crate::commonsafe_lock(handle));
+                let deadline = Instant::now() + timeout;
+                while !session.closing.load(Ordering::Acquire) {
+                    assert!(Instant::now() < deadline, "icon lock never began");
+                    thread::yield_now();
+                }
+                assert!(!closer.is_finished());
+                continue_reading.send(()).map_err(std::io::Error::other)?;
+                let reader_status = match reader.join() {
+                    Ok(status) => status?,
+                    Err(_) => {
+                        return Err(std::io::Error::other(
+                            "Synthetic icon reader worker panicked",
+                        ))
+                    }
+                };
+                assert_eq!(reader_status, 1);
+                if closer.join().is_err() {
+                    return Err(std::io::Error::other("Synthetic icon lock worker panicked"));
+                }
+                assert!(with_session_result(handle, |_| Some(())).is_none());
+                Ok(())
+            })
+        })();
+        if outcome.is_err() {
+            crate::commonsafe_lock(handle);
         }
-        assert!(!closer.is_finished());
-        continue_reading.send(()).unwrap();
-        assert_eq!(reader.join().unwrap(), 1);
-        closer.join().unwrap();
-        assert!(with_session_result(handle, |_| Some(())).is_none());
+        outcome
     }
 
     #[test]

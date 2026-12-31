@@ -40,10 +40,11 @@ def main():
     [retained] = after.xpath(root_entries)
     assert etree.tostring(old, method="c14n") == etree.tostring(retained, method="c14n")
 
-    group_ids = lambda tree: {
-        group.findtext("Name"): group.findtext("UUID")
-        for group in tree.xpath("Root/Group/Group")
-    }
+    def group_ids(tree):
+        return {
+            group.findtext("Name"): group.findtext("UUID")
+            for group in tree.xpath("Root/Group/Group")
+        }
     assert group_ids(before) == group_ids(after)
     new_entries = after.xpath("Root/Group/Group/Entry")
     assert len(new_entries) == len(rows)

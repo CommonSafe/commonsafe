@@ -1,5 +1,5 @@
 //! Strict decoding for the in-process exact-file read fixture.
-use crate::sync::read_lifecycle::Failure;
+use crate::sync::read_lifecycle::{Failure, MetadataDecodeCause};
 use serde::Deserialize;
 
 const MAX_JSON: usize = 4096;
@@ -30,6 +30,7 @@ pub(super) struct Checked {
     pub digest: [u8; 32],
 }
 
+#[deny(clippy::cast_sign_loss)]
 fn positive_int64(value: &str) -> Option<u64> {
     if value.starts_with('0') || !value.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -38,25 +39,42 @@ fn positive_int64(value: &str) -> Option<u64> {
         .parse::<i64>()
         .ok()
         .filter(|n| *n > 0)
-        .map(|n| n as u64)
+        .and_then(|n| u64::try_from(n).ok())
 }
 
+#[deny(clippy::arithmetic_side_effects, clippy::string_slice)]
 fn digest(value: &str) -> Option<[u8; 32]> {
     if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut result = [0; 32];
-    for (index, output) in result.iter_mut().enumerate() {
-        *output = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+    let (chunks, remainder) = value.as_bytes().as_chunks::<2>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    for (output, chunk) in result.iter_mut().zip(chunks) {
+        *output = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
     }
     Some(result)
+}
+
+// Deliberately keep only a closed category, never JSON bytes, source text, or error positions.
+fn metadata_decode_failure(category: serde_json::error::Category) -> Failure {
+    use serde_json::error::Category;
+    Failure::MetadataDecode(match category {
+        Category::Io => MetadataDecodeCause::Io,
+        Category::Syntax => MetadataDecodeCause::Syntax,
+        Category::Data => MetadataDecodeCause::Data,
+        Category::Eof => MetadataDecodeCause::Eof,
+    })
 }
 
 pub(super) fn parse(bytes: &[u8], exact_id: &str, cap: usize) -> Result<Checked, Failure> {
     if bytes.len() > MAX_JSON || exact_id.is_empty() {
         return Err(Failure::Corrupted);
     }
-    let fields: Projection = serde_json::from_slice(bytes).map_err(|_| Failure::Corrupted)?;
+    let fields: Projection =
+        serde_json::from_slice(bytes).map_err(|error| metadata_decode_failure(error.classify()))?;
     if fields.id != exact_id {
         return Err(Failure::BindingMismatch);
     }
@@ -135,6 +153,25 @@ pub(super) fn status(code: u16, bytes: &[u8]) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_decode_categories_preserve_corrupted_state() {
+        use crate::sync::{read_lifecycle::ReadState, State};
+        use serde_json::error::Category;
+        for (category, cause) in [
+            (Category::Io, MetadataDecodeCause::Io),
+            (Category::Syntax, MetadataDecodeCause::Syntax),
+            (Category::Data, MetadataDecodeCause::Data),
+            (Category::Eof, MetadataDecodeCause::Eof),
+        ] {
+            let failure = metadata_decode_failure(category);
+            assert_eq!(failure, Failure::MetadataDecode(cause));
+            assert_eq!(
+                ReadState::from(failure),
+                ReadState::Observed(State::Corrupted)
+            );
+        }
+    }
     const ID: &str = "fIxture-Aa_012-opaque_not-a-uuid";
     fn valid() -> String {
         format!(
@@ -144,9 +181,9 @@ mod tests {
     }
 
     #[test]
-    fn strict_projected_metadata() {
+    fn strict_projected_metadata() -> Result<(), Failure> {
         let valid = valid();
-        let value = parse(valid.as_bytes(), ID, 128).unwrap();
+        let value = parse(valid.as_bytes(), ID, 128)?;
         assert_eq!(
             (value.version, value.size, value.digest),
             (i64::MAX as u64, 128, [0xab; 32])
@@ -187,6 +224,7 @@ mod tests {
         assert!(parse(format!("{valid} {{}}").as_bytes(), ID, 128).is_err());
         assert!(parse(format!("{}{valid}", " ".repeat(4096)).as_bytes(), ID, 128).is_err());
         assert!(parse(&[0xff], ID, 128).is_err());
+        Ok(())
     }
 
     #[test]

@@ -31,6 +31,17 @@ pub mod atomic_save;
     all(target_os = "ios", feature = "mobile-created-vault")
 ))]
 mod created_vault;
+#[cfg(any(
+    test,
+    all(target_os = "macos", feature = "synthetic-editor"),
+    all(target_os = "ios", feature = "mobile-created-vault")
+))]
+mod redacted_io_error;
+#[cfg(any(
+    all(target_os = "macos", feature = "synthetic-editor"),
+    all(target_os = "ios", feature = "mobile-created-vault")
+))]
+mod redacted_vault_error;
 #[cfg(all(target_os = "macos", feature = "synthetic-editor"))]
 mod synthetic_editor;
 
@@ -90,6 +101,72 @@ pub enum Error {
     Serialization,
 }
 
+/// Closed internal parse causes. Do not retain vendor payloads.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum VaultParseFailure {
+    Admission,
+    Cancelled,
+    Input,
+    Version,
+    Protection,
+    Format,
+    Other,
+}
+
+impl From<keepass::db::DatabaseOpenError> for VaultParseFailure {
+    fn from(error: keepass::db::DatabaseOpenError) -> Self {
+        use keepass::db::DatabaseOpenError as Vendor;
+        match error {
+            Vendor::Io(_) | Vendor::UnexpectedEof => Self::Input,
+            Vendor::VersionParse(_) | Vendor::UnsupportedVersion => Self::Version,
+            Vendor::Key(_) | Vendor::Cryptography(_) => Self::Protection,
+            Vendor::Format(_) => Self::Format,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl From<VaultParseFailure> for Error {
+    fn from(_: VaultParseFailure) -> Self {
+        Self::InvalidDatabase
+    }
+}
+
+/// Closed internal save causes. Vendor errors and their payloads stop here.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum VaultSaveFailure {
+    ReadOnly,
+    Io,
+    Encoding,
+    Protection,
+    Entropy,
+    UnsupportedVersion,
+    Other,
+}
+
+impl From<keepass::db::DatabaseSaveError> for VaultSaveFailure {
+    fn from(error: keepass::db::DatabaseSaveError) -> Self {
+        use keepass::db::DatabaseSaveError as Vendor;
+        match error {
+            Vendor::Io(_) => Self::Io,
+            Vendor::Serialization(_) => Self::Encoding,
+            Vendor::Key(_) | Vendor::Cryptography(_) => Self::Protection,
+            Vendor::Random(_) => Self::Entropy,
+            Vendor::UnsupportedVersion => Self::UnsupportedVersion,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl From<VaultSaveFailure> for Error {
+    fn from(failure: VaultSaveFailure) -> Self {
+        match failure {
+            VaultSaveFailure::ReadOnly => Self::ReadOnly,
+            _ => Self::Serialization,
+        }
+    }
+}
+
 pub struct Vault {
     db: Database,
     save_key: Option<DatabaseKey>,
@@ -111,12 +188,20 @@ impl Vault {
         password: &str,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, Error> {
+        Self::open_cancellable_with_cause(bytes, password, cancelled).map_err(Error::from)
+    }
+
+    fn open_cancellable_with_cause(
+        bytes: &[u8],
+        password: &str,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, VaultParseFailure> {
         if bytes.len() > commonsafe_max_database_bytes() || password.len() > 4096 {
-            return Err(Error::InvalidDatabase);
+            return Err(VaultParseFailure::Admission);
         }
         let key = DatabaseKey::new().with_password(password);
         let save_key = (bytes == FIXTURE || bytes == DUPLICATES_FIXTURE).then(|| key.clone());
-        let db = Self::parse_bounded(bytes, key, cancelled, false)?;
+        let db = Self::parse_bounded_with_cause(bytes, key, cancelled, false)?;
         Ok(Self {
             db,
             save_key,
@@ -129,25 +214,39 @@ impl Vault {
         })
     }
 
+    #[cfg(any(
+        all(target_os = "macos", feature = "synthetic-editor"),
+        all(target_os = "ios", feature = "mobile-created-vault"),
+        feature = "windows-created-draft"
+    ))]
     fn parse_bounded(
+        bytes: &[u8],
+        key: DatabaseKey,
+        cancelled: impl FnMut() -> bool,
+        write_xml: bool,
+    ) -> Result<Database, Error> {
+        Self::parse_bounded_with_cause(bytes, key, cancelled, write_xml).map_err(Error::from)
+    }
+
+    fn parse_bounded_with_cause(
         bytes: &[u8],
         key: DatabaseKey,
         mut cancelled: impl FnMut() -> bool,
         write_xml: bool,
-    ) -> Result<Database, Error> {
+    ) -> Result<Database, VaultParseFailure> {
         if bytes.len() > commonsafe_max_database_bytes() {
-            return Err(Error::InvalidDatabase);
+            return Err(VaultParseFailure::Admission);
         }
         // Two KeePass signatures followed by a supported little-endian KDBX version.
         if bytes.get(..8) != Some(&[3, 217, 162, 154, 103, 251, 75, 181])
             || !matches!(bytes.get(8..12), Some([0 | 1, 0, 4, 0]))
         {
-            return Err(Error::InvalidDatabase);
+            return Err(VaultParseFailure::Admission);
         }
         // This unit mutex limits concurrent parses, and holds no state to recover.
         let _open = loop {
             if cancelled() {
-                return Err(Error::InvalidDatabase);
+                return Err(VaultParseFailure::Cancelled);
             }
             match OPEN_BUDGET.try_lock() {
                 Ok(permit) => break permit,
@@ -160,7 +259,7 @@ impl Vault {
         } else {
             Database::parse_kdbx4_cancellable(bytes, key, cancelled)
         };
-        db.map_err(|_| Error::InvalidDatabase)
+        db.map_err(VaultParseFailure::from)
     }
 
     fn live_entry(&self, id: EntryId) -> Option<EntryRef<'_>> {
@@ -280,10 +379,15 @@ impl Vault {
     pub fn serialize(&self, master: &str) -> Result<Vec<u8>, Error> {
         self.write_key().ok_or(Error::ReadOnly)?;
         self.serialize_with_key(DatabaseKey::new().with_password(master))
+            .map_err(Error::from)
     }
 
     fn save_snapshot(&self) -> Result<Vec<u8>, Error> {
-        self.serialize_with_key(self.write_key().ok_or(Error::ReadOnly)?.clone())
+        self.save_snapshot_with_cause().map_err(Error::from)
+    }
+
+    fn save_snapshot_with_cause(&self) -> Result<Vec<u8>, VaultSaveFailure> {
+        self.serialize_with_key(self.write_key().ok_or(VaultSaveFailure::ReadOnly)?.clone())
     }
 
     fn write_key(&self) -> Option<&DatabaseKey> {
@@ -295,11 +399,9 @@ impl Vault {
         }
     }
 
-    fn serialize_with_key(&self, key: DatabaseKey) -> Result<Vec<u8>, Error> {
+    fn serialize_with_key(&self, key: DatabaseKey) -> Result<Vec<u8>, VaultSaveFailure> {
         let mut bytes = Vec::new();
-        self.db
-            .save(&mut bytes, key)
-            .map_err(|_| Error::Serialization)?;
+        self.db.save(&mut bytes, key)?;
         Ok(bytes)
     }
 }
@@ -700,7 +802,10 @@ pub unsafe extern "C" fn commonsafe_details(
             let url = entry.get_url().unwrap_or_default();
             if username.len() > MAX_DETAIL_FIELD_BYTES
                 || url.len() > MAX_DETAIL_FIELD_BYTES
-                || username.len() + url.len() > MAX_DETAIL_TEXT_BYTES
+                || username
+                    .len()
+                    .checked_add(url.len())
+                    .is_none_or(|total| total > MAX_DETAIL_TEXT_BYTES)
             {
                 return None;
             }
@@ -771,7 +876,7 @@ pub unsafe extern "C" fn commonsafe_totp(
                     0
                 }
                 Err(totp::OtpError::Absent) => 2,
-                Err(totp::OtpError::Invalid) => 3,
+                Err(totp::OtpError::Invalid(_)) => 3,
             }
         })
         .unwrap_or(1)
@@ -863,11 +968,11 @@ pub extern "C" fn commonsafe_generate_password(
     with_session(session, |vault| {
         vault.write_key()?;
         let mut buffer = Zeroizing::new([0_u8; 128]);
-        let output = &mut buffer[..length];
+        let output = buffer.get_mut(..length)?;
         getrandom::fill(output).ok()?;
         // 256 is divisible by 64, so each alphabet index has four preimages.
         for byte in output.iter_mut() {
-            *byte = PASSWORD_ALPHABET[usize::from(*byte & 63)];
+            *byte = *PASSWORD_ALPHABET.get(usize::from(*byte & 63))?;
         }
         receive(context, output.as_ptr(), output.len());
         Some(())
@@ -901,6 +1006,26 @@ pub extern "C" fn commonsafe_lock(handle: u64) {
         .remove(&handle);
 }
 
+// Test-only cleanup: a missing fixture is already removed; report other failures
+// without disclosing temporary paths or fixture contents and without panicking in Drop.
+#[cfg(all(
+    test,
+    any(
+        all(target_os = "macos", feature = "synthetic-editor"),
+        all(target_os = "ios", feature = "mobile-created-vault")
+    )
+))]
+pub(crate) fn report_fixture_cleanup(result: std::io::Result<()>, fixture: &str) {
+    if let Err(error) = result {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "Synthetic fixture cleanup failed in {fixture}: {:?}",
+                error.kind()
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 #[deny(clippy::undocumented_unsafe_blocks)]
 mod tests {
@@ -914,20 +1039,35 @@ mod tests {
     struct PendingCode {
         entered: mpsc::Sender<()>,
         resume: mpsc::Receiver<()>,
+        channel_failed: std::cell::Cell<bool>,
+    }
+
+    impl PendingCode {
+        fn check_channel(&self) -> std::io::Result<()> {
+            if self.channel_failed.get() {
+                return Err(std::io::Error::other("Synthetic callback channel failed"));
+            }
+            Ok(())
+        }
     }
 
     extern "C" fn pause_code(context: *mut c_void, _: *const u8, _: usize, _: u64) {
         // SAFETY: Every test caller supplies a live, properly aligned PendingCode on its worker
         // stack, and the callback does not outlive that synchronous call.
         let pending = unsafe { &*context.cast::<PendingCode>() };
-        if pending.entered.send(()).is_ok() {
-            let _ = pending.resume.recv_timeout(Duration::from_secs(3));
+        if pending.entered.send(()).is_err()
+            || pending.resume.recv_timeout(Duration::from_secs(3)).is_err()
+        {
+            pending.channel_failed.set(true);
         }
     }
 
     #[test]
-    fn cancelled_open_leaves_the_serial_parse_queue() {
-        let permit = OPEN_BUDGET.lock().unwrap();
+    fn cancelled_open_leaves_the_serial_parse_queue() -> std::io::Result<()> {
+        let permit = match OPEN_BUDGET.lock() {
+            Ok(permit) => permit,
+            Err(_) => return Err(std::io::Error::other("Synthetic open budget lock poisoned")),
+        };
         let (send, result) = mpsc::channel();
         let worker = thread::spawn(move || {
             let mut probes = 0;
@@ -935,18 +1075,23 @@ mod tests {
                 probes += 1;
                 probes == 3
             });
-            let _ = send.send(matches!(open, Err(Error::InvalidDatabase)));
+            send.send(matches!(open, Err(Error::InvalidDatabase)))
         });
         let finished_while_waiting = result.recv_timeout(Duration::from_secs(3));
         drop(permit);
-        worker.join().unwrap();
+        match worker.join() {
+            Ok(result) => result.map_err(std::io::Error::other)?,
+            Err(_) => return Err(std::io::Error::other("Synthetic open worker panicked")),
+        }
         assert_eq!(finished_while_waiting, Ok(true));
+        Ok(())
     }
 
     struct PendingBrowse {
         entered: mpsc::Sender<()>,
         resume: mpsc::Receiver<()>,
         visits: usize,
+        callback_failed: bool,
     }
 
     extern "C" fn pause_browse(
@@ -960,14 +1105,37 @@ mod tests {
         // SAFETY: The only caller passes a unique live PendingBrowse on its worker stack; the ABI
         // invokes this visitor synchronously and sequentially.
         let pending = unsafe { &mut *context.cast::<PendingBrowse>() };
-        pending.visits += 1;
-        if pending.visits == 1 && pending.entered.send(()).is_ok() {
-            let _ = pending.resume.recv_timeout(Duration::from_secs(3));
+        let Some(visits) = pending.visits.checked_add(1) else {
+            pending.callback_failed = true;
+            return;
+        };
+        pending.visits = visits;
+        if visits == 1
+            && (pending.entered.send(()).is_err()
+                || pending.resume.recv_timeout(Duration::from_secs(3)).is_err())
+        {
+            pending.callback_failed = true;
         }
     }
 
+    fn synthetic_test_session(handle: u64) -> std::io::Result<Arc<Session>> {
+        let sessions = match SESSIONS.lock() {
+            Ok(sessions) => sessions,
+            Err(_) => {
+                return Err(std::io::Error::other(
+                    "Synthetic session registry lock poisoned",
+                ))
+            }
+        };
+        sessions
+            .open
+            .get(&handle)
+            .cloned()
+            .ok_or_else(|| std::io::Error::other("Find synthetic test session"))
+    }
+
     #[test]
-    fn lock_stops_a_browse_after_its_in_flight_callback() {
+    fn lock_stops_a_browse_after_its_in_flight_callback() -> std::io::Result<()> {
         let mut handle = 0;
         let key = b"commonsafe-test";
         assert_eq!(
@@ -984,44 +1152,76 @@ mod tests {
             },
             0
         );
-        let session = Arc::clone(SESSIONS.lock().unwrap().open.get(&handle).unwrap());
-        let (entered, ready) = mpsc::channel();
-        let (resume, paused) = mpsc::channel();
-        let timeout = Duration::from_secs(3);
-        let read = thread::spawn(move || {
-            let mut pending = PendingBrowse {
-                entered,
-                resume: paused,
-                visits: 0,
-            };
-            // SAFETY: A null zero-length query is allowed; pending is a unique live PendingBrowse
-            // and the callback is synchronous.
-            let status = unsafe {
-                commonsafe_visit_entries(
-                    handle,
-                    std::ptr::null(),
-                    0,
-                    std::ptr::from_mut(&mut pending).cast(),
-                    Some(pause_browse),
-                )
-            };
-            (status, pending.visits)
-        });
-        ready.recv_timeout(timeout).unwrap();
-        let close = thread::spawn(move || commonsafe_lock(handle));
-        let deadline = Instant::now() + timeout;
-        while !session.closing.load(Ordering::Acquire) {
-            assert!(Instant::now() < deadline, "lock never began");
-            thread::yield_now();
+        let outcome = (|| -> std::io::Result<()> {
+            let session = synthetic_test_session(handle)?;
+            let (entered, ready) = mpsc::channel();
+            let (resume, paused) = mpsc::channel();
+            let timeout = Duration::from_secs(3);
+            thread::scope(|scope| -> std::io::Result<()> {
+                let resume = resume;
+                let read = scope.spawn(move || {
+                    let mut pending = PendingBrowse {
+                        entered,
+                        resume: paused,
+                        visits: 0,
+                        callback_failed: false,
+                    };
+                    // SAFETY: A null zero-length query is allowed; pending is a unique live PendingBrowse
+                    // and the callback is synchronous.
+                    let status = unsafe {
+                        commonsafe_visit_entries(
+                            handle,
+                            std::ptr::null(),
+                            0,
+                            std::ptr::from_mut(&mut pending).cast(),
+                            Some(pause_browse),
+                        )
+                    };
+                    if pending.callback_failed {
+                        return Err(std::io::Error::other("Synthetic browse callback failed"));
+                    }
+                    Ok((status, pending.visits))
+                });
+                ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
+                let close = scope.spawn(move || commonsafe_lock(handle));
+                let deadline = Instant::now() + timeout;
+                while !session.closing.load(Ordering::Acquire) {
+                    assert!(Instant::now() < deadline, "lock never began");
+                    thread::yield_now();
+                }
+                resume.send(()).map_err(std::io::Error::other)?;
+                let read_result = match read.join() {
+                    Ok(result) => result?,
+                    Err(_) => {
+                        return Err(std::io::Error::other("Synthetic browse reader panicked"))
+                    }
+                };
+                assert_eq!(read_result, (1, 1));
+                if close.join().is_err() {
+                    return Err(std::io::Error::other(
+                        "Synthetic browse lock worker panicked",
+                    ));
+                }
+                let sessions = match SESSIONS.lock() {
+                    Ok(sessions) => sessions,
+                    Err(_) => {
+                        return Err(std::io::Error::other(
+                            "Synthetic session registry lock poisoned",
+                        ))
+                    }
+                };
+                assert!(!sessions.open.contains_key(&handle));
+                Ok(())
+            })
+        })();
+        if outcome.is_err() {
+            commonsafe_lock(handle);
         }
-        resume.send(()).unwrap();
-        assert_eq!(read.join().unwrap(), (1, 1));
-        close.join().unwrap();
-        assert!(!SESSIONS.lock().unwrap().open.contains_key(&handle));
+        outcome
     }
 
     #[test]
-    fn ordinary_selected_fields_enforce_whole_callback_budgets() {
+    fn ordinary_selected_fields_enforce_whole_callback_budgets() -> std::io::Result<()> {
         extern "C" fn collect_details(
             context: *mut c_void,
             _: *const u8,
@@ -1046,33 +1246,48 @@ mod tests {
             (0, 8193, 0, false, true),
             (8192, 4097, 6144, false, true),
         ] {
-            let mut vault = Vault::open(DUPLICATES_FIXTURE, "commonsafe-test").unwrap();
+            let mut vault =
+                Vault::open(DUPLICATES_FIXTURE, "commonsafe-test").map_err(|error| {
+                    std::io::Error::other(format!(
+                        "Open synthetic selected-fields fixture: {error:?}"
+                    ))
+                })?;
             vault.save_key = None;
-            let id = vault.entries().next().unwrap().0;
-            let mut entry = vault.db.entry_mut(id).unwrap();
+            let id = vault
+                .entries()
+                .next()
+                .ok_or_else(|| std::io::Error::other("Read synthetic fixture entry"))?
+                .0;
+            let mut entry = vault
+                .db
+                .entry_mut(id)
+                .ok_or_else(|| std::io::Error::other("Find synthetic fixture entry"))?;
             entry.set_unprotected(fields::USERNAME, "u".repeat(username_len));
             entry.set_unprotected(fields::URL, "v".repeat(url_len));
             entry.set_protected(fields::PASSWORD, "p".repeat(password_len));
             let expected = vault.db.clone();
-            let handle = register_session(vault).unwrap();
+            let handle = register_session(vault)
+                .ok_or_else(|| std::io::Error::other("Register synthetic fixture session"))?;
             let mut details = Vec::<(usize, usize)>::new();
             let mut revealed = Vec::<usize>::new();
-            // SAFETY: Both calls borrow a live UUID and their own distinct, correctly typed output
-            // vectors for synchronous callbacks that record only lengths.
-            let (detail_status, reveal_status) = unsafe {
-                (
-                    commonsafe_details(
-                        handle,
-                        id.uuid().as_bytes().as_ptr(),
-                        std::ptr::from_mut(&mut details).cast(),
-                        Some(collect_details),
-                    ),
-                    commonsafe_reveal(
-                        handle,
-                        id.uuid().as_bytes().as_ptr(),
-                        std::ptr::from_mut(&mut revealed).cast(),
-                        Some(collect_reveal),
-                    ),
+            // SAFETY: The live UUID and unique correctly typed details vector remain valid
+            // throughout the synchronous length-recording callback.
+            let detail_status = unsafe {
+                commonsafe_details(
+                    handle,
+                    id.uuid().as_bytes().as_ptr(),
+                    std::ptr::from_mut(&mut details).cast(),
+                    Some(collect_details),
+                )
+            };
+            // SAFETY: The live UUID and distinct correctly typed reveal vector remain valid
+            // throughout the synchronous length-recording callback.
+            let reveal_status = unsafe {
+                commonsafe_reveal(
+                    handle,
+                    id.uuid().as_bytes().as_ptr(),
+                    std::ptr::from_mut(&mut revealed).cast(),
+                    Some(collect_reveal),
                 )
             };
             assert_eq!(detail_status, i32::from(!details_ok));
@@ -1098,10 +1313,11 @@ mod tests {
             commonsafe_lock(handle);
             assert!(with_session_result(handle, |_| Some(())).is_none());
         }
+        Ok(())
     }
 
     #[test]
-    fn lock_discards_in_flight_details_and_reveal_results() {
+    fn lock_discards_in_flight_details_and_reveal_results() -> std::io::Result<()> {
         extern "C" fn pause_reveal(context: *mut c_void, _: *const u8, _: usize) {
             pause_code(context, std::ptr::null(), 0, 0);
         }
@@ -1116,46 +1332,96 @@ mod tests {
         }
 
         for reveal in [false, true] {
-            let vault = Vault::open(DUPLICATES_FIXTURE, "commonsafe-test").unwrap();
-            let id = *vault.entries().next().unwrap().0.uuid().as_bytes();
-            let handle = register_session(vault).unwrap();
-            let session = Arc::clone(SESSIONS.lock().unwrap().open.get(&handle).unwrap());
-            let (entered, ready) = mpsc::channel();
-            let (resume, paused) = mpsc::channel();
-            let worker = thread::spawn(move || {
-                let mut pending = PendingCode {
-                    entered,
-                    resume: paused,
-                };
-                let context = (&mut pending as *mut PendingCode).cast();
-                // SAFETY: The UUID is a copied 16-byte array; context points to the worker's live
-                // PendingCode for either synchronous callback.
-                unsafe {
-                    if reveal {
-                        commonsafe_reveal(handle, id.as_ptr(), context, Some(pause_reveal))
-                    } else {
-                        commonsafe_details(handle, id.as_ptr(), context, Some(pause_details))
+            let vault = Vault::open(DUPLICATES_FIXTURE, "commonsafe-test").map_err(|error| {
+                std::io::Error::other(format!("Open synthetic fixture: {error:?}"))
+            })?;
+            let id = *vault
+                .entries()
+                .next()
+                .ok_or_else(|| std::io::Error::other("Find synthetic entry"))?
+                .0
+                .uuid()
+                .as_bytes();
+            let handle = register_session(vault)
+                .ok_or_else(|| std::io::Error::other("Register synthetic test session"))?;
+            let outcome = (|| -> std::io::Result<()> {
+                let session = synthetic_test_session(handle)?;
+                let (entered, ready) = mpsc::channel();
+                let (resume, paused) = mpsc::channel();
+                thread::scope(|scope| -> std::io::Result<()> {
+                    let resume = resume;
+                    let worker = scope.spawn(move || -> std::io::Result<i32> {
+                        let mut pending = PendingCode {
+                            entered,
+                            resume: paused,
+                            channel_failed: std::cell::Cell::new(false),
+                        };
+                        let context = (&mut pending as *mut PendingCode).cast();
+                        let status = if reveal {
+                            // SAFETY: The UUID is a copied 16-byte array and the context points
+                            // to the worker's live PendingCode for this synchronous callback.
+                            unsafe {
+                                commonsafe_reveal(handle, id.as_ptr(), context, Some(pause_reveal))
+                            }
+                        } else {
+                            // SAFETY: The UUID is a copied 16-byte array and the context points
+                            // to the worker's live PendingCode for this synchronous callback.
+                            unsafe {
+                                commonsafe_details(
+                                    handle,
+                                    id.as_ptr(),
+                                    context,
+                                    Some(pause_details),
+                                )
+                            }
+                        };
+                        pending.check_channel()?;
+                        Ok(status)
+                    });
+                    let timeout = Duration::from_secs(3);
+                    ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
+                    let close = scope.spawn(move || commonsafe_lock(handle));
+                    let deadline = Instant::now() + timeout;
+                    while !session.closing.load(Ordering::Acquire) {
+                        assert!(Instant::now() < deadline, "lock never began");
+                        thread::yield_now();
                     }
-                }
-            });
-            let timeout = Duration::from_secs(3);
-            ready.recv_timeout(timeout).unwrap();
-            let close = thread::spawn(move || commonsafe_lock(handle));
-            let deadline = Instant::now() + timeout;
-            while !session.closing.load(Ordering::Acquire) {
-                assert!(Instant::now() < deadline, "lock never began");
-                thread::yield_now();
+                    assert!(!close.is_finished());
+                    resume.send(()).map_err(std::io::Error::other)?;
+                    let worker_status = match worker.join() {
+                        Ok(status) => status?,
+                        Err(_) => {
+                            return Err(std::io::Error::other("Synthetic details worker panicked"))
+                        }
+                    };
+                    assert_eq!(worker_status, 1);
+                    if close.join().is_err() {
+                        return Err(std::io::Error::other(
+                            "Synthetic details lock worker panicked",
+                        ));
+                    }
+                    let state = match session.vault.lock() {
+                        Ok(state) => state,
+                        Err(_) => {
+                            return Err(std::io::Error::other(
+                                "Synthetic session state lock poisoned",
+                            ))
+                        }
+                    };
+                    assert!(state.is_none());
+                    Ok(())
+                })
+            })();
+            if outcome.is_err() {
+                commonsafe_lock(handle);
             }
-            assert!(!close.is_finished());
-            resume.send(()).unwrap();
-            assert_eq!(worker.join().unwrap(), 1);
-            close.join().unwrap();
-            assert!(session.vault.lock().unwrap().is_none());
+            outcome?;
         }
+        Ok(())
     }
 
     #[test]
-    fn lock_drains_an_active_totp_and_rejects_new_reads() {
+    fn lock_drains_an_active_totp_and_rejects_new_reads() -> std::io::Result<()> {
         let mut handle = 0;
         let fixture = include_bytes!("../../../fixtures/totp.kdbx");
         let key = b"commonsafe-test";
@@ -1173,67 +1439,117 @@ mod tests {
             },
             0
         );
-        let session = Arc::clone(SESSIONS.lock().unwrap().open.get(&handle).unwrap());
-        let mut id = None;
-        session
-            .vault
-            .lock()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .visit_titles(
-                "Authenticator",
-                || false,
-                |entry_id, _, title| {
-                    if title == "Authenticator" {
-                        id = Some(*entry_id.uuid().as_bytes());
+        let outcome = (|| -> std::io::Result<()> {
+            let session = synthetic_test_session(handle)?;
+            let mut id = None;
+            {
+                let state = match session.vault.lock() {
+                    Ok(state) => state,
+                    Err(_) => {
+                        return Err(std::io::Error::other(
+                            "Synthetic session state lock poisoned",
+                        ))
                     }
-                },
-            )
-            .unwrap();
-        let id = id.unwrap();
-        let (entered, ready) = mpsc::channel();
-        let (resume, paused) = mpsc::channel();
-        let timeout = Duration::from_secs(3);
-        let read = thread::spawn(move || {
-            let mut pending = PendingCode {
-                entered,
-                resume: paused,
-            };
-            // SAFETY: The UUID is a copied 16-byte array; pending is a live PendingCode on this
-            // worker stack until the callback returns.
-            unsafe {
-                commonsafe_totp(
-                    handle,
-                    id.as_ptr(),
-                    59,
-                    std::ptr::from_mut(&mut pending).cast(),
-                    Some(pause_code),
-                )
+                };
+                state
+                    .as_ref()
+                    .ok_or_else(|| std::io::Error::other("Missing synthetic OTP fixture vault"))?
+                    .visit_titles(
+                        "Authenticator",
+                        || false,
+                        |entry_id, _, title| {
+                            if title == "Authenticator" {
+                                id = Some(*entry_id.uuid().as_bytes());
+                            }
+                        },
+                    )
+                    .ok_or_else(|| std::io::Error::other("Read synthetic OTP fixture titles"))?;
             }
-        });
-        ready.recv_timeout(timeout).unwrap();
-        let close = thread::spawn(move || commonsafe_lock(handle));
-        let deadline = Instant::now() + timeout;
-        while !session.closing.load(Ordering::Acquire) {
-            assert!(Instant::now() < deadline, "lock never began");
-            thread::yield_now();
-        }
+            let id = id.ok_or_else(|| std::io::Error::other("Find synthetic OTP fixture entry"))?;
+            let (entered, ready) = mpsc::channel();
+            let (resume, paused) = mpsc::channel();
+            let timeout = Duration::from_secs(3);
+            thread::scope(|scope| -> std::io::Result<()> {
+                let resume = resume;
+                let read = scope.spawn(move || -> std::io::Result<i32> {
+                    let mut pending = PendingCode {
+                        entered,
+                        resume: paused,
+                        channel_failed: std::cell::Cell::new(false),
+                    };
+                    // SAFETY: The UUID is a copied 16-byte array; pending is a live PendingCode on this
+                    // worker stack until the callback returns.
+                    let status = unsafe {
+                        commonsafe_totp(
+                            handle,
+                            id.as_ptr(),
+                            59,
+                            std::ptr::from_mut(&mut pending).cast(),
+                            Some(pause_code),
+                        )
+                    };
+                    pending.check_channel()?;
+                    Ok(status)
+                });
+                ready.recv_timeout(timeout).map_err(std::io::Error::other)?;
+                let close = scope.spawn(move || commonsafe_lock(handle));
+                let deadline = Instant::now() + timeout;
+                while !session.closing.load(Ordering::Acquire) {
+                    assert!(Instant::now() < deadline, "lock never began");
+                    thread::yield_now();
+                }
 
-        assert!(!close.is_finished());
-        let called = AtomicBool::new(false);
-        let rejected = with_session(handle, |_| {
-            called.store(true, Ordering::Relaxed);
-            Some(())
-        });
-        assert_eq!(rejected, 1);
-        assert!(!called.load(Ordering::Relaxed));
-        resume.send(()).unwrap();
-        assert_eq!(read.join().unwrap(), 1);
-        close.join().unwrap();
-        assert!(session.vault.lock().unwrap().is_none());
-        assert!(!SESSIONS.lock().unwrap().open.contains_key(&handle));
-        commonsafe_lock(handle);
+                assert!(!close.is_finished());
+                let called = AtomicBool::new(false);
+                let rejected = with_session(handle, |_| {
+                    called.store(true, Ordering::Relaxed);
+                    Some(())
+                });
+                assert_eq!(rejected, 1);
+                assert!(!called.load(Ordering::Relaxed));
+                resume.send(()).map_err(std::io::Error::other)?;
+                let status = match read.join() {
+                    Ok(status) => status?,
+                    Err(_) => {
+                        return Err(std::io::Error::other(
+                            "Synthetic OTP reader worker panicked",
+                        ))
+                    }
+                };
+                assert_eq!(status, 1);
+                if close.join().is_err() {
+                    return Err(std::io::Error::other("Synthetic OTP lock worker panicked"));
+                }
+                {
+                    let state = match session.vault.lock() {
+                        Ok(state) => state,
+                        Err(_) => {
+                            return Err(std::io::Error::other(
+                                "Synthetic session state lock poisoned",
+                            ))
+                        }
+                    };
+                    assert!(state.is_none());
+                }
+                {
+                    let sessions = match SESSIONS.lock() {
+                        Ok(sessions) => sessions,
+                        Err(_) => {
+                            return Err(std::io::Error::other(
+                                "Synthetic session registry lock poisoned",
+                            ))
+                        }
+                    };
+                    assert!(!sessions.open.contains_key(&handle));
+                }
+                commonsafe_lock(handle);
+                Ok(())
+            })
+        })();
+        if outcome.is_err() {
+            commonsafe_lock(handle);
+        }
+        outcome
     }
 }
 

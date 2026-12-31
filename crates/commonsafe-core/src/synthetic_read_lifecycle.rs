@@ -33,7 +33,10 @@ struct FixtureReply {
 
 impl ReadOnlyTransport for FixtureReply {
     fn metadata(&mut self, selection: Selection) -> Result<Metadata, Failure> {
-        self.metadata_reads += 1;
+        self.metadata_reads = self
+            .metadata_reads
+            .checked_add(1)
+            .ok_or(Failure::Corrupted)?;
         if selection.binding.vault != self.metadata.selection.binding.vault {
             return Err(Failure::Denied);
         }
@@ -100,7 +103,7 @@ impl ReadOnlyTransport for FixtureReply {
         if selection != self.metadata.selection {
             return Err(Failure::Denied);
         }
-        self.media_reads += 1;
+        self.media_reads = self.media_reads.checked_add(1).ok_or(Failure::Corrupted)?;
         Ok(std::mem::take(&mut self.bytes))
     }
 
@@ -262,7 +265,7 @@ pub unsafe extern "C" fn commonsafe_synthetic_read_fixture(
             state: status(state),
             metadata_reads: transport.metadata_reads,
             media_reads: transport.media_reads,
-            retained_peers: local.peers.len() as u32,
+            retained_peers: u32::try_from(local.peers.len()).map_err(io::Error::other)?,
         };
         Ok(())
     })();

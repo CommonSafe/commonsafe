@@ -2,12 +2,17 @@
 extension SyntheticSyncHeadless {
     @MainActor
     static func checkCreatedVault() throws {
+        var cleanupStatus: UInt8 = 1
+        precondition(commonsafe_created_vault_new_with_cleanup_status(nil, 0, &cleanupStatus) == nil)
+        precondition(cleanupStatus == 0)
+
         let password = "synthetic-" + UUID().uuidString
         let title = "Created entry " + UUID().uuidString
         let model = CreatedVaultModel(temporaryFixtures: true)
         model.password = password
         model.confirmation = password
         model.create()
+        precondition(model.status == "New vault created. Add an entry or save an encrypted copy.")
         let firstSession = model.session!
         precondition(firstSession.entriesByGroup(matching: "")!.isEmpty)
         precondition(model.save())

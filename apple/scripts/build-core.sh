@@ -1,7 +1,9 @@
 #!/bin/bash
 set -eo pipefail
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-export PATH="$(dirname "$(rustup which rustc)"):$PATH"
+pinned_rustc=$(rustup which rustc)
+pinned_toolchain_dir=$(dirname "$pinned_rustc")
+export PATH="$pinned_toolchain_dir:$PATH"
 export CARGO_TARGET_DIR="$BUILD_DIR/commonsafe-cargo"
 archives=()
 cargo_features=()
