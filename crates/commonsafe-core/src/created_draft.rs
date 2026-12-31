@@ -222,7 +222,7 @@ pub unsafe extern "C" fn commonsafe_draft_edit_fields(
         id.cast::<[u8; 16]>().read()
     }));
     with_session_result(editor.0, |vault| {
-        vault.edit_fields(id, &fields[..count]).ok()
+        vault.edit_fields(id, fields.get(..count)?).ok()
     })
     .map_or(1, |()| 0)
 }
@@ -743,7 +743,8 @@ pub unsafe extern "C" fn commonsafe_ntfs_fixture_digest(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn draft_native_entry_icons() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn draft_native_entry_icons() -> std::io::Result<()> {
         use crate::created_model::icons::{exercise_native_icons, IconState};
         let key = b"Synthetic draft icons password";
         let title = b"Synthetic icon entry";
@@ -760,8 +761,8 @@ mod tests {
             unsafe { commonsafe_draft_add(&editor, title.as_ptr(), title.len()) },
             0
         );
-        let id =
-            with_session_result(editor.0, |vault| Some(vault.entries().next()?.0.uuid())).unwrap();
+        let id = with_session_result(editor.0, |vault| Some(vault.entries().next()?.0.uuid()))
+            .ok_or_else(|| std::io::Error::other("Find selected draft fixture entry"))?;
         exercise_native_icons(
             &*editor,
             editor.0,
@@ -769,14 +770,22 @@ mod tests {
             commonsafe_draft_entry_icon,
             commonsafe_draft_entry_icon_apply,
             commonsafe_draft_custom_icon_visit,
-        );
+        )?;
         let ordinary = Vault::open(
             include_bytes!("../../../fixtures/compatibility-rich/pykeepass-rich.kdbx"),
             "commonsafe-corpus",
         )
-        .unwrap();
-        let id = ordinary.entries().next().unwrap().0.uuid();
-        let viewer = DraftEditor(register_session(ordinary).unwrap());
+        .map_err(|error| std::io::Error::other(format!("Open icon fixture: {error:?}")))?;
+        let id = ordinary
+            .entries()
+            .next()
+            .ok_or_else(|| std::io::Error::other("Find icon fixture entry"))?
+            .0
+            .uuid();
+        let viewer = DraftEditor(
+            register_session(ordinary)
+                .ok_or_else(|| std::io::Error::other("Register icon fixture viewer"))?,
+        );
         let state = IconState {
             session: viewer.0,
             ..IconState::default()
@@ -787,10 +796,12 @@ mod tests {
             unsafe { commonsafe_draft_entry_icon_apply(&viewer, id.as_bytes().as_ptr(), &state) },
             1
         );
+        Ok(())
     }
 
     #[test]
-    fn draft_native_entry_fields() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn draft_native_entry_fields() -> std::io::Result<()> {
         use crate::created_model::entry_fields::{exercise_native_fields, FieldEdit, FieldState};
         let title = b"Synthetic selected draft";
         let key = b"Synthetic draft fields password";
@@ -807,23 +818,31 @@ mod tests {
             unsafe { commonsafe_draft_add(&editor, title.as_ptr(), title.len()) },
             0
         );
-        let id =
-            with_session_result(editor.0, |vault| Some(vault.entries().next()?.0.uuid())).unwrap();
+        let id = with_session_result(editor.0, |vault| Some(vault.entries().next()?.0.uuid()))
+            .ok_or_else(|| std::io::Error::other("Find selected draft fixture entry"))?;
         exercise_native_fields(
             &*editor,
             &id,
             commonsafe_draft_entry_fields,
             commonsafe_draft_email_reveal,
             commonsafe_draft_entry_fields_apply,
-        );
+        )?;
 
         let imported = Vault::open(
             include_bytes!("../../../fixtures/compatibility-rich/pykeepass-rich.kdbx"),
             "commonsafe-corpus",
         )
-        .unwrap();
-        let id = imported.entries().next().unwrap().0.uuid();
-        let viewer = DraftEditor(register_session(imported).unwrap());
+        .map_err(|error| std::io::Error::other(format!("Open field fixture: {error:?}")))?;
+        let id = imported
+            .entries()
+            .next()
+            .ok_or_else(|| std::io::Error::other("Find field fixture entry"))?
+            .0
+            .uuid();
+        let viewer = DraftEditor(
+            register_session(imported)
+                .ok_or_else(|| std::io::Error::other("Register field fixture viewer"))?,
+        );
         let mut data = FieldState {
             revision: 99,
             favorite: 99,
@@ -852,13 +871,15 @@ mod tests {
             (data.revision, data.favorite, data.email_state),
             (99, 99, 99)
         );
+        Ok(())
     }
 
     use super::*;
     use crate::{commonsafe_can_edit, Vault};
 
     #[test]
-    fn draft_field_edits_validate_as_a_batch_and_keep_protected_values_on_reopen() {
+    fn draft_field_edits_validate_as_a_batch_and_keep_protected_values_on_reopen(
+    ) -> std::io::Result<()> {
         use keepass::db::fields;
         let key = b"Disposable credential-edit test";
         // SAFETY: The byte literal is initialized and readable for exactly key.len() throughout
@@ -873,7 +894,7 @@ mod tests {
         let id = with_session_result(handle, |vault| {
             vault.db.iter_all_entries().next().map(|entry| entry.id())
         })
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("Read synthetic draft fixture entry"))?;
         let id_bytes = id.uuid().into_bytes();
         let apply = |editor: &DraftEditor,
                      username: &str,
@@ -923,15 +944,13 @@ mod tests {
         );
         with_session_result(handle, |vault| {
             let entry = vault.db.entry(id)?;
-            let version = entry
-                .historical(0)
-                .expect("one snapshot for the whole batch");
+            let version = entry.historical(0)?;
             assert_eq!(version.get(fields::TITLE), Some("Synthetic fields"));
             assert_eq!(version.get(fields::USERNAME), None);
             assert!(entry.historical(1).is_none());
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("Read expected synthetic draft batch history"))?;
         let snapshot = commonsafe_draft_save(&editor, ptr::null_mut(), None);
         assert!(!snapshot.is_null());
         // SAFETY: The asserted non-null snapshot is the caller-owned Rust allocation from
@@ -953,8 +972,8 @@ mod tests {
                 assert_eq!(entry.get(fields::URL), Some("https://example.invalid/a"));
                 assert_eq!(entry.get(fields::NOTES), Some(notes));
                 assert_eq!(entry.get(fields::PASSWORD), Some(password));
-                assert!(entry.fields[fields::NOTES].is_protected());
-                assert!(entry.fields[fields::PASSWORD].is_protected());
+                assert!(entry.fields.get(fields::NOTES)?.is_protected());
+                assert!(entry.fields.get(fields::PASSWORD)?.is_protected());
                 Some(())
             })
             .is_some());
@@ -983,13 +1002,14 @@ mod tests {
             assert!(entry.historical(2).is_none());
             Some(())
         })
-        .unwrap();
+        .ok_or_else(|| std::io::Error::other("Read reopened synthetic draft fixture history"))?;
+        Ok(())
     }
 
     #[test]
-    fn lock_waits_for_active_sealing_and_refuses_snapshot() {
+    fn lock_waits_for_active_sealing_and_refuses_snapshot() -> std::io::Result<()> {
         use std::{
-            sync::{mpsc, Arc},
+            sync::mpsc,
             thread,
             time::{Duration, Instant},
         };
@@ -1014,14 +1034,31 @@ mod tests {
             0 // No caller cancellation: Rust session revocation must suffice.
         }
 
-        let editor =
-            DraftEditor(register_session(create("Synthetic locking draft").unwrap()).unwrap());
+        let editor = DraftEditor(
+            register_session(create("Synthetic locking draft")?)
+                .ok_or_else(|| std::io::Error::other("Register synthetic locking draft"))?,
+        );
         let handle = editor.0;
-        let session = Arc::clone(crate::SESSIONS.lock().unwrap().open.get(&handle).unwrap());
+        let session = {
+            let sessions = match crate::SESSIONS.lock() {
+                Ok(sessions) => sessions,
+                Err(_) => {
+                    return Err(std::io::Error::other(
+                        "Synthetic session registry lock poisoned",
+                    ))
+                }
+            };
+            sessions
+                .open
+                .get(&handle)
+                .cloned()
+                .ok_or_else(|| std::io::Error::other("Find synthetic draft session"))?
+        };
         let (entered_tx, entered_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel();
         let (locked_tx, locked_rx) = mpsc::channel();
-        thread::scope(|scope| {
+        thread::scope(|scope| -> std::io::Result<()> {
+            let resume_tx = resume_tx;
             let editor_ref = &editor;
             let worker = scope.spawn(move || {
                 let mut work = Work {
@@ -1037,10 +1074,12 @@ mod tests {
                 unsafe { commonsafe_draft_snapshot_close(snapshot) };
                 returned
             });
-            entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-            scope.spawn(move || {
+            entered_rx
+                .recv_timeout(Duration::from_secs(10))
+                .map_err(std::io::Error::other)?;
+            let locker = scope.spawn(move || {
                 commonsafe_lock(handle);
-                locked_tx.send(()).unwrap();
+                locked_tx.send(())
             });
             let deadline = Instant::now() + Duration::from_secs(5);
             while !session.closing.load(std::sync::atomic::Ordering::Acquire)
@@ -1050,17 +1089,32 @@ mod tests {
             }
             let closing = session.closing.load(std::sync::atomic::Ordering::Acquire);
             let locked_before_resume = locked_rx.recv_timeout(Duration::from_millis(500)).is_ok();
-            resume_tx.send(()).unwrap();
-            let returned_snapshot = worker.join().unwrap();
+            resume_tx.send(()).map_err(std::io::Error::other)?;
+            let returned_snapshot = match worker.join() {
+                Ok(snapshot) => snapshot,
+                Err(_) => {
+                    return Err(std::io::Error::other(
+                        "Synthetic draft reader worker panicked",
+                    ))
+                }
+            };
             if !locked_before_resume {
-                locked_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                locked_rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .map_err(std::io::Error::other)?;
             }
             assert!(closing, "locking worker must reach Rust revocation");
             assert!(
                 !locked_before_resume && !returned_snapshot,
                 "lock returned before seal ended: {locked_before_resume}; returned snapshot: {returned_snapshot}"
             );
-        });
+            match locker.join() {
+                Ok(result) => result.map_err(std::io::Error::other),
+                Err(_) => Err(std::io::Error::other(
+                    "Synthetic draft lock worker panicked",
+                )),
+            }
+        })
     }
 
     #[test]

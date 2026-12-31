@@ -20,6 +20,12 @@
 typedef struct CommonsafeCreatedVault CommonsafeCreatedVault;
 #if TARGET_OS_OSX
 CommonsafeCreatedVault *commonsafe_created_vault_new(const uint8_t *password, size_t length);
+/* Temporary fixture creation with the same handle/null result. Optional cleanup_status
+   points to one initialized byte disjoint from password. Every return writes 1 if the
+   secondary workspace cleanup failed, or 0 if no cleanup failure was reported. */
+CommonsafeCreatedVault *commonsafe_created_vault_new_with_cleanup_status(
+    const uint8_t *password, size_t length, uint8_t *cleanup_status
+);
 /* One separate encrypted draft for an existing committed workspace.
    Saving requires an editing session. Opening requires a locked editor and
    its password and returns a borrowed, read-only handle. */

@@ -3,6 +3,7 @@ use super::{
     *,
 };
 use crate::{
+    redacted_vault_error::{invalid_data as invalid_vault, invalid_parse, invalid_save},
     sync::{journal::Journal, State},
     with_session, EntryField, Vault,
 };
@@ -47,7 +48,8 @@ fn entry_changed(left: Option<&EntryRef<'_>>, right: Option<&EntryRef<'_>>) -> b
 }
 
 fn open(bytes: &[u8]) -> io::Result<Vault> {
-    Vault::open(bytes, MASTER).map_err(|_| invalid("invalid saved copy"))
+    Vault::open_cancellable_with_cause(bytes, MASTER, || false)
+        .map_err(|error| invalid_parse("invalid saved copy", error))
 }
 
 fn replay_fields(target: &mut Vault, source: &EntryRef<'_>) -> io::Result<()> {
@@ -71,7 +73,7 @@ fn replay_fields(target: &mut Vault, source: &EntryRef<'_>) -> io::Result<()> {
             .ok_or_else(|| invalid("field removal requires review"))?;
         target
             .edit_entry(id, field, value)
-            .map_err(|_| invalid("edit is outside the synthetic writer"))?;
+            .map_err(|error| invalid_vault("edit is outside the synthetic writer", error))?;
     }
     Ok(())
 }
@@ -120,8 +122,8 @@ fn merge_disjoint(fixture: SyntheticFixture, here: &[u8], other: &[u8]) -> io::R
         replay_fields(&mut merged, &change)?;
     }
     let bytes = merged
-        .save_snapshot()
-        .map_err(|_| invalid("could not serialize merged copy"))?;
+        .save_snapshot_with_cause()
+        .map_err(|error| invalid_save("could not serialize merged copy", error))?;
     let reopened = open(&bytes)?;
     if reopened.db != merged.db || reopened.write_key().is_some() {
         return Err(invalid(
@@ -264,107 +266,270 @@ pub extern "C" fn commonsafe_synthetic_sync_recover(
 #[cfg(test)]
 mod merge_tests {
     use super::*;
+    use crate::redacted_vault_error::{VaultFailure, VaultFailureCategory};
 
-    fn entries(fixture: SyntheticFixture) -> Vec<EntryId> {
-        let vault = open(fixture.bytes()).unwrap();
+    #[test]
+    fn redacted_review_failure_preserves_only_safe_cause_and_description() -> io::Result<()> {
+        for (error, expected) in [
+            (
+                crate::Error::InvalidDatabase,
+                VaultFailureCategory::InvalidDatabase,
+            ),
+            (crate::Error::ReadOnly, VaultFailureCategory::ReadOnly),
+            (
+                crate::Error::MissingEntry,
+                VaultFailureCategory::MissingEntry,
+            ),
+            (crate::Error::InvalidEdit, VaultFailureCategory::InvalidEdit),
+            (
+                crate::Error::Serialization,
+                VaultFailureCategory::Serialization,
+            ),
+        ] {
+            let failure = invalid_vault("synthetic review refused", error);
+            assert_eq!(failure.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(failure.to_string(), "synthetic review refused");
+            let detail = failure
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<VaultFailure>())
+                .ok_or_else(|| io::Error::other("Synthetic review category unavailable"))?;
+            let cause = std::error::Error::source(detail)
+                .and_then(|source| source.downcast_ref::<VaultFailureCategory>())
+                .ok_or_else(|| io::Error::other("Synthetic review cause unavailable"))?;
+            assert_eq!(*cause, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn merge_save_diagnostic_retains_only_a_closed_vendor_category() -> io::Result<()> {
+        use crate::{Error, VaultSaveFailure};
+        use keepass::db::DatabaseSaveError;
+
+        let io_cause = VaultSaveFailure::from(DatabaseSaveError::Io(io::Error::other(
+            "fictional vendor detail",
+        )));
+        assert_eq!(io_cause, VaultSaveFailure::Io);
+        assert_eq!(Error::from(VaultSaveFailure::Io), Error::Serialization);
+        assert_eq!(Error::from(VaultSaveFailure::ReadOnly), Error::ReadOnly);
+        let detail = invalid_save("could not serialize merged copy", io_cause);
+        assert_eq!(detail.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(detail.to_string(), "could not serialize merged copy");
+        assert!(!format!("{detail:?}").contains("fictional vendor detail"));
+        let cause = detail
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<VaultFailure>())
+            .and_then(|source| std::error::Error::source(source))
+            .and_then(|source| source.downcast_ref::<VaultFailureCategory>())
+            .ok_or_else(|| io::Error::other("Missing closed save cause"))?;
+        assert_eq!(*cause, VaultFailureCategory::Save(VaultSaveFailure::Io));
+        Ok(())
+    }
+
+    #[test]
+    fn merge_parse_diagnostic_preserves_public_refusal_and_discards_vendor_detail() -> io::Result<()>
+    {
+        use crate::{Error, VaultParseFailure};
+        use keepass::db::DatabaseOpenError;
+
+        let input = VaultParseFailure::from(DatabaseOpenError::Io(io::Error::other(
+            "fictional vendor detail",
+        )));
+        assert_eq!(input, VaultParseFailure::Input);
+        assert_eq!(
+            VaultParseFailure::from(DatabaseOpenError::UnsupportedVersion),
+            VaultParseFailure::Version
+        );
+        assert_eq!(
+            Error::from(VaultParseFailure::Input),
+            Error::InvalidDatabase
+        );
+        assert_eq!(
+            Error::from(VaultParseFailure::Protection),
+            Error::InvalidDatabase
+        );
+        let detail = invalid_parse("invalid saved copy", input);
+        assert_eq!(detail.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(detail.to_string(), "invalid saved copy");
+        assert!(!format!("{detail:?}").contains("fictional vendor detail"));
+        let cause = detail
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<VaultFailure>())
+            .and_then(|source| std::error::Error::source(source))
+            .and_then(|source| source.downcast_ref::<VaultFailureCategory>())
+            .ok_or_else(|| io::Error::other("Missing closed parse cause"))?;
+        assert_eq!(
+            *cause,
+            VaultFailureCategory::Parse(VaultParseFailure::Input)
+        );
+        Ok(())
+    }
+
+    fn entries(fixture: SyntheticFixture) -> io::Result<Vec<EntryId>> {
+        let vault = open(fixture.bytes())?;
         let mut entries: Vec<_> = vault
             .db
             .iter_all_entries()
             .map(|entry| entry.id())
             .collect();
         entries.sort_unstable_by_key(|id| id.uuid());
-        entries
+        Ok(entries)
     }
 
-    fn saved(fixture: SyntheticFixture, update: impl FnOnce(&mut Vault)) -> Vec<u8> {
-        let mut source = open(fixture.bytes()).unwrap();
-        update(&mut source);
-        source.save_snapshot().unwrap()
+    fn saved(
+        fixture: SyntheticFixture,
+        update: impl FnOnce(&mut Vault) -> io::Result<()>,
+    ) -> io::Result<Vec<u8>> {
+        let mut source = open(fixture.bytes())?;
+        update(&mut source)?;
+        source
+            .save_snapshot()
+            .map_err(|error| io::Error::other(format!("Save edited fixture: {error:?}")))
     }
 
     #[test]
-    fn merge_refuses_non_editor_changes_even_on_the_other_entry() {
+    fn merge_refuses_non_editor_changes_even_on_the_other_entry() -> io::Result<()> {
         let fixture = SyntheticFixture::Duplicates;
-        let ids = entries(fixture);
+        let [first, second] = *entries(fixture)?
+            .first_chunk::<2>()
+            .ok_or_else(|| invalid("Missing duplicate fixture entries"))?;
         let here = saved(fixture, |vault| {
-            vault.change_password(ids[0], "changed-first").unwrap();
-        });
+            vault
+                .change_password(first, "changed-first")
+                .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))
+        })?;
 
         let metadata = saved(fixture, |vault| {
             vault.db.meta.database_name = Some("unexpected change".to_owned());
-            vault.change_password(ids[1], "changed-second").unwrap();
-        });
+            vault
+                .change_password(second, "changed-second")
+                .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))
+        })?;
         let group = saved(fixture, |vault| {
             vault.db.root_mut().name = "unexpected group change".to_owned();
-            vault.change_password(ids[1], "changed-second").unwrap();
-        });
+            vault
+                .change_password(second, "changed-second")
+                .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))
+        })?;
         let history = saved(fixture, |vault| {
-            vault.db.entry_mut(ids[1]).unwrap().edit_tracking(|entry| {
-                entry.set_protected(keepass::db::fields::PASSWORD, "changed-with-history");
-            });
-        });
+            vault
+                .db
+                .entry_mut(second)
+                .ok_or_else(|| invalid("Missing second fixture entry"))?
+                .edit_tracking(|entry| {
+                    entry.set_protected(keepass::db::fields::PASSWORD, "changed-with-history");
+                });
+            Ok(())
+        })?;
         let attachment = saved(fixture, |vault| {
-            vault.db.entry_mut(ids[1]).unwrap().add_attachment(
-                "extra.txt",
-                keepass::db::Value::unprotected(b"synthetic bytes".to_vec()),
-            );
-        });
+            vault
+                .db
+                .entry_mut(second)
+                .ok_or_else(|| invalid("Missing second fixture entry"))?
+                .add_attachment(
+                    "extra.txt",
+                    keepass::db::Value::unprotected(b"synthetic bytes".to_vec()),
+                );
+            Ok(())
+        })?;
         let addition = saved(fixture, |vault| {
             vault
                 .db
                 .root_mut()
                 .add_entry()
                 .set_unprotected(keepass::db::fields::TITLE, "new entry");
-        });
+            Ok(())
+        })?;
         for other in [metadata, group, history, attachment, addition] {
             assert!(merge_disjoint(fixture, &here, &other).is_err());
         }
+        Ok(())
     }
 
     #[test]
-    fn merge_reopen_preserves_fixture_history_and_attachment() {
+    #[deny(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn merge_reopen_preserves_fixture_history_and_attachment() -> io::Result<()> {
         let fixture = SyntheticFixture::Interop;
-        let id = entries(fixture)[0];
-        let edited = saved(fixture, |vault| {
-            vault.change_password(id, "combined").unwrap()
-        });
-        let bytes = merge_disjoint(fixture, &edited, fixture.bytes()).unwrap();
-        let merged = open(&bytes).unwrap();
-        assert!(merged.db == open(&edited).unwrap().db);
-        let entry = merged.db.entry(id).unwrap();
+        let id = *entries(fixture)?
+            .first()
+            .ok_or_else(|| invalid("Missing merge fixture entry"))?;
+        let mut source = open(fixture.bytes())?;
+        source
+            .change_password(id, "combined")
+            .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))?;
+        let edited = source
+            .save_snapshot()
+            .map_err(|error| io::Error::other(format!("Save edited fixture: {error:?}")))?;
+        let bytes = merge_disjoint(fixture, &edited, fixture.bytes())?;
+        let merged = open(&bytes)?;
+        assert!(merged.db == open(&edited)?.db);
+        let entry = merged
+            .db
+            .entry(id)
+            .ok_or_else(|| invalid("Missing merged fixture entry"))?;
         assert_eq!(entry.get_password(), Some("combined"));
-        let history = entry.history.as_ref().unwrap().get_entries();
-        assert_eq!(history[0].get_password(), Some("synthetic-history"));
-        let (name, attachment) = entry.attachments_named().next().unwrap();
+        let history = entry
+            .history
+            .as_ref()
+            .ok_or_else(|| invalid("Missing fixture history"))?
+            .get_entries();
+        assert_eq!(
+            history
+                .first()
+                .ok_or_else(|| invalid("Missing historical fixture entry"))?
+                .get_password(),
+            Some("synthetic-history")
+        );
+        let (name, attachment) = entry
+            .attachments_named()
+            .next()
+            .ok_or_else(|| invalid("Missing fixture attachment"))?;
         assert_eq!(name, "sample.txt");
         assert_eq!(attachment.data.get().as_slice(), b"Synthetic attachment");
         assert!(merged.write_key().is_none());
+        Ok(())
     }
 
     #[test]
-    fn causal_opaque_same_entry_changes_require_explicit_copy_selection() {
+    fn causal_opaque_same_entry_changes_require_explicit_copy_selection() -> io::Result<()> {
         let fixture = SyntheticFixture::Interop;
-        let id = entries(fixture)[0];
+        let id = *entries(fixture)?
+            .first()
+            .ok_or_else(|| invalid("Missing merge fixture entry"))?;
         let key = "KPEX_PASSKEY_FICTIONAL_MARKER";
         let here = saved(fixture, |vault| {
-            let mut entry = vault.db.entry_mut(id).unwrap();
+            let mut entry = vault
+                .db
+                .entry_mut(id)
+                .ok_or_else(|| invalid("Missing fixture entry"))?;
             entry.set_protected(key, "fictional opaque marker A");
-        });
+            Ok(())
+        })?;
         let other = saved(fixture, |vault| {
-            let mut entry = vault.db.entry_mut(id).unwrap();
+            let mut entry = vault
+                .db
+                .entry_mut(id)
+                .ok_or_else(|| invalid("Missing fixture entry"))?;
             entry.set_protected(key, "fictional opaque marker B");
-        });
+            Ok(())
+        })?;
         for (left, right, marker) in [
             (&here, &other, "fictional opaque marker A"),
             (&other, &here, "fictional opaque marker B"),
         ] {
-            let rows = compare(fixture, left, right).unwrap();
+            let rows = compare(fixture, left, right)?;
             assert_eq!(rows.len(), 1);
-            assert!(matches!(rows[0].0, Change::DifferentEdits));
-            assert_eq!(rows[0].1, "Interop");
+            let row = rows
+                .first()
+                .ok_or_else(|| invalid("Missing fixture comparison row"))?;
+            assert!(matches!(row.0, Change::DifferentEdits));
+            assert_eq!(row.1, "Interop");
             assert!(merge_disjoint(fixture, left, right).is_err());
-            let reopened = open(left).unwrap();
-            let entry = reopened.db.entry(id).unwrap();
+            let reopened = open(left)?;
+            let entry = reopened
+                .db
+                .entry(id)
+                .ok_or_else(|| invalid("Missing reopened fixture entry"))?;
             assert_eq!(entry.get(key), Some(marker));
             assert!(matches!(
                 entry.fields.get(key),
@@ -372,24 +537,36 @@ mod merge_tests {
             ));
             assert!(reopened.write_key().is_none());
         }
+        Ok(())
     }
 
     #[test]
-    fn merge_refuses_same_entry_changes_and_deletion_without_timestamps() {
+    fn merge_refuses_same_entry_changes_and_deletion_without_timestamps() -> io::Result<()> {
         let fixture = SyntheticFixture::Duplicates;
-        let id = entries(fixture)[0];
+        let id = *entries(fixture)?
+            .first()
+            .ok_or_else(|| invalid("Missing merge fixture entry"))?;
         let here = saved(fixture, |vault| {
-            vault.change_password(id, "changed-here").unwrap()
-        });
+            vault
+                .change_password(id, "changed-here")
+                .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))
+        })?;
         let other = saved(fixture, |vault| {
             vault
                 .edit_entry(id, EntryField::Username, "changed-other-field")
-                .unwrap();
-        });
+                .map_err(|error| io::Error::other(format!("Edit fixture: {error:?}")))
+        })?;
         let deleted = saved(fixture, |vault| {
-            vault.db.entry_mut(id).unwrap().track_changes().remove()
-        });
+            vault
+                .db
+                .entry_mut(id)
+                .ok_or_else(|| invalid("Missing fixture entry"))?
+                .track_changes()
+                .remove();
+            Ok(())
+        })?;
         assert!(merge_disjoint(fixture, &here, &other).is_err());
         assert!(merge_disjoint(fixture, &here, &deleted).is_err());
+        Ok(())
     }
 }

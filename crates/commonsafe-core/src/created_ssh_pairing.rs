@@ -95,11 +95,11 @@ fn decode(bytes: &[u8]) -> Option<(Zeroizing<String>, bool)> {
         return None;
     }
     let (xml, utf16) = match bytes {
-        [0xff, 0xfe, tail @ ..] | [0xfe, 0xff, tail @ ..] => {
+        [first @ 0xff, 0xfe, tail @ ..] | [first @ 0xfe, 0xff, tail @ ..] => {
             if tail.len() % 2 != 0 {
                 return None;
             }
-            let little = bytes[0] == 0xff;
+            let little = *first == 0xff;
             let units = tail.as_chunks::<2>().0.iter().copied().map(|pair| {
                 if little {
                     u16::from_le_bytes(pair)
@@ -276,9 +276,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn keeagent_link_requires_unique_entry_local_binary_references() {
+    fn keeagent_link_requires_unique_entry_local_binary_references() -> std::io::Result<()> {
         use keepass::db::Value;
-        let mut vault = super::super::create("Synthetic link checks").unwrap();
+        let mut vault = super::super::create("Synthetic link checks").map_err(|error| {
+            std::io::Error::other(format!("Create fictional link fixture: {error:?}"))
+        })?;
         let mut root = vault.db.root_mut();
         let missing = root.add_entry().id();
         let mut dangling = root.add_entry();
@@ -298,7 +300,8 @@ pub(crate) mod tests {
         boundary.add_attachment(SETTINGS_NAME, Value::protected(fixture("opaque.bin")));
         boundary.add_attachment("opaque.bin", Value::protected(vec![0; MAX_ITEM_BYTES + 1]));
         let boundary = boundary.id();
-        let handle = crate::register_session(vault).unwrap();
+        let handle = crate::register_session(vault)
+            .ok_or_else(|| std::io::Error::other("Register fictional link fixture"))?;
         assert_eq!(inspect(handle, missing), Some(Pairing::Missing));
         for id in [dangling, ambiguous, duplicate, boundary] {
             assert_eq!(inspect(handle, id), Some(Pairing::Unsupported));
@@ -308,15 +311,19 @@ pub(crate) mod tests {
             );
         }
         crate::commonsafe_lock(handle);
+        Ok(())
     }
 
     #[test]
-    fn keeagent_profile_accepts_attachment_only_and_refuses_unsupported_settings() {
-        let settings = parse(&fixture("opaque &amp; 東京.bin")).unwrap();
+    fn keeagent_profile_accepts_attachment_only_and_refuses_unsupported_settings(
+    ) -> std::io::Result<()> {
+        let settings = parse(&fixture("opaque &amp; 東京.bin"))
+            .ok_or_else(|| std::io::Error::other("Read fictional settings fixture"))?;
         assert_eq!(settings.name.as_str(), "opaque & 東京.bin");
         assert!(settings.enabled);
         let raw = document("opaque.bin");
-        let decoded = parse(raw.as_bytes()).unwrap();
+        let decoded = parse(raw.as_bytes())
+            .ok_or_else(|| std::io::Error::other("Read fictional plain settings fixture"))?;
         assert_eq!(decoded.name.as_str(), "opaque.bin");
         for input in [
             document("../opaque.bin"),
@@ -342,5 +349,6 @@ pub(crate) mod tests {
         let mut malformed = fixture("inert.bin");
         malformed.push(0);
         assert!(parse(&malformed).is_none());
+        Ok(())
     }
 }

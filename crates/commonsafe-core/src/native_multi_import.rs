@@ -236,7 +236,8 @@ impl Batch {
     }
 
     fn current(&self, bindings: &[LiveBinding<'_>; 3], editors: [&CreatedVault; 3]) -> bool {
-        self.source.current(editors[0])
+        let [source_editor, ..] = editors;
+        self.source.current(source_editor)
             && self
                 .targets
                 .iter()
@@ -266,6 +267,7 @@ impl Batch {
             return None;
         }
         self.attempted = true;
+        let [source_editor, ..] = editors;
         let mut selected = [false; 3];
         let decisions = choices
             .iter()
@@ -281,21 +283,20 @@ impl Batch {
                 {
                     return None;
                 }
-                selected[index] = true;
+                *selected.get_mut(index)? = true;
                 Some(staging::Decision::Add {
-                    route: self.targets[index].route,
+                    route: self.targets.get(index)?.route,
                     literal: choice & 2 != 0,
                     separate: choice & 4 != 0,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
         let mut authorizations = Vec::new();
-        for (index, editor) in editors.iter().enumerate() {
-            if selected[index] {
-                if !editor
-                    .workspace
-                    .recovery_slot_empty(&self.targets[index].base)
-                {
+        for (index, ((editor, target), chosen)) in
+            editors.iter().zip(&self.targets).zip(selected).enumerate()
+        {
+            if chosen {
+                if !editor.workspace.recovery_slot_empty(&target.base) {
                     report(index, 2);
                     return None;
                 }
@@ -314,13 +315,13 @@ impl Batch {
             .filter_map(|(index, chosen)| chosen.then_some(index))
             .zip(stages)
         {
-            let target = &self.targets[index];
-            let editor = editors[index];
+            let target = self.targets.get(index)?;
+            let editor = *editors.get(index)?;
             if cancel() {
                 return None;
             }
             if stage.vault != target.route.vault
-                || !self.source.current(editors[0])
+                || !self.source.current(source_editor)
                 || !target.authorization.matches(editor)
                 || !editor.workspace.recovery_slot_empty(&target.base)
             {
@@ -363,7 +364,7 @@ impl Batch {
                     if index == 0 {
                         write().ok()
                     } else {
-                        editors[0]
+                        source_editor
                             .workspace
                             .with_committed_head(&self.source.base, write)
                             .ok()
@@ -512,7 +513,11 @@ pub unsafe extern "C" fn commonsafe_synthetic_batch_stage(
             // and the caller guarantees count initialized bytes until return.
             unsafe { std::slice::from_raw_parts(choices, count) },
             cancelled,
-            |route, status| report(context, route as u32, status, 0),
+            |route, status| {
+                if let Ok(route) = u32::try_from(route) {
+                    report(context, route, status, 0);
+                }
+            },
             |_| {},
         )
         .map_or(1, |()| 0)
