@@ -22,6 +22,25 @@ For newly created disposable test vaults, generate a fresh fictional credential 
 
 The Apple application targets require complete Swift strict-concurrency checking and treat compiler warnings as errors. These flags apply to ordinary and experimental app builds; UI test targets require separate qualification. SwiftLint 0.61.0 is currently being hardened in stages. Run `./ci/check-swift-style.sh` to require the currently clean rules listed in the script, including exact notification observer detachment and the test file-length gate. Also run the complete unfiltered audit using `cd apple && swiftlint lint --strict App Tests`. The macOS Rust quality CI job also enforces this targeted gate using the official SwiftLint 0.61.0 portable archive verified against a pinned SHA-256 digest. The full audit is not yet clean, and the targeted gate is not a substitute for it. Keep remaining warnings visible and eliminate them through focused refactors; don't rebaseline or disable broad rules.
 
+## Linux fast feedback
+
+The [Linux workflow](../.github/workflows/linux-fast-feedback.yml) provides
+early pull request feedback. Quick checks cover formatting, contributor
+links, reporting helpers, and lint inheritance. The portable step runs
+both strict Rust lints and the full host-selected release suite with pinned
+[Linux fixture readers](../ci/requirements-linux-fixtures.txt). The separate
+PR suppression guard, macOS and Windows qualification, and security scans
+remain in place. Linux exercises the portable tests available on that host.
+
+To run the same stages locally from a clean checkout with Rust 1.100.0,
+cached dependencies, and an existing pinned Python 3.13.9 fixture environment:
+
+```sh
+python3 -B ci/test-fast-feedback.py
+sh ci/check-fast-feedback.sh quick
+COMMONSAFE_FIXTURE_PYTHON=/path/to/venv/bin/python sh ci/check-fast-feedback.sh portable
+```
+
 ## macOS release regression entry point
 
 The `rust-macos` job provisions the pinned Python 3.13.9 fixture environment
