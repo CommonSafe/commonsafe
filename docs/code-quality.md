@@ -55,6 +55,25 @@ To run that suite from the repository root with already cached Rust
 dependencies and an existing pinned fixture environment, use
 `CARGO_NET_OFFLINE=true sh ci/check-apple-release-regressions.sh /path/to/venv/bin/python`.
 
+## Offline ordinary job diagnostics
+
+From the repository root, pass one saved GitHub Actions job object from a
+completed ordinary build or test attempt to the local reporter. Keep the
+original job and step statuses, conclusions, step names and runner assignment
+fields. No log text is needed.
+
+```sh
+python3 -B ci/ordinary-job-phase.py < job.json
+python3 -B ci/test-ordinary-job-phase.py
+```
+
+The report identifies a single recognized failed step or an interruption
+before recorded runner assignment (cancelled or timed out, zero runner ID,
+no runner name and no steps). A combined preparation and regression step
+remains unknown. A test execution failure alone cannot establish a regression.
+Exit 0 means a report was produced, even for a failed job. Invalid or
+incomplete job records exit 2. The original CI result remains authoritative.
+
 ## Windows Release qualification entry point
 
 The [Windows client workflow](../.github/workflows/windows.yml) calls
