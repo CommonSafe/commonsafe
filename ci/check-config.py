@@ -80,8 +80,7 @@ def check_tools():
             sys.exit(f"Expected {package} {pin}")
 
 
-def main():
-    check_tools()
+def tracked_config_groups():
     files = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
     groups = defaultdict(list)
     for name in filter(None, files):
@@ -100,6 +99,31 @@ def main():
         elif suffix == ".cmake" or path.name == "CMakeLists.txt":
             groups["CMake"].append(path)
 
+    return groups
+
+
+def check_group(label, paths, check):
+    errors = 0
+    for path in paths:
+        try:
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("expected regular file")
+            check(path)
+        except (
+            ValueError,
+            OSError,
+            ET.ParseError,
+            subprocess.CalledProcessError,
+        ) as error:
+            print(f"{path}: {error}", file=sys.stderr)
+            errors += 1
+    print(f"{label}: {len(paths) - errors} passed, {errors} failed", flush=True)
+    return bool(errors or not paths)
+
+
+def main():
+    check_tools()
+    groups = tracked_config_groups()
     checks = {
         "YAML": check_yaml,
         "TOML": lambda p: tomllib.loads(p.read_text(encoding="utf-8")),
@@ -121,23 +145,7 @@ def main():
     }
     failed = False
     for label, check in checks.items():
-        paths = groups[label]
-        errors = 0
-        for path in paths:
-            try:
-                if path.is_symlink() or not path.is_file():
-                    raise ValueError("expected regular file")
-                check(path)
-            except (
-                ValueError,
-                OSError,
-                ET.ParseError,
-                subprocess.CalledProcessError,
-            ) as error:
-                print(f"{path}: {error}", file=sys.stderr)
-                errors += 1
-        print(f"{label}: {len(paths) - errors} passed, {errors} failed", flush=True)
-        failed |= bool(errors or not paths)
+        failed |= check_group(label, groups[label], check)
     return int(failed)
 
 
