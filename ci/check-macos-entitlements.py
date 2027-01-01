@@ -5,23 +5,35 @@ import argparse
 import plistlib
 import re
 import subprocess
+from pathlib import Path
 
 parser = argparse.ArgumentParser()
-parser.add_argument("bundle")
+parser.add_argument("bundle", type=Path)
 parser.add_argument(
     "--team", help="Expected Apple TeamIdentifier for a distribution build"
 )
 args = parser.parse_args()
 
-subprocess.run(["codesign", "--verify", "--strict", args.bundle], check=True)
+try:
+    bundle = args.bundle.resolve(strict=True)
+except OSError as error:
+    parser.error(str(error))
+if not bundle.is_dir():
+    parser.error("Bundle must be an existing directory")
+
+# Use an absolute path and terminate options before the bundle operand.
+subprocess.run(
+    ["/usr/bin/codesign", "--verify", "--strict", "--", str(bundle)], check=True
+)
 info = subprocess.run(
-    ["codesign", "-dv", "--verbose=4", args.bundle],
+    ["/usr/bin/codesign", "-dv", "--verbose=4", "--", str(bundle)],
     check=True,
     capture_output=True,
     text=True,
 ).stderr
 raw = subprocess.check_output(
-    ["codesign", "-d", "--entitlements", "-", args.bundle], stderr=subprocess.DEVNULL
+    ["/usr/bin/codesign", "-d", "--entitlements", "-", "--", str(bundle)],
+    stderr=subprocess.DEVNULL,
 )
 entitlements = plistlib.loads(raw) if raw.strip() else {}
 for entitlement in (
