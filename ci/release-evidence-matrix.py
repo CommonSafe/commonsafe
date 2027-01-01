@@ -8,6 +8,8 @@ from datetime import datetime
 
 PLATFORMS = ("macOS", "iPhone", "iPad", "Windows")
 OUTCOMES = ("passed", "failed", "unverified")
+DESTINATIONS = ("simulator", "physical", "hosted", "local")
+CONTEXT_FIELDS = {"architecture", "destination"}
 MATRIX_FIELDS = {"revision", "configuration", "records"}
 RECORD_FIELDS = {
     "revision",
@@ -20,8 +22,21 @@ RECORD_FIELDS = {
 }
 
 
+def validate_context(record):
+    if "architecture" in record:
+        architecture = record["architecture"]
+        if not isinstance(architecture, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", architecture
+        ):
+            raise ValueError("Use a short public architecture identifier.")
+    if "destination" in record and record["destination"] not in DESTINATIONS:
+        raise ValueError(
+            "Use simulator, physical, hosted, or local as the destination."
+        )
+
+
 def checked_record(record, revision, configuration):
-    if not isinstance(record, dict) or record.keys() != RECORD_FIELDS:
+    if not isinstance(record, dict) or record.keys() - CONTEXT_FIELDS != RECORD_FIELDS:
         raise ValueError("Each record must have exactly the documented fields.")
     if record["revision"] != revision or record["configuration"] != configuration:
         raise ValueError(
@@ -35,6 +50,7 @@ def checked_record(record, revision, configuration):
             "Build and test outcomes must be passed, failed, or unverified."
         )
 
+    validate_context(record)
     timestamp = record["timestamp"]
     try:
         parsed = datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ")
@@ -84,7 +100,9 @@ def render_matrix(document):
         else:
             lines.append(
                 f"{platform}: build {record['build']}, test {record['test']} | "
-                f"{record['timestamp']} | {record['evidence']}"
+                f"{record['timestamp']} | {record['evidence']} | "
+                f"architecture {record.get('architecture', 'unspecified')}, "
+                f"destination {record.get('destination', 'unspecified')}"
             )
     return "\n".join(lines)
 

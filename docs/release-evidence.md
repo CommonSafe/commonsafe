@@ -18,6 +18,8 @@ This fictional example records a Mac build while leaving its tests unverified.
       "revision": "1234567890abcdef1234567890abcdef12345678",
       "configuration": "Release",
       "platform": "macOS",
+      "architecture": "arm64",
+      "destination": "hosted",
       "build": "passed",
       "test": "unverified",
       "timestamp": "2026-01-02T03:04:05Z",
@@ -29,14 +31,26 @@ This fictional example records a Mac build while leaving its tests unverified.
 
 Use `passed`, `failed`, or `unverified` for build and test separately. Give
 each platform one record with a UTC timestamp and a public run ID or other
-public evidence reference. Record architecture, simulator or physical-device
-context, and any test limitations with the evidence. Leave out raw logs and
-personal data. The recorder never opens evidence references.
+public evidence reference. Two optional fields describe the run.
+
+- `architecture` names the target architecture, such as `arm64` or `x86_64`.
+  Use 1–32 ASCII letters, digits, underscores or hyphens, starting with a
+  letter or digit.
+- `destination` describes a device target (`simulator` or `physical`) or a
+  runner (`hosted` or `local`). For a simulator on a hosted runner, use
+  `simulator` and keep the runner details with the linked evidence.
+
+Omit either field when unknown. The recorder prints `unspecified` for each
+omitted field on a supplied record. It never infers or verifies context,
+opens references, or changes outcomes. A record describes only one context
+for both build and test. Keep additional destinations and test limitations
+with the linked evidence. Leave out raw logs and personal data.
 
 The matrix lists macOS, iPhone, iPad, and Windows in that order. It marks absent
 records `missing`. Identical repeated records count once. Different records
-for the same platform, including separate attempts, require manual reconciliation
-before recording a result. Mixed revisions or configurations are rejected.
+for the same platform, including different contexts or separate attempts,
+require manual reconciliation before recording a result.
+Mixed revisions or configurations are rejected.
 
 A matrix records the claims supplied by its author. It does not verify the
 referenced artifacts, signing, packaging, or distribution, and it grants no
