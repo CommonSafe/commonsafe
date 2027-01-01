@@ -1,7 +1,5 @@
-name: Native acceptance experiment
+name: Native acceptance
 on:
-  push:
-    branches: [experiment/actual-native-acceptance]
   workflow_dispatch:
 permissions:
   contents: read
