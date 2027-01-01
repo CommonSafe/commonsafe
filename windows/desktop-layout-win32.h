@@ -36,7 +36,7 @@ inline bool resize(HWND dialog)
     std::array<Move,controlIds.size()> moves{};
     for (std::size_t i = 0; i < target.size(); ++i) {
         const auto& part = target.at(i);
-        const auto child = GetDlgItem(dialog,controlIds.at(static_cast<std::size_t>(part.part)));
+        const auto child = GetDlgItem(dialog,controlIds.at(i));
         RECT rect{part.x,part.y,part.x+part.w,part.y+part.h};
         if (!child || !MapDialogRect(dialog,&rect)) return false;
         moves.at(i) = {child,rect};

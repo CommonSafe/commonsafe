@@ -1,4 +1,5 @@
 #include "desktop-layout-win32.h"
+#include <windowsx.h>
 #include <iostream>
 namespace {
 constexpr int layoutStudyId=3100;
@@ -17,8 +18,9 @@ bool actual(HWND dialog) {
     RECT units{0,0,4,8};
     if (!GetClientRect(dialog,&client) || !MapDialogRect(dialog,&units) || !units.right || !units.bottom) return false;
     const auto expected=desktop_layout::placements(MulDiv(client.right,4,units.right),MulDiv(client.bottom,8,units.bottom));
-    for (const auto& p : expected) {
-        const auto id=desktop_layout::controlIds.at(static_cast<std::size_t>(p.part));
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        const auto& p = expected.at(i);
+        const auto id=desktop_layout::controlIds.at(i);
         auto child=GetDlgItem(dialog,id);
         RECT want{p.x,p.y,p.x+p.w,p.y+p.h};
         RECT got{};
@@ -42,8 +44,8 @@ int main() {
     const auto search=GetDlgItem(dialog,IDC_SEARCH);
     const auto list=GetDlgItem(dialog,IDC_ENTRIES);
     if (!search || !list || !SetWindowTextW(search,L"Workshop")) { DestroyWindow(dialog); return 1; }
-    SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Notes"));
-    SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Calendar"));
+    ListBox_AddString(list,L"Notes");
+    ListBox_AddString(list,L"Calendar");
     SendMessageW(list,LB_SETCURSEL,1,0);
     constexpr std::array<int,9> widths{554,720,1100,520,462,553,554,720,554};
     constexpr std::array<int,9> heights{270,340,650,340,270,650,340,340,270};

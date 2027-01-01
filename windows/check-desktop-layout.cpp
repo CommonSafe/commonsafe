@@ -1,10 +1,16 @@
 #include "desktop-layout.h"
 #include <array>
 #include <iostream>
+#include <stdexcept>
 namespace {
 using desktop_layout::Part;
 using desktop_layout::Placement;
-constexpr std::size_t index(Part part) { return static_cast<std::size_t>(part); }
+constexpr std::size_t index(Part part) {
+    for (std::size_t i = 0; i < desktop_layout::base.size(); ++i) {
+        if (desktop_layout::base.at(i).part == part) return i;
+    }
+    throw std::out_of_range("Unknown workspace part");
+}
 bool verify(int w,int h) {
     const auto p=desktop_layout::placements(w,h);
     for (std::size_t i=0;i<p.size();++i) {
@@ -28,8 +34,9 @@ bool verify(int w,int h) {
 }
 bool verifyCompact(int w, int h) {
     const auto p=desktop_layout::placements(w,h);
-    for (const auto& z:p) {
-        if (z.x<0 || z.y<0 || z.w<=0 || z.h<=0 || z.x+z.w>w || z.y+z.h>h) return false;
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        const auto& z = p.at(i);
+        if (z.part != desktop_layout::base.at(i).part || z.x<0 || z.y<0 || z.w<=0 || z.h<=0 || z.x+z.w>w || z.y+z.h>h) return false;
     }
     const auto& groups=p.at(index(Part::groupList));
     const auto& go=p.at(index(Part::groupAction));
