@@ -122,7 +122,6 @@ if __name__ == "__main__":
         signal.signal(sig, stop)
     with tempfile.TemporaryDirectory(prefix="commonsafe-layout-") as directory:
         build_dir = Path(directory).resolve()
-        os.environ["TMPDIR"] = str(build_dir)
         try:
             summary = measure(build_dir)
         except subprocess.CalledProcessError as error:
