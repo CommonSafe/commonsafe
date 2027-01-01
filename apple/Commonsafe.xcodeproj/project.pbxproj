@@ -13,6 +13,7 @@
 		09910333CA65F2147DD19A45 /* totp.kdbx in Resources */ = {isa = PBXBuildFile; fileRef = 1E6B780A103FDAE596E3C34B /* totp.kdbx */; };
 		0C8A92E2D63B336538A9E483 /* DesktopWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ABAADF8F07B95FF83FBDAE9 /* DesktopWorkspace.swift */; };
 		15FCB95B075B581C295001BE /* DesktopWorkspaceLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C9E4BEF002A6ABF44D7B04 /* DesktopWorkspaceLayout.swift */; };
+		C7A35D6378D25D6D18C4BB6D /* MobileEntryRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6544D2771E0F69C4765ECC /* MobileEntryRow.swift */; };
 		1C20938A2D5CC8FCE874A29A /* CreatedVaultMergePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B763DF60A9EB79404ADB958 /* CreatedVaultMergePanel.swift */; };
 		1E4253C8CC59D37907C3124D /* CommonsafeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB9E979F4D5616322B2028BE /* CommonsafeApp.swift */; };
 		24AC52B3BFC9FC6AEF9AE1E2 /* CreatedAttachmentImports.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FBE7DE37F8083EB53269551 /* CreatedAttachmentImports.swift */; };
@@ -49,6 +50,7 @@
 		83ABBA9035EF67BCDEF57473 /* CreatedVaultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13A01996FE0970D2A1E96A1 /* CreatedVaultView.swift */; };
 		8579C74301305E5250C7EC87 /* CreatedVaultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13A01996FE0970D2A1E96A1 /* CreatedVaultView.swift */; };
 		86F988DFC7233BDAF83F50C4 /* DesktopWorkspaceLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C9E4BEF002A6ABF44D7B04 /* DesktopWorkspaceLayout.swift */; };
+		D3836E4A5C0FCCDCC6EF3F98 /* MobileEntryRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6544D2771E0F69C4765ECC /* MobileEntryRow.swift */; };
 		8AECDEFF8D41D05A3840CF7F /* CreatedAttachmentImports.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FBE7DE37F8083EB53269551 /* CreatedAttachmentImports.swift */; };
 		8DAFA920662A9D9B1CA72123 /* VaultSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 571322798315DA7B65D6708F /* VaultSession.swift */; };
 		94A8BD29A2556CAB5A40F78A /* DesktopWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ABAADF8F07B95FF83FBDAE9 /* DesktopWorkspace.swift */; };
@@ -76,6 +78,7 @@
 		DD3CA9895F157F8419D6B313 /* duplicates.kdbx in Resources */ = {isa = PBXBuildFile; fileRef = C04448C097FA7FB670DDDCC1 /* duplicates.kdbx */; };
 		E676B481FC9B64444241D16B /* CreatedVaultModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A58655A74645526B96E330F /* CreatedVaultModel.swift */; };
 		E7BA686C6F07D77C03E95C4C /* DesktopWorkspaceLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C9E4BEF002A6ABF44D7B04 /* DesktopWorkspaceLayout.swift */; };
+		C0BF41780386B18E48E64260 /* MobileEntryRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6544D2771E0F69C4765ECC /* MobileEntryRow.swift */; };
 		F11C150621CEBE70571012D9 /* CreatedVaultEntryFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3859E8324638BFFA2DCF11F5 /* CreatedVaultEntryFields.swift */; };
 /* End PBXBuildFile section */
 
@@ -101,6 +104,7 @@
 		0932A4150864E297BBD2A175 /* Commonsafe.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Commonsafe.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		09AF807CD42AC6B91480521E /* Commonsafe.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Commonsafe.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		09C9E4BEF002A6ABF44D7B04 /* DesktopWorkspaceLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWorkspaceLayout.swift; sourceTree = "<group>"; };
+		DC6544D2771E0F69C4765ECC /* MobileEntryRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileEntryRow.swift; sourceTree = "<group>"; };
 		0FBE7DE37F8083EB53269551 /* CreatedAttachmentImports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatedAttachmentImports.swift; sourceTree = "<group>"; };
 		1E6B780A103FDAE596E3C34B /* totp.kdbx */ = {isa = PBXFileReference; path = totp.kdbx; sourceTree = "<group>"; };
 		2B763DF60A9EB79404ADB958 /* CreatedVaultMergePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatedVaultMergePanel.swift; sourceTree = "<group>"; };
@@ -157,6 +161,7 @@
 				5A211C9D0D77A8324112A0E3 /* CredentialClipboard.swift */,
 				8ABAADF8F07B95FF83FBDAE9 /* DesktopWorkspace.swift */,
 				09C9E4BEF002A6ABF44D7B04 /* DesktopWorkspaceLayout.swift */,
+				DC6544D2771E0F69C4765ECC /* MobileEntryRow.swift */,
 				FB3C4F4A99EFE0878B194E06 /* SyntheticEditorView.swift */,
 				B024DFF85DE940805EC37CE6 /* SyntheticFixtureModel.swift */,
 				E2F66A3D94F17EB83C3AD55C /* VaultEntryDetails.swift */,
@@ -453,6 +458,7 @@
 				08B208AFA59AA827FB5F808F /* CredentialClipboard.swift in Sources */,
 				B1550EEB7B37CFCC79E4C028 /* DesktopWorkspace.swift in Sources */,
 				86F988DFC7233BDAF83F50C4 /* DesktopWorkspaceLayout.swift in Sources */,
+				D3836E4A5C0FCCDCC6EF3F98 /* MobileEntryRow.swift in Sources */,
 				99990A3A132C0A3C3CF77A26 /* SyntheticEditorView.swift in Sources */,
 				4474048CBB4B40DA7A0B11CC /* SyntheticFixtureModel.swift in Sources */,
 				D4579991D729558789D52947 /* VaultEntryDetails.swift in Sources */,
@@ -479,6 +485,7 @@
 				AC6864309C2B82D0B0D19319 /* CredentialClipboard.swift in Sources */,
 				0C8A92E2D63B336538A9E483 /* DesktopWorkspace.swift in Sources */,
 				15FCB95B075B581C295001BE /* DesktopWorkspaceLayout.swift in Sources */,
+				C7A35D6378D25D6D18C4BB6D /* MobileEntryRow.swift in Sources */,
 				A8E078A81254563257849CA3 /* SyntheticEditorView.swift in Sources */,
 				52840D9ACCC748AC6CD3B13A /* SyntheticFixtureModel.swift in Sources */,
 				02C5E8B93520B4EA3F5FD89F /* VaultEntryDetails.swift in Sources */,
@@ -514,6 +521,7 @@
 				7C446F482E36FC065D5BE08A /* CredentialClipboard.swift in Sources */,
 				94A8BD29A2556CAB5A40F78A /* DesktopWorkspace.swift in Sources */,
 				E7BA686C6F07D77C03E95C4C /* DesktopWorkspaceLayout.swift in Sources */,
+				C0BF41780386B18E48E64260 /* MobileEntryRow.swift in Sources */,
 				CC3E4ECA5767EF48185F6FD8 /* SyntheticEditorView.swift in Sources */,
 				B1E7CB2D56693B05E1E368C5 /* SyntheticFixtureModel.swift in Sources */,
 				728AA9FF8DC4DA1A610334CC /* VaultEntryDetails.swift in Sources */,

@@ -79,8 +79,12 @@ struct VaultEntryList: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("entry-\(entry.id.uuidString)")
         #else
-        Button(entry.displayTitle) { select(entry) }
-            .accessibilityIdentifier("entry-\(entry.id.uuidString)")
+        Button {
+            select(entry)
+        } label: {
+            MobileEntryRow(title: entry.displayTitle)
+        }
+        .accessibilityIdentifier("entry-\(entry.id.uuidString)")
         #endif
     }
 }
