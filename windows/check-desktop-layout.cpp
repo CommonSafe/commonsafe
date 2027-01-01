@@ -236,6 +236,41 @@ bool verifyResponsive() {
     }
     return true;
 }
+bool verifyShortGrid(int w, int h) {
+    using enum Part;
+    const auto grid = desktop_layout::placements(w,h);
+    if (!disjoint(grid,w,h)) return false;
+    for (std::size_t i = 0; i < grid.size(); ++i) {
+        const auto& item = grid.at(i);
+        const auto& original = desktop_layout::base.at(i);
+        if (item.part != original.part || item.h < std::min(12,original.h)) return false;
+    }
+    for (const auto part : {search,open,close,groupAction,reveal,showCode,userField,urlField,passwordField}) {
+        if (grid.at(index(part)).h < desktop_layout::base.at(index(part)).h) return false;
+    }
+    const auto& groups = grid.at(index(groupList));
+    const auto& tree = grid.at(index(entries));
+    const auto& footer = grid.at(index(footerRule));
+    return groups.h >= 54 && tree.h >= 54 && groups.w >= 96 && tree.w >= 134 &&
+        grid.at(index(search)).w >= 152 && grid.at(index(reveal)).w >= 110 &&
+        grid.at(index(showCode)).w >= 110 && footer.y == h-14 && footer.w == w;
+}
+
+bool verifyShortFrames() {
+    // 1028 x 749 client, native base units 11 x 28 and 13 x 32 pixels.
+    if (!verifyShortGrid(374,214) || !verifyShortGrid(316,187)) return false;
+    for (int h = 187; h < 265; ++h) {
+        for (int w = 300; w <= 1100; ++w) {
+            if (!verifyShortGrid(w,h)) {
+                std::cerr << "FAIL short client " << w << " x " << h << '\n';
+                return false;
+            }
+        }
+    }
+    std::cout << "PASS 62478 short client sizes with 26 disjoint controls and two full rows per list\n";
+    return true;
+}
+
 bool verifyLiveSizes() {
     for (int w = 300; w <= 1100; ++w) {
         for (int h : {270,271,340,650}) {
@@ -260,6 +295,7 @@ bool verifyLiveSizes() {
 }
 int main() {
     if (!verifyLiveSizes()) return 1;
+    if (!verifyShortFrames()) return 1;
     if (!verifyHeader()) {
         std::cerr << "FAIL responsive search header\n";
         return 1;

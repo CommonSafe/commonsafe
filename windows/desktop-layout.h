@@ -64,7 +64,8 @@ inline constexpr std::array<Placement,26> narrowBase{{
     {Part::passwordField,158,171,130,35},
     {Part::fieldRule,158,209,130,1},
     {Part::showCode,178,212,110,17},
-    {Part::code,158,231,130,12},
+    // Allow the longest inline status at larger dialog fonts.
+    {Part::code,149,231,148,12},
     {Part::footerRule,0,249,300,1},
     {Part::statusLabel,12,254,276,12},
     {Part::open,128,10,78,17},
@@ -122,10 +123,69 @@ constexpr auto narrowPlacements(int width, int height) {
     return applyGrowth(narrowBase,growth);
 }
 
+// A desktop can cap the client below the requested tracking minimum.
+// Keep two 26-DLU rows plus border space in each list. Move Go to group
+// alongside search and use inline detail labels without shrinking the edits
+// vertically. The ordinary tracking minimum and tab order are unchanged.
+inline constexpr int shortHeight = 187;
+constexpr auto shortPlacements(int width, int height) {
+    const int extra = height - shortHeight;
+    const int footer = height - 14;
+    const bool columns = width >= wideWidth;
+    const int rail = columns ? 108 : 2;
+    const int divider = columns ? 308 + (width - wideWidth) / 2 : 142 + (width - narrowWidth) / 4;
+    const int listX = columns ? 114 : 4;
+    const int groupRight = columns ? rail : divider;
+    const int groupHeight = columns ? footer - 52 : 54 + extra / 3;
+    const int headingY = columns ? 39 : 52 + groupHeight;
+    const int left = divider + 4;
+    const int right = width - 4;
+    const int body = right - left;
+    const int gap = extra / 6;
+    struct Rect { int x; int y; int w; int h; };
+    const std::array<Rect,26> geometry{{
+        {4,2,62,15},
+        {84,22,54,12},
+        {140,19,width-144,17},
+        {0,37,width,1},
+        {rail,38,1,footer-38},
+        {listX,headingY,divider-listX-4,12},
+        {listX,headingY+12,divider-listX-4,footer-headingY-13},
+        {divider,38,1,footer-38},
+        {left,39,body,12},
+        {left,54+gap,54,12},
+        {left+56,52+gap,body-56,16},
+        {left,72+2*gap,54,12},
+        {left+56,70+2*gap,body-56,16},
+        {right-110,87+3*gap,110,17},
+        {left,90+3*gap,body-112,12},
+        {left,105+4*gap,body,35},
+        {left,141+5*gap,body,1},
+        {right-110,143+6*gap,110,17},
+        {left,161+6*gap,body,12},
+        {0,footer,width,1},
+        {4,footer+1,width-8,12},
+        {width-164,1,78,17},
+        {width-80,1,76,17},
+        {4,39,groupRight-8,12},
+        {4,51,groupRight-8,groupHeight},
+        {4,19,76,17}
+    }};
+    auto result = base;
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        auto& placement = result.at(i);
+        const auto& rect = geometry.at(i);
+        placement.x = rect.x;
+        placement.y = rect.y;
+        placement.w = rect.w;
+        placement.h = rect.h;
+    }
+    return result;
+}
+
 constexpr auto placements(int width, int height) {
-    // Windows may cap the outer frame below the requested tracking size.
-    // Use the five spare units above the footer before the last value meets it.
-    if (constexpr int shortest = minHeight - 5; height < shortest) height = shortest;
+    if (height < minHeight - 5)
+        return shortPlacements(width,height < shortHeight ? shortHeight : height);
     if (width < minWidth) return narrowPlacements(width,height);
     const bool compact = width < wideWidth;
     const int baseWidth = compact ? minWidth : wideWidth;
