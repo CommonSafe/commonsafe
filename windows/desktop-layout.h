@@ -1,7 +1,8 @@
 #pragma once
 #include <array>
+#include <cstddef>
 namespace desktop_layout {
-enum class Part { title, searchLabel, search, headerRule, groupRule, entriesHeading, entries,
+enum class Part : std::size_t { title, searchLabel, search, headerRule, groupRule, entriesHeading, entries,
     detailRule, detailHeading, userLabel, userField, urlLabel, urlField, reveal,
     passwordLabel, passwordField, fieldRule, showCode, code, footerRule, statusLabel,
     open, close, groupsHeading, groupList, groupAction };
@@ -44,7 +45,9 @@ constexpr auto placements(int width, int height) {
     const int baseWidth = compact ? minWidth : wideWidth;
     const int horizontal = width > baseWidth ? width - baseWidth : 0;
     const int vertical = height > minHeight ? height - minHeight : 0;
-    const int railExtra = compact ? 0 : (horizontal / 6 < 45 ? horizontal / 6 : 45);
+    const int railGrowth = horizontal / 6;
+    const int cappedRailGrowth = railGrowth < 45 ? railGrowth : 45;
+    const int railExtra = compact ? 0 : cappedRailGrowth;
     const int listExtra = compact ? horizontal / 3 : (horizontal - railExtra) / 2;
     const int groupExtra = compact ? listExtra : railExtra;
     const int groupHeightExtra = compact ? vertical / 3 : vertical;
@@ -52,26 +55,42 @@ constexpr auto placements(int width, int height) {
     const int detailShift = railExtra + listExtra;
     const int detailExtra = horizontal - detailShift;
     auto result = compact ? compactBase : base;
-    for (auto& p : result) {
-        switch (p.part) {
-        case Part::headerRule: case Part::search: p.w += horizontal; break;
-        case Part::open: case Part::close: p.x += horizontal; break;
-        case Part::groupRule: p.x += railExtra; p.h += vertical; break;
-        case Part::entriesHeading: p.x += railExtra; p.w += listExtra; p.y += entryShift; break;
-        case Part::entries: p.x += railExtra; p.w += listExtra; p.y += entryShift; p.h += vertical-entryShift; break;
-        case Part::detailRule: p.x += detailShift; p.h += vertical; break;
-        case Part::detailHeading: case Part::userField: case Part::urlField:
-        case Part::passwordField: case Part::fieldRule: case Part::code:
-            p.x += detailShift; p.w += detailExtra; break;
-        case Part::userLabel: case Part::urlLabel: case Part::passwordLabel:
-            p.x += detailShift; break;
-        case Part::reveal: case Part::showCode: p.x += horizontal; break;
-        case Part::footerRule: case Part::statusLabel: p.w += horizontal; p.y += vertical; break;
-        case Part::groupsHeading: p.w += groupExtra; break;
-        case Part::groupList: p.w += groupExtra; p.h += groupHeightExtra; break;
-        case Part::groupAction: p.w += groupExtra; p.y += groupHeightExtra; break;
-        case Part::title: case Part::searchLabel: break;
-        }
+    struct Growth { int x; int y; int w; int h; };
+    const std::array<Growth,26> growth{{
+        {0,0,0,0},                          // Title
+        {0,0,0,0},                          // Search label
+        {0,0,horizontal,0},                 // Search
+        {0,0,horizontal,0},                 // Header divider
+        {railExtra,0,0,vertical},           // Groups divider
+        {railExtra,entryShift,listExtra,0}, // Entries heading
+        {railExtra,entryShift,listExtra,vertical-entryShift}, // Entries
+        {detailShift,0,0,vertical},         // Details divider
+        {detailShift,0,detailExtra,0},      // Details heading
+        {detailShift,0,0,0},                // Username label
+        {detailShift,0,detailExtra,0},      // Username
+        {detailShift,0,0,0},                // URL label
+        {detailShift,0,detailExtra,0},      // URL
+        {horizontal,0,0,0},                 // Reveal button
+        {detailShift,0,0,0},                // Password label
+        {detailShift,0,detailExtra,0},      // Password field
+        {detailShift,0,detailExtra,0},      // Field divider
+        {horizontal,0,0,0},                 // Code button
+        {detailShift,0,detailExtra,0},      // Code
+        {0,vertical,horizontal,0},          // Footer divider
+        {0,vertical,horizontal,0},          // Status
+        {horizontal,0,0,0},                 // Open
+        {horizontal,0,0,0},                 // Close
+        {0,0,groupExtra,0},                 // Groups heading
+        {0,0,groupExtra,groupHeightExtra},  // Groups list
+        {0,groupHeightExtra,groupExtra,0}   // Groups action
+    }};
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        auto& placement = result.at(i);
+        const auto& delta = growth.at(i);
+        placement.x += delta.x;
+        placement.y += delta.y;
+        placement.w += delta.w;
+        placement.h += delta.h;
     }
     return result;
 }

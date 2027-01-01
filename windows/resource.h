@@ -1,3 +1,6 @@
+#ifndef COMMONSAFE_RESOURCE_H
+#define COMMONSAFE_RESOURCE_H
+
 #define IDD_MAIN 101
 #define IDC_STATUS 1001
 #define IDC_OPEN 1002
@@ -97,6 +100,9 @@
 #define IDC_DRAFT_CLOSE_NOTICE 1095
 #define IDC_DRAFT_KEEP_OPEN 1096
 #define IDC_DRAFT_DISCARD_CLOSE 1097
+// Windows resource scripts require integer macros; C++ uses typed constants.
+// The native layout adapter test verifies the two sets of IDs agree.
+#ifdef RC_INVOKED
 #define IDC_WORKSPACE_TITLE 1098
 #define IDC_ENTRIES_HEADING 1099
 #define IDC_DETAILS_HEADING 1100
@@ -112,3 +118,21 @@
 #define IDC_WORKSPACE_PASSWORD_LABEL 1109
 #define IDC_WORKSPACE_FIELD_SEPARATOR 1110
 #define IDC_WORKSPACE_FOOTER_SEPARATOR 1111
+#else
+inline constexpr int IDC_WORKSPACE_TITLE = 1098;
+inline constexpr int IDC_ENTRIES_HEADING = 1099;
+inline constexpr int IDC_DETAILS_HEADING = 1100;
+inline constexpr int IDC_GROUPS_HEADING = 1101;
+inline constexpr int IDC_GROUP_NAV = 1102;
+inline constexpr int IDC_GO_TO_GROUP = 1103;
+inline constexpr int IDC_WORKSPACE_HEADER_SEPARATOR = 1104;
+inline constexpr int IDC_WORKSPACE_GROUP_SEPARATOR = 1105;
+inline constexpr int IDC_WORKSPACE_DETAIL_SEPARATOR = 1106;
+inline constexpr int IDC_WORKSPACE_USER_LABEL = 1107;
+inline constexpr int IDC_WORKSPACE_URL_LABEL = 1108;
+inline constexpr int IDC_WORKSPACE_PASSWORD_LABEL = 1109;
+inline constexpr int IDC_WORKSPACE_FIELD_SEPARATOR = 1110;
+inline constexpr int IDC_WORKSPACE_FOOTER_SEPARATOR = 1111;
+#endif
+
+#endif

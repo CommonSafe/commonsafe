@@ -13,15 +13,19 @@ bool sized(HWND dialog, int width, int height) {
     return desktop_layout::resize(dialog);
 }
 bool actual(HWND dialog) {
-    RECT client{}, units{0,0,4,8};
+    RECT client{};
+    RECT units{0,0,4,8};
     if (!GetClientRect(dialog,&client) || !MapDialogRect(dialog,&units) || !units.right || !units.bottom) return false;
     const auto expected=desktop_layout::placements(MulDiv(client.right,4,units.right),MulDiv(client.bottom,8,units.bottom));
     for (const auto& p : expected) {
         const auto id=desktop_layout::controlIds.at(static_cast<std::size_t>(p.part));
         auto child=GetDlgItem(dialog,id);
-        RECT want{p.x,p.y,p.x+p.w,p.y+p.h}, got{};
+        RECT want{p.x,p.y,p.x+p.w,p.y+p.h};
+        RECT got{};
         if (!child || !MapDialogRect(dialog,&want) || !GetWindowRect(child,&got)) return false;
-        MapWindowPoints(nullptr,dialog,reinterpret_cast<POINT*>(&got),2);
+        std::array<POINT,2> corners{{{got.left,got.top},{got.right,got.bottom}}};
+        MapWindowPoints(nullptr,dialog,corners.data(),static_cast<UINT>(corners.size()));
+        got = {corners[0].x,corners[0].y,corners[1].x,corners[1].y};
         if (!EqualRect(&want,&got)) { std::cerr << "Unexpected rectangle for control " << id << '\n'; return false; }
         if (!(GetWindowLongPtrW(child,GWL_STYLE) & WS_VISIBLE)) return false;
     }
@@ -32,8 +36,7 @@ int main() {
     const auto dialog=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(layoutStudyId),
         nullptr,studyProc,0);
     if (!dialog) return 1;
-    MINMAXINFO bounds{};
-    if (!desktop_layout::minimumWindow(dialog,&bounds) || bounds.ptMinTrackSize.x<=0 || bounds.ptMinTrackSize.y<=0) {
+    if (MINMAXINFO bounds{}; !desktop_layout::minimumWindow(dialog,&bounds) || bounds.ptMinTrackSize.x<=0 || bounds.ptMinTrackSize.y<=0) {
         DestroyWindow(dialog); return 1;
     }
     const auto search=GetDlgItem(dialog,IDC_SEARCH);
