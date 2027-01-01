@@ -1,6 +1,7 @@
 #include "desktop-layout-win32.h"
 #include <windowsx.h>
-#include <commctrl.h>
+#include <CommCtrl.h>
+#include <string>
 #include <iostream>
 namespace {
 constexpr int layoutStudyId=3100;
@@ -104,7 +105,7 @@ bool treeFits(HWND tree, HTREEITEM item) {
         label.right+2 <= client.right && label.bottom <= client.bottom;
 }
 
-bool probe(HWND dialog, HFONT heading) {
+bool populateList(HWND dialog, HFONT heading) {
     const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
     const auto list = GetDlgItem(dialog,IDC_GROUP_NAV);
     const auto search = GetDlgItem(dialog,IDC_SEARCH);
@@ -121,9 +122,14 @@ bool probe(HWND dialog, HFONT heading) {
     for (int i = 0; i < 10; ++i) {
         if (ListBox_AddString(list,L"Annex") < 0) return false;
     }
+    return true;
+}
+
+struct TreeItems { HTREEITEM root; HTREEITEM child; };
+TreeItems populateTree(HWND tree) {
     std::array<wchar_t,64> rootText{};
-    if (wcscpy_s(rootText.data(),rootText.size(),groupName)) return false;
-    wchar_t childText[] = L"Workshop reservations";
+    if (wcscpy_s(rootText.data(),rootText.size(),groupName)) return {};
+    std::wstring childText = L"Workshop reservations";
     TVINSERTSTRUCTW insert{};
     insert.hParent = TVI_ROOT;
     insert.hInsertAfter = TVI_LAST;
@@ -132,39 +138,55 @@ bool probe(HWND dialog, HFONT heading) {
     insert.item.state = TVIS_BOLD;
     insert.item.pszText = rootText.data();
     const auto root = TreeView_InsertItem(tree,&insert);
-    if (!root) return false;
+    if (!root) return {};
     insert.hParent = root;
     insert.item.mask = TVIF_TEXT;
-    insert.item.pszText = childText;
+    insert.item.pszText = childText.data();
     const auto child = TreeView_InsertItem(tree,&insert);
-    if (!child || !TreeView_Expand(tree,root,TVE_EXPAND) || !TreeView_SelectItem(tree,child)) return false;
+    if (!child || !TreeView_Expand(tree,root,TVE_EXPAND) || !TreeView_SelectItem(tree,child)) return {};
     // Include enough siblings to require the native vertical scrollbar.
-    wchar_t siblingText[] = L"Workshop";
-    insert.item.pszText = siblingText;
+    std::wstring siblingText = L"Workshop";
+    insert.item.pszText = siblingText.data();
     for (int i = 0; i < 10; ++i) {
-        if (!TreeView_InsertItem(tree,&insert)) return false;
+        if (!TreeView_InsertItem(tree,&insert)) return {};
     }
+    return {root,child};
+}
+
+bool populatedCaptionsFit(HWND dialog, HWND tree, HWND list, TreeItems items) {
+    bool passed = true;
+    for (int id : {IDC_SEARCH_LABEL,IDC_WORKSPACE_TITLE,IDC_GROUPS_HEADING,IDC_ENTRIES_HEADING,
+                   IDC_DETAILS_HEADING,IDC_WORKSPACE_USER_LABEL,IDC_WORKSPACE_URL_LABEL,
+                   IDC_GO_TO_GROUP,IDC_OPEN,IDCANCEL,IDC_STATUS}) {
+        if (!captionFits(dialog,id)) passed = false;
+    }
+    if (!captionFits(dialog,IDC_SEARCH)) passed = false;
+    if (!rowFits(list)) passed = false;
+    if (!treeFits(tree,items.root)) passed = false;
+    if (!treeFits(tree,items.child)) passed = false;
+    return passed;
+}
+
+bool probe(HWND dialog, HFONT heading) {
+    const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
+    const auto list = GetDlgItem(dialog,IDC_GROUP_NAV);
+    const auto search = GetDlgItem(dialog,IDC_SEARCH);
+    if (!populateList(dialog,heading)) return false;
+    const auto items = populateTree(tree);
+    if (!items.root || !items.child) return false;
     bool passed = true;
     for (int width : {554,553,462,461,360,320,300,301,462,554,720}) {
         RECT client{};
         if (!sized(dialog,width,270) || IsWindowVisible(dialog) || !actual(dialog) ||
             !GetClientRect(dialog,&client)) return false;
         std::cout << "Width " << width << " client " << client.right << "x" << client.bottom << '\n';
-        std::array<wchar_t,64> query{};
-        if (!(GetWindowLongPtrW(tree,GWL_STYLE) & WS_VSCROLL) ||
+        if (std::array<wchar_t,64> query{};
+            !(GetWindowLongPtrW(tree,GWL_STYLE) & WS_VSCROLL) ||
             !(GetWindowLongPtrW(list,GWL_STYLE) & WS_VSCROLL) ||
             !GetWindowTextW(search,query.data(),static_cast<int>(query.size())) ||
-            lstrcmpW(query.data(),queryText) || TreeView_GetSelection(tree)!=child ||
-            !(TreeView_GetItemState(tree,child,TVIS_SELECTED) & TVIS_SELECTED)) return false;
-        for (int id : {IDC_SEARCH_LABEL,IDC_WORKSPACE_TITLE,IDC_GROUPS_HEADING,IDC_ENTRIES_HEADING,
-                       IDC_DETAILS_HEADING,IDC_WORKSPACE_USER_LABEL,IDC_WORKSPACE_URL_LABEL,
-                       IDC_GO_TO_GROUP,IDC_OPEN,IDCANCEL,IDC_STATUS}) {
-            if (!captionFits(dialog,id)) passed = false;
-        }
-        if (!captionFits(dialog,IDC_SEARCH)) passed = false;
-        if (!rowFits(list)) passed = false;
-        if (!treeFits(tree,root)) passed = false;
-        if (!treeFits(tree,child)) passed = false;
+            lstrcmpW(query.data(),queryText) || TreeView_GetSelection(tree)!=items.child ||
+            !(TreeView_GetItemState(tree,items.child,TVIS_SELECTED) & TVIS_SELECTED)) return false;
+        if (!populatedCaptionsFit(dialog,tree,list,items)) passed = false;
     }
     return passed;
 }
@@ -229,8 +251,8 @@ int main() {
         return 1;
     }
     std::cout << "PASS 14 native adapter transitions per font, 5 captions fit, all 26 positions and fictional state preserved\n";
-    const INITCOMMONCONTROLSEX controls{sizeof(INITCOMMONCONTROLSEX),ICC_TREEVIEW_CLASSES};
-    if (!InitCommonControlsEx(&controls)) return 1;
+    if (const INITCOMMONCONTROLSEX controls{sizeof(INITCOMMONCONTROLSEX),ICC_TREEVIEW_CLASSES};
+        !InitCommonControlsEx(&controls)) return 1;
     bool ok = true;
     for (int resource : {3110,3111,3112,3113}) {
         if (!readability(resource)) ok = false;

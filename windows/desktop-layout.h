@@ -45,39 +45,87 @@ inline constexpr std::array<Placement,26> compactBase{{
 }};
 // Below the single-row threshold, wrap search under the fixed actions.
 // Keep both lists and the entire detail surface in the existing tab order.
+inline constexpr std::array<Placement,26> narrowBase{{
+    {Part::title,10,12,62,15},
+    {Part::searchLabel,10,37,54,12},
+    {Part::search,66,34,222,17},
+    {Part::headerRule,0,57,300,1},
+    {Part::groupRule,2,58,1,191},
+    {Part::entriesHeading,10,160,130,15},
+    {Part::entries,6,178,134,64},
+    {Part::detailRule,146,58,1,191},
+    {Part::detailHeading,158,60,130,15},
+    {Part::userLabel,158,76,130,12},
+    {Part::userField,158,89,130,16},
+    {Part::urlLabel,158,107,130,12},
+    {Part::urlField,158,120,130,16},
+    {Part::reveal,178,151,110,17},
+    {Part::passwordLabel,158,138,130,12},
+    {Part::passwordField,158,171,130,35},
+    {Part::fieldRule,158,209,130,1},
+    {Part::showCode,178,212,110,17},
+    {Part::code,158,231,130,12},
+    {Part::footerRule,0,249,300,1},
+    {Part::statusLabel,12,254,276,12},
+    {Part::open,128,10,78,17},
+    {Part::close,212,10,76,17},
+    {Part::groupsHeading,10,61,130,15},
+    {Part::groupList,6,78,134,56},
+    {Part::groupAction,6,138,134,17}
+}};
+struct Growth { int x; int y; int w; int h; };
+
+constexpr auto applyGrowth(std::array<Placement,26> result, const std::array<Growth,26>& growth) {
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        auto& placement = result.at(i);
+        const auto& delta = growth.at(i);
+        placement.x += delta.x;
+        placement.y += delta.y;
+        placement.w += delta.w;
+        placement.h += delta.h;
+    }
+    return result;
+}
+
 constexpr auto narrowPlacements(int width, int height) {
+    const int horizontal = width - narrowWidth;
     const int extra = height - minHeight;
     const int groups = extra / 3;
-    // Match the compact rail at the breakpoint. Allow for both native
-    // scrollbars, the root expander and an indented selected child.
-    constexpr int rail = 146;
-    const int left = rail + 12;
-    const int body = width - left - 12;
-    const int action = width - 122;
-    return std::array<Placement,26>{{
-        {Part::title,10,12,62,15},{Part::searchLabel,10,37,54,12},
-        {Part::search,66,34,width-78,17},{Part::headerRule,0,57,width,1},
-        {Part::groupRule,2,58,1,height-79},
-        {Part::entriesHeading,10,160+groups,rail-16,15},
-        {Part::entries,6,178+groups,rail-12,64+extra-groups},
-        {Part::detailRule,rail,58,1,height-79},{Part::detailHeading,left,60,body,15},
-        {Part::userLabel,left,76,body,12},{Part::userField,left,89,body,16},
-        {Part::urlLabel,left,107,body,12},{Part::urlField,left,120,body,16},
-        {Part::reveal,action,151,110,17},{Part::passwordLabel,left,138,body,12},
-        {Part::passwordField,left,171,body,35},{Part::fieldRule,left,209,body,1},
-        {Part::showCode,action,212,110,17},{Part::code,left,231,body,12},
-        {Part::footerRule,0,height-21,width,1},{Part::statusLabel,12,height-16,width-24,12},
-        {Part::open,width-172,10,78,17},{Part::close,width-88,10,76,17},
-        {Part::groupsHeading,10,61,rail-16,15},{Part::groupList,6,78,rail-12,56+groups},
-        {Part::groupAction,6,138+groups,rail-12,17}
+    const std::array<Growth,26> growth{{
+        {0,0,0,0},
+        {0,0,0,0},
+        {0,0,horizontal,0},
+        {0,0,horizontal,0},
+        {0,0,0,extra},
+        {0,groups,0,0},
+        {0,groups,0,extra-groups},
+        {0,0,0,extra},
+        {0,0,horizontal,0},
+        {0,0,horizontal,0},
+        {0,0,horizontal,0},
+        {0,0,horizontal,0},
+        {0,0,horizontal,0},
+        {horizontal,0,0,0},
+        {0,0,horizontal,0},
+        {0,0,horizontal,0},
+        {0,0,horizontal,0},
+        {horizontal,0,0,0},
+        {0,0,horizontal,0},
+        {0,extra,horizontal,0},
+        {0,extra,horizontal,0},
+        {horizontal,0,0,0},
+        {horizontal,0,0,0},
+        {0,0,0,0},
+        {0,0,0,groups},
+        {0,groups,0,0}
     }};
+    return applyGrowth(narrowBase,growth);
 }
 
 constexpr auto placements(int width, int height) {
     // Windows may cap the outer frame below the requested tracking size.
     // Use the five spare units above the footer before the last value meets it.
-    constexpr int shortest = minHeight - 5;
-    if (height < shortest) height = shortest;
+    if (constexpr int shortest = minHeight - 5; height < shortest) height = shortest;
     if (width < minWidth) return narrowPlacements(width,height);
     const bool compact = width < wideWidth;
     const int baseWidth = compact ? minWidth : wideWidth;
@@ -95,8 +143,6 @@ constexpr auto placements(int width, int height) {
     const int entryShift = compact ? groupHeightExtra : 0;
     const int detailShift = railExtra + listExtra;
     const int detailExtra = horizontal - detailShift;
-    auto result = compact ? compactBase : base;
-    struct Growth { int x; int y; int w; int h; };
     const std::array<Growth,26> growth{{
         {0,0,0,0},                          // Title
         {searchShift,0,0,0},                // Search label
@@ -125,14 +171,6 @@ constexpr auto placements(int width, int height) {
         {0,0,groupExtra,groupHeightExtra},  // Groups list
         {0,groupHeightExtra,groupExtra,0}   // Groups action
     }};
-    for (std::size_t i = 0; i < result.size(); ++i) {
-        auto& placement = result.at(i);
-        const auto& delta = growth.at(i);
-        placement.x += delta.x;
-        placement.y += delta.y;
-        placement.w += delta.w;
-        placement.h += delta.h;
-    }
-    return result;
+    return applyGrowth(compact ? compactBase : base,growth);
 }
 }

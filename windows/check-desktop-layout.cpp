@@ -236,13 +236,12 @@ bool verifyResponsive() {
     }
     return true;
 }
-}
-int main() {
+bool verifyLiveSizes() {
     for (int w = 300; w <= 1100; ++w) {
         for (int h : {270,271,340,650}) {
             if (!verifyLiveGrid(w,h)) {
                 std::cerr << "FAIL live grid " << w << " x " << h << '\n';
-                return 1;
+                return false;
             }
         }
     }
@@ -252,10 +251,15 @@ int main() {
         for (int h = 265; h < 270; ++h) {
             if (!disjoint(desktop_layout::placements(w,h),w,h)) {
                 std::cerr << "FAIL capped frame " << w << " x " << h << '\n';
-                return 1;
+                return false;
             }
         }
     }
+    return true;
+}
+}
+int main() {
+    if (!verifyLiveSizes()) return 1;
     if (!verifyHeader()) {
         std::cerr << "FAIL responsive search header\n";
         return 1;
