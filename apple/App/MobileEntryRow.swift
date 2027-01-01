@@ -38,9 +38,22 @@ struct MobileEntryRow: View {
 }
 
 struct EmptyEntryListStyle: ViewModifier {
+    #if os(macOS)
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var secondaryText: Color {
+        scheme == .light && contrast == .standard ? .primary.opacity(0.7) : .secondary
+    }
+    #endif
+
     func body(content: Content) -> some View {
         content
+            #if os(macOS)
+            .foregroundStyle(secondaryText)
+            #else
             .foregroundStyle(.secondary)
+            #endif
             #if os(iOS)
             .font(.callout)
             .lineLimit(nil)

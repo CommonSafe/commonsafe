@@ -26,3 +26,4 @@ run_layout MobileWorkspaceWidthHeadless MobileWorkspaceWidth
 run_layout DesktopWorkspaceLayoutHeadless DesktopWorkspaceLayout
 run_layout ImportLayoutHeadless ImportPresentation -D COMMONSAFE_SYNTHETIC_EDITOR
 run_layout CheckupPresentationHeadless CheckupPresentation -D COMMONSAFE_SYNTHETIC_EDITOR
+run_layout DesktopListContrastHeadless DesktopWorkspaceLayout "$apple/App/MobileEntryRow.swift"
