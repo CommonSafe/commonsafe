@@ -86,6 +86,13 @@ def measure(build):
     return summarize(data["files"], components, harnesses)
 
 
+def valid_counts(row):
+    if not isinstance(row, dict):
+        return False
+    total, hit = row.get("count"), row.get("covered")
+    return type(total) is int and type(hit) is int and total > 0 and 0 <= hit <= total
+
+
 def summarize(files, components, harnesses):
     summaries = {Path(row["filename"]): row["summary"] for row in files}
     if (
@@ -100,10 +107,8 @@ def summarize(files, components, harnesses):
         )
     counts = []
     for metric in ("regions", "functions", "lines"):
-        rows = [summaries[source][metric] for source in components]
-        if any(
-            row["count"] <= 0 or not 0 <= row["covered"] <= row["count"] for row in rows
-        ):
+        rows = [summaries[source].get(metric) for source in components]
+        if not all(valid_counts(row) for row in rows):
             raise SystemExit(f"Invalid layout {metric} summary")
         hit = sum(row["covered"] for row in rows)
         total = sum(row["count"] for row in rows)
