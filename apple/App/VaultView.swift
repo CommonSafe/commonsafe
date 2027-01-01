@@ -137,7 +137,7 @@ struct VaultView: View {
         .frame(maxWidth: session == nil ? 480 : .infinity)
         #else
         .padding(24)
-        .frame(minWidth: 240, maxWidth: 480)
+        .modifier(MobileWorkspaceWidth(expanded: session != nil))
         #endif
         .privacySensitive()
         .opacity(canShowVault ? 1 : 0)
