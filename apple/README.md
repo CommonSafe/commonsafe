@@ -11,6 +11,12 @@ rustup run 1.100.0 cargo fetch --locked
 
 For a universal Mac release, also install `x86_64-apple-darwin`. For an Intel simulator build, install `x86_64-apple-ios`. Xcode keeps the Cargo build products in DerivedData.
 
+## Standalone layout tests
+
+From the repository root on macOS with Xcode selected, run `sh apple/scripts/check-layout.sh` to measure the SwiftUI components with fictional content. This check needs no Rust build, simulator or app launch.
+
+For iOS, choose an already-booted simulator from `xcrun simctl list devices available` and run `sh apple/scripts/check-ios-layout.sh "$IPHONE_SIMULATOR_ID"` with its UDID. The script uses Python 3 to check the destination and runs only the fictional empty-list and group-heading tests. It leaves simulator power state unchanged. Neither local runner launches the app or changes required CI checks.
+
 ## Build and verify
 
 Run the following from the repository root with a logged-in Mac desktop. Choose available simulator IDs from `xcrun simctl list devices available`.
