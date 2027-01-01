@@ -1,5 +1,8 @@
 #pragma once
 #include "desktop-layout.h"
+#include <algorithm>
+#include <array>
+#include <iterator>
 #include <optional>
 #include <vector>
 
@@ -26,30 +29,18 @@ inline constexpr int minimumWidth = 118 + 126 + 12;
 
 inline Workspace columns(int width, int height) {
     Workspace result{width < wideWidth ? Mode::compact : Mode::wide, std::nullopt, {}};
-    for (const auto& item : placements(width, height)) {
-        switch (item.part) {
-        case Part::title:
-        case Part::searchLabel:
-        case Part::search:
-        case Part::headerRule:
-        case Part::groupsHeading:
-        case Part::groupList:
-        case Part::groupAction:
-        case Part::entriesHeading:
-        case Part::entries:
-        case Part::detailHeading:
-        case Part::userLabel:
-        case Part::userField:
-        case Part::urlLabel:
-        case Part::urlField:
-        case Part::footerRule:
-        case Part::statusLabel:
-            result.parts.push_back(item);
-            break;
-        default:
-            break;
-        }
-    }
+    constexpr std::array visible{
+        Part::title, Part::searchLabel, Part::search, Part::headerRule,
+        Part::groupsHeading, Part::groupList, Part::groupAction,
+        Part::entriesHeading, Part::entries, Part::detailHeading,
+        Part::userLabel, Part::userField, Part::urlLabel, Part::urlField,
+        Part::footerRule, Part::statusLabel
+    };
+    const auto layout = placements(width, height);
+    std::copy_if(layout.begin(), layout.end(), std::back_inserter(result.parts),
+        [&visible](const Placement& item) {
+            return std::find(visible.begin(), visible.end(), item.part) != visible.end();
+        });
     return result;
 }
 
@@ -73,20 +64,26 @@ inline std::optional<Workspace> compose(int width, int height, Pane current) {
     const int bottom = height - 28;
     switch (current) {
     case Pane::groups:
-        result.parts.push_back({Part::groupsHeading,96,43,width-108,15});
-        result.parts.push_back({Part::groupList,12,66,bodyWidth,bottom-66-23});
-        result.parts.push_back({Part::groupAction,12,bottom-17,bodyWidth,17});
+        result.parts.insert(result.parts.end(), {
+            {Part::groupsHeading,96,43,width-108,15},
+            {Part::groupList,12,66,bodyWidth,bottom-66-23},
+            {Part::groupAction,12,bottom-17,bodyWidth,17}
+        });
         break;
     case Pane::entries:
-        result.parts.push_back({Part::entriesHeading,96,43,width-108,15});
-        result.parts.push_back({Part::entries,12,66,bodyWidth,bottom-66});
+        result.parts.insert(result.parts.end(), {
+            {Part::entriesHeading,96,43,width-108,15},
+            {Part::entries,12,66,bodyWidth,bottom-66}
+        });
         break;
     case Pane::detail:
-        result.parts.push_back({Part::detailHeading,96,43,width-108,15});
-        result.parts.push_back({Part::userLabel,12,70,bodyWidth,12});
-        result.parts.push_back({Part::userField,12,86,bodyWidth,16});
-        result.parts.push_back({Part::urlLabel,12,114,bodyWidth,12});
-        result.parts.push_back({Part::urlField,12,130,bodyWidth,16});
+        result.parts.insert(result.parts.end(), {
+            {Part::detailHeading,96,43,width-108,15},
+            {Part::userLabel,12,70,bodyWidth,12},
+            {Part::userField,12,86,bodyWidth,16},
+            {Part::urlLabel,12,114,bodyWidth,12},
+            {Part::urlField,12,130,bodyWidth,16}
+        });
         break;
     }
     return result;

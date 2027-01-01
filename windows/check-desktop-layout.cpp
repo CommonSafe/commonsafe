@@ -71,7 +71,7 @@ bool separate(const Placement& a, const Rect& b) {
 
 bool validParts(const Workspace& view, int w, int h, Pane pane) {
     const bool single = w < 462;
-    std::vector<Part> expected{Part::title, Part::searchLabel, Part::search,
+    std::vector expected{Part::title, Part::searchLabel, Part::search,
         Part::headerRule, Part::footerRule, Part::statusLabel};
     if (!single || pane == Pane::groups)
         expected.insert(expected.end(), {Part::groupsHeading, Part::groupList, Part::groupAction});
@@ -93,56 +93,74 @@ bool validParts(const Workspace& view, int w, int h, Pane pane) {
     return expected.empty();
 }
 
+bool verifyColumns(const Workspace& view, int w, int h) {
+    if (const auto mode = w < 554 ? Mode::compact : Mode::wide;
+        view.mode != mode || view.link) return false;
+    const auto original = desktop_layout::placements(w,h);
+    return std::all_of(view.parts.begin(), view.parts.end(), [&original](const Placement& item) {
+        const auto& ref = original.at(index(item.part));
+        return item.x == ref.x && item.y == ref.y && item.w == ref.w && item.h == ref.h;
+    });
+}
+
+bool verifyList(const Placement& item, int w, int h, Pane pane) {
+    const int bottom = h - (pane == Pane::groups ? 51 : 28);
+    return item.x == 12 && item.w == w-24 && item.y == 66 && item.y+item.h == bottom;
+}
+
+bool verifyBody(const Placement& item, int w, int h, Pane pane) {
+    if (item.part == Part::groupList || item.part == Part::entries)
+        return verifyList(item,w,h,pane);
+    if (item.part == Part::groupAction)
+        return item.y+item.h == h-28 && item.h >= 17;
+    if (item.part == Part::userField || item.part == Part::urlField)
+        return item.x == 12 && item.w == w-24 && item.h >= 16;
+    return true;
+}
+
+bool verifySingle(const Workspace& view, int w, int h, Pane pane) {
+    const auto& link = view.link;
+    if (const auto destination = pane == Pane::entries ? Pane::groups : Pane::entries;
+        view.mode != Mode::single || !link || !inside(*link,w,h) ||
+        link->destination != destination || link->w < 76 || link->h < 17) return false;
+    return std::all_of(view.parts.begin(), view.parts.end(), [w,h,pane](const Placement& item) {
+        if (item.part == Part::search)
+            return item.x == 118 && item.w >= 126 && item.x+item.w == w-12;
+        if (item.part == Part::footerRule)
+            return item.y == h-21 && item.w == w;
+        return verifyBody(item,w,h,pane);
+    });
+}
+
 bool verifyView(int w, int h, Pane pane) {
     const auto view = compose(w,h,pane);
     if (!view || !validParts(*view,w,h,pane)) return false;
-    if (w >= 462) {
-        const auto mode = w < 554 ? Mode::compact : Mode::wide;
-        if (view->mode != mode || view->link) return false;
-        const auto original = desktop_layout::placements(w,h);
-        for (const auto& item : view->parts) {
-            const auto& ref = original.at(index(item.part));
-            if (item.x != ref.x || item.y != ref.y || item.w != ref.w || item.h != ref.h)
-                return false;
-        }
-        return true;
-    }
+    return w >= 462 ? verifyColumns(*view,w,h) : verifySingle(*view,w,h,pane);
+}
 
-    const auto& link = view->link;
-    const auto destination = pane == Pane::entries ? Pane::groups : Pane::entries;
-    if (view->mode != Mode::single || !link || !inside(*link,w,h) ||
-        link->destination != destination || link->w < 76 || link->h < 17) return false;
-    for (const auto& item : view->parts) {
-        switch (item.part) {
-        case Part::search:
-            if (item.x != 118 || item.w < 126 || item.x+item.w != w-12) return false;
-            break;
-        case Part::groupList:
-        case Part::entries:
-            if (item.x != 12 || item.w != w-24 || item.y != 66 ||
-                item.y+item.h != h-(pane == Pane::groups ? 51 : 28)) return false;
-            break;
-        case Part::groupAction:
-            if (item.y+item.h != h-28 || item.h < 17) return false;
-            break;
-        case Part::userField:
-        case Part::urlField:
-            if (item.x != 12 || item.w != w-24 || item.h < 16) return false;
-            break;
-        case Part::footerRule:
-            if (item.y != h-21 || item.w != w) return false;
-            break;
-        default:
-            break;
+bool verifyWidths(int h, Pane pane) {
+    for (int w = 256; w <= 555; ++w) {
+        if (!verifyView(w,h,pane)) {
+            std::cerr << "FAIL ordinary workspace " << w << " x " << h << '\n';
+            return false;
         }
     }
     return true;
 }
 
+bool rejectsUnsupportedSizes() {
+    struct Sample { int width; int height; Pane pane; };
+    constexpr std::array samples{
+        Sample{255,270,Pane::entries}, Sample{256,269,Pane::groups},
+        Sample{0,0,Pane::detail}, Sample{-1,650,Pane::entries}, Sample{554,-1,Pane::detail}
+    };
+    return std::none_of(samples.begin(), samples.end(), [](const Sample& sample) {
+        return compose(sample.width,sample.height,sample.pane).has_value();
+    });
+}
+
 bool verifyResponsive() {
-    if (compose(255,270,Pane::entries) || compose(256,269,Pane::groups) ||
-        compose(0,0,Pane::detail) || compose(-1,650,Pane::entries) ||
-        compose(554,-1,Pane::detail)) return false;
+    if (!rejectsUnsupportedSizes()) return false;
 
     // Return from a fictional detail to its list, visit groups, then return to the list.
     auto current = Pane::detail;
@@ -154,12 +172,7 @@ bool verifyResponsive() {
 
     for (const auto pane : {Pane::groups, Pane::entries, Pane::detail}) {
         for (const int h : {270,271,341,650}) {
-            for (int w = 256; w <= 555; ++w) {
-                if (!verifyView(w,h,pane)) {
-                    std::cerr << "FAIL ordinary workspace " << w << " x " << h << '\n';
-                    return false;
-                }
-            }
+            if (!verifyWidths(h,pane)) return false;
         }
         // Keep the caller's pane through collapse, expansion and a second collapse.
         for (const int w : {900,554,553,462,461,320,256,461,462,553,554,900,320}) {
