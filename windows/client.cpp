@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <climits>
 #include <ctime>
@@ -18,6 +19,9 @@
 #include <optional>
 #include "resource.h"
 #include "vault.h"
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+#include "desktop-layout-win32.h"
+#endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
 #include <objbase.h>
 #endif
@@ -77,6 +81,9 @@ struct UnlockRequest {
 };
 
 struct DialogState {
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    std::unique_ptr<std::remove_pointer_t<HFONT>, decltype(&DeleteObject)> headingFont{nullptr, DeleteObject};
+#endif
     std::unique_ptr<Vault> vault = std::make_unique<Vault>();
     std::shared_ptr<UnlockWork> pending;
     HWND passwordPrompt = nullptr;
@@ -489,11 +496,41 @@ static HTREEITEM AddTreeItem(HWND tree, HTREEITEM parent, std::wstring text, LPA
     insert.hParent = parent;
     insert.hInsertAfter = TVI_LAST;
     insert.item.mask = TVIF_TEXT | TVIF_PARAM;
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    if (parent == TVI_ROOT) {
+        insert.item.mask |= TVIF_STATE;
+        insert.item.stateMask = TVIS_BOLD;
+        insert.item.state = TVIS_BOLD;
+    }
+#endif
     insert.item.pszText = text.data();
     insert.item.lParam = row;
     return reinterpret_cast<HTREEITEM>(
         SendMessageW(tree, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&insert)));
 }
+
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+static void ClearGroupNavigator(HWND dialog)
+{
+    const HWND list = GetDlgItem(dialog, IDC_GROUP_NAV);
+    EnableWindow(GetDlgItem(dialog, IDC_GO_TO_GROUP), FALSE);
+    EnableWindow(list, FALSE);
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+}
+
+static void NavigateToGroup(HWND dialog)
+{
+    const HWND tree = GetDlgItem(dialog, IDC_ENTRIES);
+    const HWND list = GetDlgItem(dialog, IDC_GROUP_NAV);
+    if (!IsWindowEnabled(tree) || !IsWindowEnabled(list)) return;
+    const LRESULT index = SendMessageW(list, LB_GETCURSEL, 0, 0);
+    if (index == LB_ERR) return;
+    // Resolve by root order, never by a duplicate label or a retained handle.
+    auto group = TreeView_GetRoot(tree);
+    for (LRESULT i = 0; group && i < index; ++i) group = TreeView_GetNextSibling(tree, group);
+    if (group) TreeView_SelectSetFirstVisible(tree, group);
+}
+#endif
 
 static void RefreshEntries(HWND dialog, DialogState& state)
 {
@@ -508,12 +545,22 @@ static void RefreshEntries(HWND dialog, DialogState& state)
     }
 
     std::map<std::string_view, HTREEITEM> groups;
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    const HWND navigator = GetDlgItem(dialog, IDC_GROUP_NAV);
+    bool complete = true;
+#endif
     for (size_t index = 0; index < state.entries.size(); ++index) {
         const auto& entry = state.entries[index];
         auto [group, inserted] = groups.try_emplace(entry.path, nullptr);
         if (inserted) {
-            group->second = AddTreeItem(tree, TVI_ROOT,
-                entry.path.empty() ? L"(Root group)" : DisplayText(entry.path));
+            auto heading = entry.path.empty() ? L"(Root group)" : DisplayText(entry.path);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            if (complete) {
+                complete = SendMessageW(navigator, LB_ADDSTRING, 0,
+                    reinterpret_cast<LPARAM>(heading.c_str())) >= 0;
+            }
+#endif
+            group->second = AddTreeItem(tree, TVI_ROOT, std::move(heading));
         }
         if (!group->second || !AddTreeItem(tree, group->second,
                 entry.title.empty() ? L"(Untitled)" : DisplayText(entry.title),
@@ -521,11 +568,23 @@ static void RefreshEntries(HWND dialog, DialogState& state)
             ShowEntry(dialog, state, 0);
             state.entries.clear();
             TreeView_DeleteAllItems(tree);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            ClearGroupNavigator(dialog);
+#endif
             SetDlgItemTextW(dialog, IDC_STATUS, L"Could not display entries.");
             return;
         }
     }
     for (const auto& group : groups) TreeView_Expand(tree, group.second, TVE_EXPAND);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    if (complete && !groups.empty() && IsWindowEnabled(tree) &&
+        SendMessageW(navigator, LB_GETCOUNT, 0, 0) == static_cast<LRESULT>(groups.size())) {
+        EnableWindow(navigator, TRUE);
+        EnableWindow(GetDlgItem(dialog, IDC_GO_TO_GROUP), TRUE);
+    } else {
+        ClearGroupNavigator(dialog);
+    }
+#endif
     SetDlgItemTextW(dialog, IDC_STATUS,
         state.entries.empty() ? (query.empty() ? L"No entries" : L"No matching titles") : L"Vault unlocked");
 }
@@ -1992,8 +2051,36 @@ static void EditDraft(HWND dialog, DialogState& state, int command)
 }
 #endif
 
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+static void StyleWorkspace(HWND dialog, DialogState& state)
+{
+    LOGFONTW font{};
+    const auto base = reinterpret_cast<HFONT>(SendMessageW(dialog, WM_GETFONT, 0, 0));
+    if (!GetObjectW(base, sizeof(font), &font)) return;
+    font.lfWeight = FW_SEMIBOLD;
+    font.lfHeight = MulDiv(font.lfHeight, 11, 9);
+    state.headingFont.reset(CreateFontIndirectW(&font));
+    if (!state.headingFont) return;
+    for (int id : {IDC_WORKSPACE_TITLE, IDC_GROUPS_HEADING, IDC_ENTRIES_HEADING, IDC_DETAILS_HEADING}) {
+        SendDlgItemMessageW(dialog, id, WM_SETFONT, reinterpret_cast<WPARAM>(state.headingFont.get()), TRUE);
+    }
+    // Use single-height rows so the native tree centers each title and paints
+    // selection and focus with the current system colors.
+    const HWND tree = GetDlgItem(dialog, IDC_ENTRIES);
+    SendMessageW(tree, WM_SETFONT, reinterpret_cast<WPARAM>(state.headingFont.get()), FALSE);
+    RECT row{0, 0, 0, 26};
+    if (MapDialogRect(dialog, &row)) {
+        TreeView_SetItemHeight(tree, row.bottom);
+        SendDlgItemMessageW(dialog, IDC_GROUP_NAV, LB_SETITEMHEIGHT, 0, TreeView_GetItemHeight(tree));
+    }
+}
+#endif
+
 static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam)
 {
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    if (message == WM_GETMINMAXINFO && desktop_layout::minimumWindow(dialog, reinterpret_cast<MINMAXINFO*>(lParam))) return TRUE;
+#endif
     if (message == WM_INITDIALOG) {
         SetWindowLongPtrW(dialog, DWLP_USER, lParam);
         auto& state = *reinterpret_cast<DialogState*>(lParam);
@@ -2029,6 +2116,8 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         SendDlgItemMessageW(dialog, IDC_DRAFT_NAME, EM_SETLIMITTEXT, 64, 0);
         SendDlgItemMessageW(dialog, IDC_DRAFT_TITLE, EM_SETLIMITTEXT, 256, 0);
         UpdateDraftControls(dialog, state);
+#else
+        StyleWorkspace(dialog, state);
 #endif
         if (!state.protectionReady) {
             EnableWindow(GetDlgItem(dialog, IDC_OPEN), FALSE);
@@ -2053,6 +2142,11 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         (message == WM_POWERBROADCAST && wParam == PBT_APMSUSPEND)) {
         LockVault(dialog, *state);
     }
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    if (message == WM_SIZE && (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED)) {
+        return desktop_layout::resize(dialog) ? TRUE : FALSE;
+    }
+#endif
     if (message == WM_DESTROY) {
         KillTimer(dialog, protectionTimer);
         WTSUnRegisterSessionNotification(dialog);
@@ -2153,6 +2247,13 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
     }
     if (message == WM_NOTIFY && wParam == IDC_ENTRIES) {
         auto* event = reinterpret_cast<const NMTREEVIEWW*>(lParam);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+        if ((event->hdr.code == TVN_DELETEITEMW || event->hdr.code == TVN_DELETEITEMA) &&
+            !event->itemOld.lParam) {
+            ClearGroupNavigator(dialog);
+            return TRUE;
+        }
+#endif
         if (event->hdr.code == TVN_SELCHANGEDW) {
             if (state->vault->unlocked() && GetTickCount64() >= state->idleDeadline) {
                 LockVault(dialog, *state);
@@ -2168,6 +2269,17 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
             return TRUE;
         }
         switch (LOWORD(wParam)) {
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+        case IDC_GO_TO_GROUP:
+            if (HIWORD(wParam) == BN_CLICKED && IsWindowEnabled(GetDlgItem(dialog, IDC_GROUP_NAV))) {
+                SendMessageW(dialog, WM_NEXTDLGCTL,
+                    reinterpret_cast<WPARAM>(GetDlgItem(dialog, IDC_GROUP_NAV)), TRUE);
+            }
+            return TRUE;
+        case IDC_GROUP_NAV:
+            if (HIWORD(wParam) == LBN_SELCHANGE) NavigateToGroup(dialog);
+            return TRUE;
+#endif
         case IDC_SEARCH:
             if (HIWORD(wParam) == EN_CHANGE && state->vault->unlocked()) RefreshEntries(dialog, *state);
             return TRUE;
