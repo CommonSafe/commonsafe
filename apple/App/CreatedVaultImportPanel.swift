@@ -38,9 +38,10 @@ struct CreatedVaultImportPanel: View {
 
     var body: some View {
         if model.canRunCheckup, model.mergeReview == nil {
-            if let result = model.importResult { Text(result) }
+            if let result = model.importResult { Text(result).importLabel() }
             if model.importingFixture {
                 GroupBox("Import a test fixture") {
+                    ImportSectionHeading(title: "Source")
                     Picker("Source", selection: $model.importSource) {
                         ForEach(ImportFixture.allCases) { source in Text(source.label).tag(source) }
                     }
@@ -54,6 +55,7 @@ struct CreatedVaultImportPanel: View {
                         ForEach(0..<2, id: \.self) { index in
                             let received = model.authenticatorProgress.received & (1 << index) != 0
                             Text("Part \(index + 1) · \(received ? "Received" : "Missing")")
+                                .importLabel()
                         }
                     } else if model.importSource.isWorkbook {
                         workbookImportSelection
@@ -72,6 +74,7 @@ struct CreatedVaultImportPanel: View {
                             ForEach(ImportPreset.allCases) { preset in Text(preset.label).tag(preset) }
                         }
                     }
+                    ImportSectionHeading(title: "Destination")
                     Picker("Destination group", selection: $model.importGroup) {
                         Text("Choose a group in this vault").tag(nil as UUID?)
                         if let hierarchy = model.hierarchy {
@@ -80,20 +83,24 @@ struct CreatedVaultImportPanel: View {
                             }
                         }
                     }
+                    ImportSectionHeading(title: "Review")
                     Button("Review rows") { model.beginImportReview() }
                         .disabled(model.importGroup == nil
                             || (model.importSource.isWorkbook && model.importWorksheet == nil)
                             || (model.importSource == .authenticator && !model.authenticatorReady))
                     if let review = model.importReview {
                         Text("\(review.rows.count) rows · \(model.importDecisions.picks.count) selected")
+                            .importLabel()
                         ForEach(review.rows) { row in
                             if row.blocked {
                                 Text("Row \(row.id + 1) · \(row.explanations.joined(separator: " · "))")
+                                    .importLabel()
                             } else {
                                 Toggle(isOn: inclusion(row.id, in: $model.importDecisions.picks)) {
                                     let rowName = review.authenticating
                                         ? "Fictional account \(row.id + 1)" : "Row \(row.id + 1)"
                                     Text((["Add " + rowName] + row.explanations).joined(separator: " · "))
+                                        .importLabel()
                                 }
                                 if (model.importSource.isWorkbook || review.authenticating)
                                     && model.importDecisions.picks.contains(row.id) {
@@ -113,7 +120,7 @@ struct CreatedVaultImportPanel: View {
                             }
                         }
                         let unresolved = model.missingImportDecisions(review)
-                        if unresolved > 0 { Text("\(unresolved) selected rows need a decision") }
+                        if unresolved > 0 { Text("\(unresolved) selected rows need a decision").importLabel() }
                         Toggle("Confirm selected rows and their review choices", isOn: $model.importDecisions.confirmed)
                             .disabled(unresolved > 0)
                         Button("Stage encrypted import draft") { model.stageImport(review) }
