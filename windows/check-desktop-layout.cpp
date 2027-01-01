@@ -1,4 +1,6 @@
 #include "desktop-layout.h"
+#include "ordinary-layout.h"
+#include <algorithm>
 #include <array>
 #include <iostream>
 #include <stdexcept>
@@ -51,7 +53,128 @@ bool verifyCompact(int w, int h) {
         detail.w>=260 && search.x+search.w<open.x &&
         open.x+open.w<close.x && close.x+close.w==w-12;
 }
+namespace {
+using desktop_layout::ordinary::compose;
+using desktop_layout::ordinary::Mode;
+using desktop_layout::ordinary::Pane;
+using desktop_layout::ordinary::Workspace;
+
+template<class Rect>
+bool inside(const Rect& r, int w, int h) {
+    return r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 && r.x <= w-r.w && r.y <= h-r.h;
+}
+
+template<class Rect>
+bool separate(const Placement& a, const Rect& b) {
+    return a.x+a.w <= b.x || b.x+b.w <= a.x || a.y+a.h <= b.y || b.y+b.h <= a.y;
+}
+
+bool validParts(const Workspace& view, int w, int h, Pane pane) {
+    const bool single = w < 462;
+    std::vector<Part> expected{Part::title, Part::searchLabel, Part::search,
+        Part::headerRule, Part::footerRule, Part::statusLabel};
+    if (!single || pane == Pane::groups)
+        expected.insert(expected.end(), {Part::groupsHeading, Part::groupList, Part::groupAction});
+    if (!single || pane == Pane::entries)
+        expected.insert(expected.end(), {Part::entriesHeading, Part::entries});
+    if (!single || pane == Pane::detail)
+        expected.insert(expected.end(), {Part::detailHeading, Part::userLabel, Part::userField,
+            Part::urlLabel, Part::urlField});
+
+    for (const auto& item : view.parts) {
+        const auto found = std::find(expected.begin(), expected.end(), item.part);
+        if (found == expected.end() || !inside(item,w,h)) return false;
+        expected.erase(found);
+        if (view.link && !separate(item,*view.link)) return false;
+        for (const auto& other : view.parts) {
+            if (item.part != other.part && !separate(item,other)) return false;
+        }
+    }
+    return expected.empty();
+}
+
+bool verifyView(int w, int h, Pane pane) {
+    const auto view = compose(w,h,pane);
+    if (!view || !validParts(*view,w,h,pane)) return false;
+    if (w >= 462) {
+        const auto mode = w < 554 ? Mode::compact : Mode::wide;
+        if (view->mode != mode || view->link) return false;
+        const auto original = desktop_layout::placements(w,h);
+        for (const auto& item : view->parts) {
+            const auto& ref = original.at(index(item.part));
+            if (item.x != ref.x || item.y != ref.y || item.w != ref.w || item.h != ref.h)
+                return false;
+        }
+        return true;
+    }
+
+    const auto& link = view->link;
+    const auto destination = pane == Pane::entries ? Pane::groups : Pane::entries;
+    if (view->mode != Mode::single || !link || !inside(*link,w,h) ||
+        link->destination != destination || link->w < 76 || link->h < 17) return false;
+    for (const auto& item : view->parts) {
+        switch (item.part) {
+        case Part::search:
+            if (item.x != 118 || item.w < 126 || item.x+item.w != w-12) return false;
+            break;
+        case Part::groupList:
+        case Part::entries:
+            if (item.x != 12 || item.w != w-24 || item.y != 66 ||
+                item.y+item.h != h-(pane == Pane::groups ? 51 : 28)) return false;
+            break;
+        case Part::groupAction:
+            if (item.y+item.h != h-28 || item.h < 17) return false;
+            break;
+        case Part::userField:
+        case Part::urlField:
+            if (item.x != 12 || item.w != w-24 || item.h < 16) return false;
+            break;
+        case Part::footerRule:
+            if (item.y != h-21 || item.w != w) return false;
+            break;
+        default:
+            break;
+        }
+    }
+    return true;
+}
+
+bool verifyResponsive() {
+    if (compose(255,270,Pane::entries) || compose(256,269,Pane::groups) ||
+        compose(0,0,Pane::detail) || compose(-1,650,Pane::entries) ||
+        compose(554,-1,Pane::detail)) return false;
+
+    // Return from a fictional detail to its list, visit groups, then return to the list.
+    auto current = Pane::detail;
+    for (const auto next : {Pane::entries, Pane::groups, Pane::entries}) {
+        const auto view = compose(256,270,current);
+        if (!view || !view->link || view->link->destination != next) return false;
+        current = view->link->destination;
+    }
+
+    for (const auto pane : {Pane::groups, Pane::entries, Pane::detail}) {
+        for (const int h : {270,271,341,650}) {
+            for (int w = 256; w <= 555; ++w) {
+                if (!verifyView(w,h,pane)) {
+                    std::cerr << "FAIL ordinary workspace " << w << " x " << h << '\n';
+                    return false;
+                }
+            }
+        }
+        // Keep the caller's pane through collapse, expansion and a second collapse.
+        for (const int w : {900,554,553,462,461,320,256,461,462,553,554,900,320}) {
+            if (!verifyView(w,490,pane)) return false;
+        }
+    }
+    return true;
+}
+}
 int main() {
+    if (!verifyResponsive()) {
+        std::cerr << "FAIL responsive presentation geometry\n";
+        return 1;
+    }
+    std::cout << "PASS ordinary pane sweep and resize transitions\n";
     for (int w:std::array<int,4>{462,480,520,553}) {
         for (int h:std::array<int,3>{270,340,650}) {
             if (!verifyCompact(w,h)) {
