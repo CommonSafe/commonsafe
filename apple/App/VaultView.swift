@@ -190,10 +190,11 @@ extension VaultView {
             #if os(iOS)
             TextField("Search titles", text: $query)
                 .accessibilityIdentifier("titleSearch")
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .onChange(of: query) { _, _ in recordActivity() }
+                .modifier(MobileSearchFieldChrome())
             #endif
 
             if let browseResult, browseResult.request == browseRequest, let groups = browseResult.groups {
