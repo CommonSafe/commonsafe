@@ -9,8 +9,9 @@ case "$(uname -m)" in
   x86_64) mac_arch=x86_64; mac_target=x86_64-apple-darwin ;;
   *) echo 'Unsupported host architecture' >&2; exit 1 ;;
 esac
-rustup target list --toolchain 1.100.0 --installed | grep -Fxq "$mac_target"
-rustup target list --toolchain 1.100.0 --installed | grep -Fxq aarch64-apple-ios
+installed_targets="$(rustup target list --toolchain 1.100.0 --installed)"
+grep -Fxq "$mac_target" <<< "$installed_targets"
+grep -Fxq aarch64-apple-ios <<< "$installed_targets"
 common=( -project "$repo/apple/Commonsafe.xcodeproj" -configuration Release
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
   COMPILATION_CACHE_ENABLE_CACHING=NO SWIFT_ENABLE_COMPILE_CACHE=NO
