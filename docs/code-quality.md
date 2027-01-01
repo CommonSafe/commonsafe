@@ -128,3 +128,20 @@ Run locally with the pinned Rust 1.100.0 `llvm-tools` component and Python 3.13.
 python3 ci/test-rust-unit-coverage.py
 bash ci/run-rust-unit-coverage.sh
 ```
+
+## Shell and GitHub Actions lint
+
+Put [ShellCheck 0.12.0](https://github.com/koalaman/shellcheck/releases/tag/v0.12.0)
+and [actionlint 1.7.12](https://github.com/rhysd/actionlint/releases/tag/v1.7.12)
+on PATH, then run:
+
+```sh
+sh ci/check-shell-workflows.sh
+```
+
+The command rejects version mismatches, checks all tracked shell scripts
+at style severity, and checks GitHub Actions workflows including their
+inline shell commands. Neither command executes the scripts or workflows.
+The Linux fast-feedback workflow provisions these pinned tools from verified
+release SHA-256 digests and runs the same command before existing quick
+checks. No existing verification is removed.
