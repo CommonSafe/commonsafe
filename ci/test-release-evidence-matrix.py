@@ -158,11 +158,12 @@ class ReleaseEvidenceMatrixTest(unittest.TestCase):
             first | {"destination": "physical"},
             record("iPhone"),
         ):
+            conflicting = matrix(first, second)
             with (
                 self.subTest(record=second),
                 self.assertRaisesRegex(ValueError, "Conflicting records for iPhone"),
             ):
-                RENDER(matrix(first, second))
+                RENDER(conflicting)
 
     def test_rejects_member_revision_or_configuration_mismatch(self):
         for changed in (record(revision="f" * 40), record(configuration="Debug")):
