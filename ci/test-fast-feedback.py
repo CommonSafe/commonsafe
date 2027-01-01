@@ -96,6 +96,7 @@ exec "$@"
                 "cargo fmt --all -- --check",
                 "python3 -B ci/test-contributor-doc-links.py",
                 "python3 -B ci/test-release-evidence-matrix.py",
+                "python3 -B ci/test-layout-coverage.py",
                 "python3 -B ci/check-contributor-doc-links.py",
                 "python3 -B ci/check-rust-lint-inheritance.py",
             ],
@@ -121,6 +122,12 @@ exec "$@"
         self.assertEqual(result.returncode, 19)
         self.assertIn("Failed: Contributor links (exit 19)", result.stderr)
         self.assertTrue(self.commands()[-1].endswith("check-contributor-doc-links.py"))
+
+    def test_failed_layout_coverage_tests_stop_quick_checks(self):
+        result = self.invoke("quick", FAIL_CALL="-B ci/test-layout-coverage.py")
+        self.assertEqual(result.returncode, 19)
+        self.assertIn("Failed: Layout coverage helper tests (exit 19)", result.stderr)
+        self.assertEqual(self.commands()[-1], "python3 -B ci/test-layout-coverage.py")
 
     def test_failed_portable_lint_does_not_run_regressions(self):
         lint = "clippy --offline --locked --all-targets --all-features -- -D warnings"
