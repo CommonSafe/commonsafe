@@ -39,16 +39,27 @@ def line_counts(summary):
     if not isinstance(lines, dict):
         raise TypeError("Missing LLVM line counts.")
     covered, measured = lines.get("covered"), lines.get("count")
-    if type(covered) is not int or type(measured) is not int or not 0 <= covered <= measured:
+    if (
+        type(covered) is not int
+        or type(measured) is not int
+        or not 0 <= covered <= measured
+    ):
         raise ValueError("Invalid LLVM covered or measured line counts.")
     return covered, measured
 
 
 def reported_files(report):
-    if not isinstance(report, dict) or report.get("type") != "llvm.coverage.json.export":
+    if (
+        not isinstance(report, dict)
+        or report.get("type") != "llvm.coverage.json.export"
+    ):
         raise ValueError("Expected an LLVM coverage export.")
     blocks = report.get("data")
-    if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict):
+    if (
+        not isinstance(blocks, list)
+        or len(blocks) != 1
+        or not isinstance(blocks[0], dict)
+    ):
         raise ValueError("Expected exactly one LLVM report block.")
     block = blocks[0]
     rows = block.get("files")
@@ -85,12 +96,14 @@ def record_provenance(document):
     rows = []
     for path in sorted(scope | files.keys()):
         row_covered, row_measured = files.get(path, (None, None))
-        rows.append({
-            "path": path,
-            "declared": path in scope,
-            "covered": row_covered,
-            "measured": row_measured,
-        })
+        rows.append(
+            {
+                "path": path,
+                "declared": path in scope,
+                "covered": row_covered,
+                "measured": row_measured,
+            }
+        )
 
     return {
         "commit": commit,

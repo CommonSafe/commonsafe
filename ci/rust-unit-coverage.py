@@ -4,8 +4,8 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 
 def unit_artifact(messages, root, target_dir):
@@ -33,7 +33,9 @@ def unit_artifact(messages, root, target_dir):
     if finished != [True]:
         raise ValueError("expected one successful Cargo build-finished message")
     if len(artifacts) != 1:
-        raise ValueError("expected exactly one commonsafe-core library unit test artifact")
+        raise ValueError(
+            "expected exactly one commonsafe-core library unit test artifact"
+        )
     return verified_build_artifact(artifacts[0], target_dir)
 
 
@@ -47,7 +49,11 @@ def verified_build_artifact(reported, target_dir):
             break
     else:
         raise ValueError(error)
-    if relative.parts[:1] != ("release",) or len(relative.parts) < 2 or ".." in relative.parts:
+    if (
+        relative.parts[:1] != ("release",)
+        or len(relative.parts) < 2
+        or ".." in relative.parts
+    ):
         raise ValueError(error)
 
     # Inspect the trusted build tree one directory at a time. The reported
@@ -56,7 +62,11 @@ def verified_build_artifact(reported, target_dir):
     for name in relative.parent.parts:
         with os.scandir(directory) as entries:
             match = next(
-                (entry for entry in entries if entry.name == name and entry.is_dir(follow_symlinks=False)),
+                (
+                    entry
+                    for entry in entries
+                    if entry.name == name and entry.is_dir(follow_symlinks=False)
+                ),
                 None,
             )
         if match is None:
@@ -86,15 +96,23 @@ def line_summary(report, sources):
     filenames = [record["filename"] for record in data["files"]]
     if any(not isinstance(filename, str) or not filename for filename in filenames):
         raise ValueError("coverage export has invalid source path names")
-    if not filenames or len(filenames) != len(set(filenames)) or not set(filenames) <= sources:
-        raise ValueError("coverage export has missing, duplicate or out-of-scope source paths")
+    if (
+        not filenames
+        or len(filenames) != len(set(filenames))
+        or not set(filenames) <= sources
+    ):
+        raise ValueError(
+            "coverage export has missing, duplicate or out-of-scope source paths"
+        )
     count, covered = line_counts(data.get("totals"), "line totals")
     if count == 0:
         raise ValueError("coverage export has empty line totals")
 
     file_count = file_covered = 0
     for record in data["files"]:
-        record_count, record_covered = line_counts(record.get("summary"), "per-file line counts")
+        record_count, record_covered = line_counts(
+            record.get("summary"), "per-file line counts"
+        )
         file_count += record_count
         file_covered += record_covered
     if (count, covered) != (file_count, file_covered):
@@ -111,9 +129,13 @@ def line_summary(report, sources):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    artifact = commands.add_parser("artifact", description="Read Cargo JSON lines from standard input.")
+    artifact = commands.add_parser(
+        "artifact", description="Read Cargo JSON lines from standard input."
+    )
     artifact.add_argument("target", type=Path)
-    summary = commands.add_parser("summary", description="Read an LLVM coverage export from standard input.")
+    summary = commands.add_parser(
+        "summary", description="Read an LLVM coverage export from standard input."
+    )
     summary.add_argument("sources", nargs="+")
     args = parser.parse_args()
     try:

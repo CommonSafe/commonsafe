@@ -38,6 +38,23 @@ def source_path(path):
     return normalized
 
 
+def add_warning_sites(message, sites):
+    code = message["code"]["code"]
+    if message.get("level") != "warning" or not code.startswith("clippy::"):
+        raise ValueError
+    rule = code.removeprefix("clippy::")
+    if rule not in RULES:
+        raise ValueError
+    primary = [span for span in message["spans"] if span["is_primary"] is True]
+    if not primary:
+        raise ValueError
+    for span in primary:
+        row, column = span["line_start"], span["column_start"]
+        if type(row) is not int or type(column) is not int or min(row, column) < 1:
+            raise ValueError
+        sites.add((rule, source_path(span["file_name"]), row, column))
+
+
 def warning_sites(lines):
     """Return unique (rule, path, line, column) tuples from a completed audit."""
     sites = set()
@@ -52,21 +69,7 @@ def warning_sites(lines):
                 raise ValueError
             finished = True
         elif reason == "compiler-message":
-            message = record["message"]
-            code = message["code"]["code"]
-            if message.get("level") != "warning" or not code.startswith("clippy::"):
-                raise ValueError
-            rule = code.removeprefix("clippy::")
-            if rule not in RULES:
-                raise ValueError
-            primary = [span for span in message["spans"] if span["is_primary"] is True]
-            if not primary:
-                raise ValueError
-            for span in primary:
-                row, column = span["line_start"], span["column_start"]
-                if type(row) is not int or type(column) is not int or min(row, column) < 1:
-                    raise ValueError
-                sites.add((rule, source_path(span["file_name"]), row, column))
+            add_warning_sites(record["message"], sites)
         elif reason not in {"compiler-artifact", "build-script-executed"}:
             raise ValueError
     if not finished:
@@ -102,7 +105,10 @@ def main(argv=None):
         touched = {source_path(path) for path in args.touched}
         increases, new_touched = compare(*logs, touched)
     except (AttributeError, KeyError, OSError, TypeError, ValueError):
-        print("Invalid or incomplete audit input. Stop for manual review.", file=sys.stderr)
+        print(
+            "Invalid or incomplete audit input. Stop for manual review.",
+            file=sys.stderr,
+        )
         return 2
 
     print(f"Audit sites: {len(logs[0])} -> {len(logs[1])}")

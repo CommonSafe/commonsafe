@@ -24,7 +24,12 @@ def warning(path=PATH, row=10, rule="indexing_slicing"):
             "level": "warning",
             "code": {"code": f"clippy::{rule}"},
             "spans": [
-                {"file_name": path, "line_start": row, "column_start": 3, "is_primary": True}
+                {
+                    "file_name": path,
+                    "line_start": row,
+                    "column_start": 3,
+                    "is_primary": True,
+                }
             ],
         },
     }
@@ -39,7 +44,9 @@ def comparison_output(args):
 
 class AuditTest(unittest.TestCase):
     def test_deduplicates_sites_and_normalizes_paths(self):
-        sites = HELPER["warning_sites"](lines(warning(), warning("src/sibling/../fictional.rs"), COMPLETE))
+        sites = HELPER["warning_sites"](
+            lines(warning(), warning("src/sibling/../fictional.rs"), COMPLETE)
+        )
         self.assertEqual(sites, {("indexing_slicing", PATH, 10, 3)})
 
     def test_clean_audit_allows_cargo_build_metadata(self):
@@ -52,28 +59,54 @@ class AuditTest(unittest.TestCase):
 
     def test_counts_all_primary_locations_and_ignores_secondary_locations(self):
         report = warning()
-        report["message"]["spans"].extend([
-            {"file_name": PATH, "line_start": 10, "column_start": 8, "is_primary": True},
-            {"file_name": "src/other.rs", "line_start": 5, "column_start": 1, "is_primary": False},
-        ])
+        report["message"]["spans"].extend(
+            [
+                {
+                    "file_name": PATH,
+                    "line_start": 10,
+                    "column_start": 8,
+                    "is_primary": True,
+                },
+                {
+                    "file_name": "src/other.rs",
+                    "line_start": 5,
+                    "column_start": 1,
+                    "is_primary": False,
+                },
+            ]
+        )
         sites = HELPER["warning_sites"](lines(report, COMPLETE))
-        self.assertEqual(sites, {("indexing_slicing", PATH, 10, 3), ("indexing_slicing", PATH, 10, 8)})
+        self.assertEqual(
+            sites,
+            {("indexing_slicing", PATH, 10, 3), ("indexing_slicing", PATH, 10, 8)},
+        )
 
     def test_category_increase_requires_review_even_when_total_decreases(self):
         before = HELPER["warning_sites"](lines(warning(), warning(row=11), COMPLETE))
-        after = HELPER["warning_sites"](lines(warning("src/other.rs", rule="unwrap_used"), COMPLETE))
+        after = HELPER["warning_sites"](
+            lines(warning("src/other.rs", rule="unwrap_used"), COMPLETE)
+        )
         self.assertLess(len(after), len(before))
-        self.assertEqual(HELPER["compare"](before, after, set()), ({"unwrap_used": (0, 1)}, []))
+        self.assertEqual(
+            HELPER["compare"](before, after, set()), ({"unwrap_used": (0, 1)}, [])
+        )
 
     def test_reports_swapped_category_even_when_total_is_unchanged(self):
         before = HELPER["warning_sites"](lines(warning(), COMPLETE))
-        after = HELPER["warning_sites"](lines(warning("src/other.rs", rule="unwrap_used"), COMPLETE))
-        self.assertEqual(HELPER["compare"](before, after, {PATH}), ({"unwrap_used": (0, 1)}, []))
+        after = HELPER["warning_sites"](
+            lines(warning("src/other.rs", rule="unwrap_used"), COMPLETE)
+        )
+        self.assertEqual(
+            HELPER["compare"](before, after, {PATH}), ({"unwrap_used": (0, 1)}, [])
+        )
 
     def test_reports_touched_site_even_when_rule_count_is_unchanged(self):
         before = HELPER["warning_sites"](lines(warning(), COMPLETE))
         after = HELPER["warning_sites"](lines(warning(row=11), COMPLETE))
-        self.assertEqual(HELPER["compare"](before, after, {PATH}), ({}, [("indexing_slicing", PATH, 11, 3)]))
+        self.assertEqual(
+            HELPER["compare"](before, after, {PATH}),
+            ({}, [("indexing_slicing", PATH, 11, 3)]),
+        )
         self.assertEqual(HELPER["compare"](before, after, {"src/other.rs"}), ({}, []))
 
     def test_rejects_incomplete_failed_and_unexpected_input(self):
@@ -109,12 +142,16 @@ class AuditTest(unittest.TestCase):
             baseline = Path(directory) / "baseline.jsonl"
             candidate = Path(directory) / "candidate.jsonl"
             baseline.write_text("\n".join(lines(warning(), COMPLETE)), encoding="utf-8")
-            candidate.write_text("\n".join(lines(warning(row=13), COMPLETE)), encoding="utf-8")
+            candidate.write_text(
+                "\n".join(lines(warning(row=13), COMPLETE)), encoding="utf-8"
+            )
             output, errors = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
                 args = [str(baseline), str(candidate), "--touched", PATH]
                 self.assertEqual(HELPER["main"](args), 1)
-                self.assertEqual(HELPER["main"]([str(baseline)] * 2 + ["--touched", PATH]), 0)
+                self.assertEqual(
+                    HELPER["main"]([str(baseline)] * 2 + ["--touched", PATH]), 0
+                )
                 candidate.write_text("fictional diagnostic marker", encoding="utf-8")
                 self.assertEqual(HELPER["main"](args), 2)
             self.assertIn(f"{PATH}:13:3", output.getvalue())
@@ -126,7 +163,8 @@ class AuditTest(unittest.TestCase):
             warning("src/other.rs"),
             warning("src/zeta.rs", row=4, rule="unwrap_used"),
         ]
-        updated = existing + [
+        updated = [
+            *existing,
             warning(row=20),
             warning(row=3),
             warning("src/./fictional.rs", row=3),
@@ -150,8 +188,12 @@ class AuditTest(unittest.TestCase):
                 with self.subTest(reverse=reverse):
                     old = reversed(existing) if reverse else existing
                     new = reversed(updated) if reverse else updated
-                    baseline.write_text("\n".join(lines(*old, COMPLETE)), encoding="utf-8")
-                    candidate.write_text("\n".join(lines(*new, COMPLETE)), encoding="utf-8")
+                    baseline.write_text(
+                        "\n".join(lines(*old, COMPLETE)), encoding="utf-8"
+                    )
+                    candidate.write_text(
+                        "\n".join(lines(*new, COMPLETE)), encoding="utf-8"
+                    )
                     status, output, errors = comparison_output(args)
                     self.assertEqual(status, 1)
                     self.assertEqual(output.splitlines(), expected)
@@ -163,7 +205,9 @@ class AuditTest(unittest.TestCase):
         malformed = {
             "non-object record": lines(warning(), ["fictional record"], COMPLETE),
             "incomplete compiler message": lines(warning(), missing_spans, COMPLETE),
-            "non-boolean completion": lines(warning(), {"reason": "build-finished", "success": 1}),
+            "non-boolean completion": lines(
+                warning(), {"reason": "build-finished", "success": 1}
+            ),
         }
         clean = "\n".join(lines(warning(), COMPLETE))
         with tempfile.TemporaryDirectory() as directory:
@@ -179,7 +223,10 @@ class AuditTest(unittest.TestCase):
                         status, output, errors = comparison_output(args)
                         self.assertEqual(status, 2)
                         self.assertEqual(output, "")
-                        self.assertEqual(errors, "Invalid or incomplete audit input. Stop for manual review.\n")
+                        self.assertEqual(
+                            errors,
+                            "Invalid or incomplete audit input. Stop for manual review.\n",
+                        )
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Reject first-party workspace crates that do not inherit the shared Rust lints."""
+
 import json
 import pathlib
 import subprocess
@@ -24,6 +25,9 @@ for package in metadata["packages"]:
     if manifest.get("lints", {}).get("workspace") is not True:
         failures.append(package["name"])
 if failures:
-    print("Missing workspace lint inheritance: " + ", ".join(sorted(failures)), file=sys.stderr)
+    print(
+        "Missing workspace lint inheritance: " + ", ".join(sorted(failures)),
+        file=sys.stderr,
+    )
     raise SystemExit(1)
 print(f"Verified shared lint inheritance for {len(members)} workspace crate(s).")

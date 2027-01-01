@@ -145,3 +145,20 @@ inline shell commands. Neither command executes the scripts or workflows.
 The Linux fast-feedback workflow provisions these pinned tools from verified
 release SHA-256 digests and runs the same command before existing quick
 checks. No existing verification is removed.
+
+## Python CI helper lint
+
+The Linux fast-feedback job checks Python CI helpers using Ruff 0.17.8
+from the version- and hash-pinned Linux wheel in
+`ci/requirements-linux-lint.txt`. From the repository root, with the same
+Ruff version installed, run:
+
+```sh
+sh ci/check-python-style.sh
+```
+
+This entry point requires lint and formatting to pass for the complete
+`ci/` Python helper scope. Its McCabe complexity limit is 10; cognitive
+complexity remains separately checked by Sonar. Python fixture and crate
+test scripts are not covered by this initial helper gate; their qualification
+remains outstanding. Existing tests and required workflows are unchanged.

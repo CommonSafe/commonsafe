@@ -4,6 +4,7 @@ This guard complements, not replaces, complete lint and independent diff review.
 It compares directive multiplicities within each path (not individual item scopes);
 moves or changes within an existing attribute still need independent review.
 """
+
 import argparse
 import re
 import subprocess
@@ -27,7 +28,8 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 def directives(path, source):
     if path.endswith(".rs"):
         matches = [
-            m.group() for m in RUST_ATTRIBUTE.finditer(source)
+            m.group()
+            for m in RUST_ATTRIBUTE.finditer(source)
             if RUST_SUPPRESSION.search(m.group())
         ] + [m.group() for m in RUST_IGNORE.finditer(source)]
     elif path.endswith(".swift"):
@@ -60,7 +62,11 @@ def manifest_lints(source):
                     level, priority = value.get("level"), value.get("priority", 0)
                 else:
                     raise ValueError("Invalid lint configuration")
-                if not isinstance(level, str) or level not in LEVELS or type(priority) is not int:
+                if (
+                    not isinstance(level, str)
+                    or level not in LEVELS
+                    or type(priority) is not int
+                ):
                     raise ValueError("Invalid lint level or priority")
                 entries[(scope, namespace, name)] = (LEVELS[level], priority)
     return entries, local.get("workspace") is True
@@ -105,10 +111,23 @@ def commit_exists(revision):
 def compare(base, head):
     commit_exists(base)
     commit_exists(head)
-    entries = git(
-        "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMDT",
-        base, head, "--", "*.rs", "*.swift", "*Cargo.toml"
-    ).decode("utf-8").split("\0")
+    entries = (
+        git(
+            "diff",
+            "--name-status",
+            "-z",
+            "--no-renames",
+            "--diff-filter=AMDT",
+            base,
+            head,
+            "--",
+            "*.rs",
+            "*.swift",
+            "*Cargo.toml",
+        )
+        .decode("utf-8")
+        .split("\0")
+    )
     if entries[-1:] != [""] or len(entries[:-1]) % 2:
         raise ValueError("Unexpected changed-path record")
     failures = []
@@ -124,7 +143,11 @@ def compare(base, head):
             raise ValueError("Source type changed; independent review required")
         before = "" if status == "A" else git("show", f"{base}:{path}").decode("utf-8")
         after = "" if status == "D" else git("show", f"{head}:{path}").decode("utf-8")
-        changes = manifest_regressions(before, after) if manifest else added_directives(path, before, after)
+        changes = (
+            manifest_regressions(before, after)
+            if manifest
+            else added_directives(path, before, after)
+        )
         count = sum(changes.values())
         if count:
             failures.append((path, count))
@@ -143,10 +166,18 @@ def main():
         return 2
     if failures:
         for path, count in failures:
-            print(f"{path}: {count} new lint/skip exception(s) or weakened manifest rule(s)", file=sys.stderr)
-        print("Independent review required; no new lint/skip exceptions or weakened Cargo lint rules accepted.", file=sys.stderr)
+            print(
+                f"{path}: {count} new lint/skip exception(s) or weakened manifest rule(s)",
+                file=sys.stderr,
+            )
+        print(
+            "Independent review required; no new lint/skip exceptions or weakened Cargo lint rules accepted.",
+            file=sys.stderr,
+        )
         return 1
-    print("No new first-party source lint/skip exceptions or weakened Cargo lint rules found.")
+    print(
+        "No new first-party source lint/skip exceptions or weakened Cargo lint rules found."
+    )
     return 0
 
 

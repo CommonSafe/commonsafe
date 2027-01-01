@@ -23,17 +23,23 @@ class FastFeedbackTests(unittest.TestCase):
             "COMMONSAFE_FIXTURE_PYTHON": str(self.bin / "fixture-python"),
             "PYTHONPATH": "fictional-import-path",
         }
-        self.stub("git", """case "$1" in
+        self.stub(
+            "git",
+            """case "$1" in
   status) printf '%s' "${FICTIONAL_STATUS:-}" ;;
   rev-parse)
     if [ "$2" = HEAD ]; then printf '%040d\n' 1; else exit 99; fi ;;
   *) exit 99 ;;
 esac
-""")
+""",
+        )
         log = """printf '%s %s\n' "${0##*/}" "$*" >> "$CALLS"
 case "$*" in "${FAIL_CALL:-never}") exit 19 ;; esac
 """
-        self.stub("cargo", log + """if [ "$1" = test ]; then
+        self.stub(
+            "cargo",
+            log
+            + """if [ "$1" = test ]; then
   for reader in "$COMMONSAFE_AUTH_MIGRATION_FIXTURE_PYTHON" "$COMMONSAFE_BROWSER_FIXTURE_PYTHON" \
     "$COMMONSAFE_MERGE_FIXTURE_PYTHON" "$COMMONSAFE_IMPORT_FIXTURE_PYTHON" \
     "$COMMONSAFE_XLSX_FIXTURE_PYTHON" "$COMMONSAFE_ROTATION_FIXTURE_PYTHON"; do
@@ -42,13 +48,20 @@ case "$*" in "${FAIL_CALL:-never}") exit 19 ;; esac
   [ "$CARGO_NET_OFFLINE" = true ] && [ "$PYTHONDONTWRITEBYTECODE" = 1 ] || exit 98
   [ -z "${PYTHONPATH+x}" ] || exit 98
 fi
-""")
-        self.stub("rustup", """[ "$1" = run ] && [ "$2" = 1.100.0 ] || exit 97
+""",
+        )
+        self.stub(
+            "rustup",
+            """[ "$1" = run ] && [ "$2" = 1.100.0 ] || exit 97
 shift 2
 exec "$@"
-""")
+""",
+        )
         self.stub("python3", log)
-        self.stub("fixture-python", log + 'if [ "$1" = --version ]; then echo "Python 3.13.9"; fi\n')
+        self.stub(
+            "fixture-python",
+            log + 'if [ "$1" = --version ]; then echo "Python 3.13.9"; fi\n',
+        )
         project = self.root / "project"
         (project / "ci").mkdir(parents=True)
         self.script = project / "ci" / SCRIPT.name
@@ -61,8 +74,13 @@ exec "$@"
 
     def invoke(self, stage, **extra):
         return subprocess.run(
-            ["sh", str(self.script), stage], cwd=self.root,
-            env=self.env | extra, capture_output=True, text=True, check=False, timeout=8,
+            ["sh", str(self.script), stage],
+            cwd=self.root,
+            env=self.env | extra,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=8,
         )
 
     def commands(self):
@@ -72,24 +90,31 @@ exec "$@"
         result = self.invoke("quick")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Quick checks passed", result.stdout)
-        self.assertEqual(self.commands(), [
-            "cargo fmt --all -- --check",
-            "python3 -B ci/test-contributor-doc-links.py",
-            "python3 -B ci/test-release-evidence-matrix.py",
-            "python3 -B ci/check-contributor-doc-links.py",
-            "python3 -B ci/check-rust-lint-inheritance.py",
-        ])
+        self.assertEqual(
+            self.commands(),
+            [
+                "cargo fmt --all -- --check",
+                "python3 -B ci/test-contributor-doc-links.py",
+                "python3 -B ci/test-release-evidence-matrix.py",
+                "python3 -B ci/check-contributor-doc-links.py",
+                "python3 -B ci/check-rust-lint-inheritance.py",
+            ],
+        )
 
     def test_portable_runs_both_strict_lints_and_unfiltered_fixture_suite(self):
         result = self.invoke("portable")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Portable checks passed", result.stdout)
-        self.assertEqual(self.commands(), [
-            "fixture-python --version", "fixture-python -m pip check",
-            "cargo clippy --offline --locked --all-targets --all-features -- -D warnings",
-            "cargo clippy --offline --locked --all-features --lib --bins -- -D clippy::multiple_unsafe_ops_per_block -D warnings",
-            "cargo test --offline --release --locked --all-targets --all-features",
-        ])
+        self.assertEqual(
+            self.commands(),
+            [
+                "fixture-python --version",
+                "fixture-python -m pip check",
+                "cargo clippy --offline --locked --all-targets --all-features -- -D warnings",
+                "cargo clippy --offline --locked --all-features --lib --bins -- -D clippy::multiple_unsafe_ops_per_block -D warnings",
+                "cargo test --offline --release --locked --all-targets --all-features",
+            ],
+        )
 
     def test_exact_failed_check_status_stops_before_expensive_commands(self):
         result = self.invoke("quick", FAIL_CALL="-B ci/check-contributor-doc-links.py")
