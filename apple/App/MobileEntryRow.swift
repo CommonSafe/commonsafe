@@ -1,5 +1,17 @@
 import SwiftUI
 
+struct MobileGroupHeadingStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.headline)
+            .lineLimit(nil)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct MobileEntryRow: View {
     let title: String
 
