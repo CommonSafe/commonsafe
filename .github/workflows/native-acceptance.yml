@@ -1,0 +1,76 @@
+name: Native acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos-sample:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust target
+        run: rustup toolchain install 1.100.0 --profile minimal --target aarch64-apple-darwin
+      - name: Run existing fictional sample acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project apple/Commonsafe.xcodeproj \
+            -scheme CommonsafeMac -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 90 \
+            -maximum-test-execution-time-allowance 120 \
+            -only-testing:MacSmoke/VaultSmoke/testSampleBrowseSearchAndLock \
+            -derivedDataPath "$RUNNER_TEMP/commonsafe-mac" \
+            -resultBundlePath "$RUNNER_TEMP/commonsafe-mac.xcresult" test
+  mobile-sample:
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      SIMULATOR_FAMILY: ${{ matrix.family }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust target
+        run: rustup toolchain install 1.100.0 --profile minimal --target aarch64-apple-ios-sim
+      - name: Run existing fictional sample acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          device="$(xcrun simctl list devices available -j | python3 ci/native-runner-study/select_simulator.py "$SIMULATOR_FAMILY" "$sdk")"
+          xcrun simctl bootstatus "$device" -b
+          xcodebuild -project apple/Commonsafe.xcodeproj \
+            -scheme CommonsafeMobile -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 90 \
+            -maximum-test-execution-time-allowance 120 \
+            -only-testing:MobileSmoke/VaultSmoke/testSampleBrowseSearchAndLock \
+            -derivedDataPath "$RUNNER_TEMP/commonsafe-mobile" \
+            -resultBundlePath "$RUNNER_TEMP/commonsafe-mobile.xcresult" test
+  windows-sample:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust target
+        run: rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
+      - name: Configure x64 Release
+        run: ./ci/check-windows-qualification.ps1 -Stage Configure
+      - name: Build existing native client
+        run: ./ci/check-windows-qualification.ps1 -Stage Build
+      - name: Verify standard fixture check
+        run: ./ci/check-windows-qualification.ps1 -Stage Test
+      - name: Run existing fictional sample browse acceptance
+        run: ./windows/check-browse.ps1 -Executable ./build/windows/Release/Commonsafe.exe -Fixture ./fixtures/interop.kdbx
