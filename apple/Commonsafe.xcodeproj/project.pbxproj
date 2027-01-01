@@ -11,6 +11,7 @@
 		088814BFF21F4B9FA85C42B0 /* totp.kdbx in Resources */ = {isa = PBXBuildFile; fileRef = 1E6B780A103FDAE596E3C34B /* totp.kdbx */; };
 		08B208AFA59AA827FB5F808F /* CredentialClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A211C9D0D77A8324112A0E3 /* CredentialClipboard.swift */; };
 		09910333CA65F2147DD19A45 /* totp.kdbx in Resources */ = {isa = PBXBuildFile; fileRef = 1E6B780A103FDAE596E3C34B /* totp.kdbx */; };
+		0B233C976214E04E0CE99993 /* CheckupPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E81A4097875E76DE472C8C /* CheckupPresentation.swift */; };
 		0C8A92E2D63B336538A9E483 /* DesktopWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ABAADF8F07B95FF83FBDAE9 /* DesktopWorkspace.swift */; };
 		15FCB95B075B581C295001BE /* DesktopWorkspaceLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C9E4BEF002A6ABF44D7B04 /* DesktopWorkspaceLayout.swift */; };
 		C7A35D6378D25D6D18C4BB6D /* MobileEntryRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6544D2771E0F69C4765ECC /* MobileEntryRow.swift */; };
@@ -62,6 +63,7 @@
 		985EB154AC2A2E8C7923632A /* CreatedVaultFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480BE20DF2B2F5E0A4B3FE /* CreatedVaultFields.swift */; };
 		99990A3A132C0A3C3CF77A26 /* SyntheticEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB3C4F4A99EFE0878B194E06 /* SyntheticEditorView.swift */; };
 		9AE3BF2760ECF93547109D25 /* VaultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BFC1E999CE3EEDA7D10D3D7 /* VaultView.swift */; };
+		9E7996CBBDBDA49326477131 /* CheckupPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E81A4097875E76DE472C8C /* CheckupPresentation.swift */; };
 		A17AD7B13E7399D7AB25662A /* VaultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BFC1E999CE3EEDA7D10D3D7 /* VaultView.swift */; };
 		A6C8CEF4F8ED2473228A9730 /* CreatedVaultImportPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F36EE8653A33A95FBE0F58E /* CreatedVaultImportPanel.swift */; };
 		A8E078A81254563257849CA3 /* SyntheticEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB3C4F4A99EFE0878B194E06 /* SyntheticEditorView.swift */; };
@@ -72,6 +74,7 @@
 		BC923CC6F1E34E34BA44CFF8 /* CommonsafeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB9E979F4D5616322B2028BE /* CommonsafeApp.swift */; };
 		C031B203EB84B1AB2B56146A /* CreatedVaultEntryFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3859E8324638BFFA2DCF11F5 /* CreatedVaultEntryFields.swift */; };
 		C1144A29AACBCF1C97B84D74 /* CreatedAttachmentImports.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FBE7DE37F8083EB53269551 /* CreatedAttachmentImports.swift */; };
+		C220D408552600440D4B05EE /* CheckupPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E81A4097875E76DE472C8C /* CheckupPresentation.swift */; };
 		C26925A5973D645DE55C0575 /* CreatedVaultReviewValues.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B52BD519C24EB1D22706A7 /* CreatedVaultReviewValues.swift */; };
 		C7ED87E6326E9F9C4DE7EC07 /* CreatedVaultMobileSmoke.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0541B01658EB81087BB65AB0 /* CreatedVaultMobileSmoke.swift */; };
 		CA7E2F51F10CAD14CAF20B40 /* CreatedVaultFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480BE20DF2B2F5E0A4B3FE /* CreatedVaultFields.swift */; };
@@ -132,6 +135,7 @@
 		9B51DE9D058221EB7491DCCE /* CommonsafeSyntheticEditor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CommonsafeSyntheticEditor.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9F36EE8653A33A95FBE0F58E /* CreatedVaultImportPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatedVaultImportPanel.swift; sourceTree = "<group>"; };
 		B024DFF85DE940805EC37CE6 /* SyntheticFixtureModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntheticFixtureModel.swift; sourceTree = "<group>"; };
+		B4E81A4097875E76DE472C8C /* CheckupPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckupPresentation.swift; sourceTree = "<group>"; };
 		BE2B1E51ACBF73117EDEEFC8 /* VaultWindowProtection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultWindowProtection.swift; sourceTree = "<group>"; };
 		C04448C097FA7FB670DDDCC1 /* duplicates.kdbx */ = {isa = PBXFileReference; path = duplicates.kdbx; sourceTree = "<group>"; };
 		C13A01996FE0970D2A1E96A1 /* CreatedVaultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatedVaultView.swift; sourceTree = "<group>"; };
@@ -160,6 +164,7 @@
 		A686393E5AA60B1294CB42D2 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				B4E81A4097875E76DE472C8C /* CheckupPresentation.swift */,
 				EB9E979F4D5616322B2028BE /* CommonsafeApp.swift */,
 				0FBE7DE37F8083EB53269551 /* CreatedAttachmentImports.swift */,
 				3859E8324638BFFA2DCF11F5 /* CreatedVaultEntryFields.swift */,
@@ -460,6 +465,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0B233C976214E04E0CE99993 /* CheckupPresentation.swift in Sources */,
 				1E4253C8CC59D37907C3124D /* CommonsafeApp.swift in Sources */,
 				C1144A29AACBCF1C97B84D74 /* CreatedAttachmentImports.swift in Sources */,
 				F11C150621CEBE70571012D9 /* CreatedVaultEntryFields.swift in Sources */,
@@ -490,6 +496,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9E7996CBBDBDA49326477131 /* CheckupPresentation.swift in Sources */,
 				BC923CC6F1E34E34BA44CFF8 /* CommonsafeApp.swift in Sources */,
 				8AECDEFF8D41D05A3840CF7F /* CreatedAttachmentImports.swift in Sources */,
 				38BE1B264D3AE4CA5C537F70 /* CreatedVaultEntryFields.swift in Sources */,
@@ -529,6 +536,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C220D408552600440D4B05EE /* CheckupPresentation.swift in Sources */,
 				3CA2EA24549EA0F74D1A5CBC /* CommonsafeApp.swift in Sources */,
 				24AC52B3BFC9FC6AEF9AE1E2 /* CreatedAttachmentImports.swift in Sources */,
 				C031B203EB84B1AB2B56146A /* CreatedVaultEntryFields.swift in Sources */,
