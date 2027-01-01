@@ -11,12 +11,12 @@ try {
         # Include new scripts before staging. Fail closed on Git-quoted special paths.
         $files = @(git -c core.quotePath=false ls-files --cached --others --exclude-standard -- `
             ":(icase)${scope}*.ps1" ":(icase)${scope}*.psm1" ":(icase)${scope}*.psd1")
-        if ($LASTEXITCODE -ne 0 -or !$files.Count) { throw 'PowerShell inventory failed or empty.' }
+        if ($LASTEXITCODE -ne 0 -or -not $files.Count) { throw 'PowerShell inventory failed or empty.' }
 
         Write-Output "PSScriptAnalyzer $($analyzer.Version) checking ./${scope} recursively"
         $count = 0
         foreach ($file in $files) {
-            if ($file.StartsWith('"') -or !(Test-Path -LiteralPath $file -PathType Leaf)) {
+            if ($file.StartsWith('"') -or -not (Test-Path -LiteralPath $file -PathType Leaf)) {
                 throw "Cannot analyze $file"
             }
             $results = Invoke-ScriptAnalyzer -Path $file -IncludeSuppressed -IncludeRule '*'

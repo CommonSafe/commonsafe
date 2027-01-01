@@ -5,9 +5,9 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 function Test-AnalyzerExit {
     param([int]$Expected, [string]$Diagnostic, [switch]$Full)
-    $options = @(if (!$Full) { '-CiOnly' })
+    $options = @(if (-not $Full) { '-CiOnly' })
     $output = & pwsh -NoProfile -NonInteractive -File $checker @options 2>&1
-    if ($LASTEXITCODE -ne $Expected -or !($output -match $Diagnostic)) {
+    if ($LASTEXITCODE -ne $Expected -or -not ($output -match $Diagnostic)) {
         throw "Expected exit $Expected and $Diagnostic, got exit $LASTEXITCODE and $output"
     }
 }
