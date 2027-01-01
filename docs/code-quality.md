@@ -201,3 +201,41 @@ This entry point requires lint and formatting to pass for the complete
 complexity remains separately checked by Sonar. Python fixture and crate
 test scripts are not covered by this initial helper gate; their qualification
 remains outstanding. Existing tests and required workflows are unchanged.
+
+## PowerShell CI helper lint
+
+From the repository root on Windows in PowerShell 7 with Git and PSResourceGet, save
+Microsoft's PSScriptAnalyzer once to a private directory outside the checkout.
+
+```powershell
+$modules = (New-Item -ItemType Directory -Force -Path ../modules).FullName
+Save-PSResource -Name PSScriptAnalyzer -Version '[1.25.0]' -Repository PSGallery -TrustRepository -Path $modules -ErrorAction Stop
+$manifest = Join-Path $modules 'PSScriptAnalyzer/1.25.0/PSScriptAnalyzer.psd1'
+if ((Get-AuthenticodeSignature -LiteralPath $manifest).Status -ne 'Valid') {
+    throw 'PSScriptAnalyzer manifest signature is not valid.'
+}
+```
+
+For the initial local gate, prepend that directory in the current session
+and run the CI helper check. Run the checker tests separately.
+
+```powershell
+$env:PSModulePath = (Resolve-Path ../modules).Path + [IO.Path]::PathSeparator + $env:PSModulePath
+pwsh -NoProfile -File ci/check-powershell.ps1 -CiOnly
+pwsh -NoProfile -File ci/test-powershell.ps1
+```
+
+The gate covers all PowerShell files under `ci/`, including the checker and
+its tests. The separate full audit includes the Windows scripts and still
+fails on outstanding findings. Run it without the scope switch.
+
+```powershell
+pwsh -NoProfile -File ci/check-powershell.ps1
+```
+
+Both commands statically analyze working copies of tracked and nonignored
+new `.ps1`, `.psm1` and `.psd1` files recursively. Stage deletions first.
+Neither checks inline workflow commands. Both require version 1.25.0 and
+use the same built-in rules with default settings. All diagnostics count,
+including information and suppressed results. Exit 0 indicates clean input,
+1 indicates findings and 2 indicates a setup or inventory failure.
