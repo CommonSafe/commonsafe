@@ -95,7 +95,8 @@ struct MobileContrastHeadless {
         }
         // Compare the strongest ink to its own surface. The blank search content leaves
         // the capsule center unobstructed, even when its fill changes with contrast.
-        let surface = icon ? luminance(bytes, pixel: height / 2 * width + width / 2) : (light ? 1.0 : 0.0)
+        let backdrop = light ? 1.0 : 0.0
+        let surface = icon ? luminance(bytes, pixel: height / 2 * width + width / 2) : backdrop
         var ink = surface
         for pixel in 0..<(width * height) {
             let value = luminance(bytes, pixel: pixel)
