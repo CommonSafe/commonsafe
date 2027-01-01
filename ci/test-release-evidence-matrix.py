@@ -59,7 +59,9 @@ class ReleaseEvidenceMatrixTest(unittest.TestCase):
         self.assertEqual(
             result.stdout.splitlines()[3:],
             [
-                "macOS: build passed, test unverified | 2026-01-02T03:04:05Z | fictional-build-run-1",
+                "macOS: build passed, test unverified | "
+                "2026-01-02T03:04:05Z | fictional-build-run-1 | "
+                "architecture arm64, destination hosted",
                 "iPhone: build missing, test missing",
                 "iPad: build missing, test missing",
                 "Windows: build missing, test missing",
@@ -83,12 +85,84 @@ class ReleaseEvidenceMatrixTest(unittest.TestCase):
                 f"Revision: {REVISION}",
                 "Configuration: Release",
                 "",
-                "macOS: build passed, test passed | 2026-01-02T03:04:05Z | fictional-run",
-                "iPhone: build unverified, test unverified | 2026-01-02T03:04:05Z | fictional-run",
+                "macOS: build passed, test passed | "
+                "2026-01-02T03:04:05Z | fictional-run | "
+                "architecture unspecified, destination unspecified",
+                "iPhone: build unverified, test unverified | "
+                "2026-01-02T03:04:05Z | fictional-run | "
+                "architecture unspecified, destination unspecified",
                 "iPad: build missing, test missing",
-                "Windows: build passed, test failed | 2026-01-02T03:04:05Z | fictional-run",
+                "Windows: build passed, test failed | "
+                "2026-01-02T03:04:05Z | fictional-run | "
+                "architecture unspecified, destination unspecified",
             ],
         )
+
+    def test_partial_context_is_never_inferred(self):
+        report = RENDER(
+            matrix(
+                record("iPhone", destination="simulator", evidence="fictional-arm64"),
+                record("iPad", architecture="arm64", evidence="fictional-physical"),
+            )
+        )
+        self.assertIn(
+            "fictional-arm64 | architecture unspecified, destination simulator", report
+        )
+        self.assertIn(
+            "fictional-physical | architecture arm64, destination unspecified", report
+        )
+
+    def test_context_keeps_all_passed_report_advisory(self):
+        records = [
+            record(platform, test="passed", architecture=arch, destination=destination)
+            for platform, arch, destination in (
+                ("macOS", "arm64", "local"),
+                ("iPhone", "arm64", "physical"),
+                ("iPad", "arm64", "simulator"),
+                ("Windows", "x86_64", "hosted"),
+            )
+        ]
+        result = run_cli(json.dumps(matrix(*records)))
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [f"Revision: {REVISION}", "Configuration: Release", ""]
+            + [
+                f"{item['platform']}: build passed, test passed | "
+                "2026-01-02T03:04:05Z | fictional-run | "
+                f"architecture {item['architecture']}, "
+                f"destination {item['destination']}"
+                for item in records
+            ],
+        )
+
+    def test_refuses_malformed_context(self):
+        for field, values in (
+            ("architecture", (None, 64, "", " ", "arm64\n", "a|b", "a" * 33)),
+            ("destination", (None, [], "", "remote", "local\n")),
+        ):
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    invalid = record(**{field: value})
+                    self.assert_refused(json.dumps(matrix(invalid)), field)
+        self.assert_refused(
+            json.dumps(matrix(record(approved=True))), "documented fields"
+        )
+
+    def test_context_does_not_create_another_platform_slot(self):
+        first = record("iPhone", architecture="arm64", destination="simulator")
+        self.assertEqual(RENDER(matrix(first, dict(first))), RENDER(matrix(first)))
+        for second in (
+            first | {"architecture": "x86_64"},
+            first | {"destination": "physical"},
+            record("iPhone"),
+        ):
+            with (
+                self.subTest(record=second),
+                self.assertRaisesRegex(ValueError, "Conflicting records for iPhone"),
+            ):
+                RENDER(matrix(first, second))
 
     def test_rejects_member_revision_or_configuration_mismatch(self):
         for changed in (record(revision="f" * 40), record(configuration="Debug")):
