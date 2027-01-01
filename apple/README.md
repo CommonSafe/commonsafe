@@ -15,6 +15,8 @@ For a universal Mac release, also install `x86_64-apple-darwin`. For an Intel si
 
 From the repository root on macOS with Xcode selected, run `sh apple/scripts/check-layout.sh` to measure the SwiftUI components with fictional content. This check needs no Rust build, simulator or app launch.
 
+Run `python3 apple/scripts/layout-coverage.py` for local LLVM execution counts across the same six macOS presentation files. The helper excludes test harnesses and removes temporary profiles on exit. These counts describe only the fictional layout runs and do not measure app or iOS coverage.
+
 For iOS, choose an already-booted simulator from `xcrun simctl list devices available` and run `sh apple/scripts/check-ios-layout.sh "$IPHONE_SIMULATOR_ID"` with its UDID. The script uses Python 3 to check the destination and runs only the fictional empty-list and group-heading tests. It leaves simulator power state unchanged. Neither local runner launches the app or changes required CI checks.
 
 ## Build and verify
