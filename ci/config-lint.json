@@ -1,0 +1,4 @@
+{
+  "format": {"line_width": 120, "tab_size": 4},
+  "lint": {"private_var_pattern": "[a-z][a-z0-9_]*"}
+}
