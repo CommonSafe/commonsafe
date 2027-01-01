@@ -7,6 +7,8 @@ import re
 import subprocess
 from pathlib import Path
 
+CODESIGN = "/usr/bin/codesign"
+
 parser = argparse.ArgumentParser()
 parser.add_argument("bundle", type=Path)
 parser.add_argument(
@@ -22,17 +24,15 @@ if not bundle.is_dir():
     parser.error("Bundle must be an existing directory")
 
 # Use an absolute path and terminate options before the bundle operand.
-subprocess.run(
-    ["/usr/bin/codesign", "--verify", "--strict", "--", str(bundle)], check=True
-)
+subprocess.run([CODESIGN, "--verify", "--strict", "--", str(bundle)], check=True)
 info = subprocess.run(
-    ["/usr/bin/codesign", "-dv", "--verbose=4", "--", str(bundle)],
+    [CODESIGN, "-dv", "--verbose=4", "--", str(bundle)],
     check=True,
     capture_output=True,
     text=True,
 ).stderr
 raw = subprocess.check_output(
-    ["/usr/bin/codesign", "-d", "--entitlements", "-", "--", str(bundle)],
+    [CODESIGN, "-d", "--entitlements", "-", "--", str(bundle)],
     stderr=subprocess.DEVNULL,
 )
 entitlements = plistlib.loads(raw) if raw.strip() else {}
