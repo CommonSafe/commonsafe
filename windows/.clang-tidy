@@ -1,0 +1,5 @@
+# Initial qualified maintainability rules; all reported findings are errors.
+Checks: '-*,readability-isolate-declaration,readability-avoid-nested-conditional-operator,cppcoreguidelines-macro-usage,cppcoreguidelines-pro-type-reinterpret-cast'
+WarningsAsErrors: '*'
+HeaderFilterRegex: '[\\/]windows[\\/]'
+SystemHeaders: false

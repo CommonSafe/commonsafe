@@ -585,8 +585,9 @@ static void RefreshEntries(HWND dialog, DialogState& state)
         ClearGroupNavigator(dialog);
     }
 #endif
+    const auto emptyStatus = query.empty() ? L"No entries" : L"No matching titles";
     SetDlgItemTextW(dialog, IDC_STATUS,
-        state.entries.empty() ? (query.empty() ? L"No entries" : L"No matching titles") : L"Vault unlocked");
+        state.entries.empty() ? emptyStatus : L"Vault unlocked");
 }
 
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
@@ -2061,13 +2062,14 @@ static void StyleWorkspace(HWND dialog, DialogState& state)
     font.lfHeight = MulDiv(font.lfHeight, 11, 9);
     state.headingFont.reset(CreateFontIndirectW(&font));
     if (!state.headingFont) return;
+    const auto headingFontParam = reinterpret_cast<WPARAM>(state.headingFont.get());
     for (int id : {IDC_WORKSPACE_TITLE, IDC_GROUPS_HEADING, IDC_ENTRIES_HEADING, IDC_DETAILS_HEADING}) {
-        SendDlgItemMessageW(dialog, id, WM_SETFONT, reinterpret_cast<WPARAM>(state.headingFont.get()), TRUE);
+        SendDlgItemMessageW(dialog, id, WM_SETFONT, headingFontParam, TRUE);
     }
     // Use single-height rows so the native tree centers each title and paints
     // selection and focus with the current system colors.
     const HWND tree = GetDlgItem(dialog, IDC_ENTRIES);
-    SendMessageW(tree, WM_SETFONT, reinterpret_cast<WPARAM>(state.headingFont.get()), FALSE);
+    SendMessageW(tree, WM_SETFONT, headingFontParam, FALSE);
     RECT row{0, 0, 0, 26};
     if (MapDialogRect(dialog, &row)) {
         TreeView_SetItemHeight(tree, row.bottom);

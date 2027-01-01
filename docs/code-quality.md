@@ -22,6 +22,45 @@ For newly created disposable test vaults, generate a fresh fictional credential 
 
 The Apple application targets require complete Swift strict-concurrency checking and treat compiler warnings as errors. These flags apply to ordinary and experimental app builds; UI test targets require separate qualification. SwiftLint 0.61.0 is currently being hardened in stages. Run `./ci/check-swift-style.sh` to require the currently clean rules listed in the script, including exact notification observer detachment and the test file-length gate. Also run the complete unfiltered audit using `cd apple && swiftlint lint --strict App Tests`. The macOS Rust quality CI job also enforces this targeted gate using the official SwiftLint 0.61.0 portable archive verified against a pinned SHA-256 digest. The full audit is not yet clean, and the targeted gate is not a substitute for it. Keep remaining warnings visible and eliminate them through focused refactors; don't rebaseline or disable broad rules.
 
+## Windows C++ static lint qualification
+
+From the repository root in x64 Visual Studio Developer PowerShell, use
+Ninja, CMake 3.25 or newer, rustup and clang-tidy 19.1.5. Use fresh build
+directories so each compilation runs the checker. This local step builds
+only the pure geometry target and runs exactly its registered CTest case.
+
+```powershell
+foreach ($config in 'Release', 'Debug') {
+    $dir = "build/layout-lint-$config"
+    cmake -S windows -B $dir -G Ninja "-DCMAKE_BUILD_TYPE=$config" -DCOMMONSAFE_STRICT_CPP_LINT=ON
+    if ($LASTEXITCODE) { throw "Configure failed for $config" }
+    cmake --build $dir --target check-desktop-layout
+    if ($LASTEXITCODE) { throw "Strict layout build failed for $config" }
+    ctest --test-dir $dir --no-tests=error -R '^desktop-layout$' --output-on-failure
+    if ($LASTEXITCODE) { throw "Layout test failed for $config" }
+}
+```
+
+For the full default Release build, keep Ninja running across independent
+failures so the remaining diagnostics stay visible. This command currently
+returns nonzero. It builds the default targets without running their tests.
+
+    cmake --build build/layout-lint-Release -- -k 0
+
+If clang-tidy is not on PATH, pass its full executable path as
+COMMONSAFE_CLANG_TIDY at configure time. Strict mode requires CMake 3.25
+or newer, rejects unsupported generators and tool versions, and uses
+the actual CMake compilation database. The four initial rules in
+windows/.clang-tidy treat every first-party finding as an error.
+The ordinary MSVC warning-as-error configuration remains unchanged.
+
+This opt-in mode is deliberately failing while the remaining native
+lint debt is reviewed in #51. It is not a substitute for the existing
+required checks or for security analysis, and must not be represented
+as a clean full-language gate until the remaining configurations and
+findings are qualified. Run the same mode for experimental Debug
+configurations as relevant to the changed inputs.
+
 ## Linux fast feedback
 
 The [Linux workflow](../.github/workflows/linux-fast-feedback.yml) provides
