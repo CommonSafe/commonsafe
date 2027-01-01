@@ -200,7 +200,7 @@ extension VaultView {
             if let browseResult, browseResult.request == browseRequest, let groups = browseResult.groups {
                 if groups.isEmpty {
                     Text(query.isEmpty ? "No entries" : "No matching titles")
-                        .foregroundStyle(.secondary)
+                        .modifier(EmptyEntryListStyle())
                 } else {
                     VaultEntryList(groups: groups, group: group, selectedID: selection?.entry.id, select: select)
                         .frame(minHeight: 80)
