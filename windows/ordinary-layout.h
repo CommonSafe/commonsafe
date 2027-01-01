@@ -28,18 +28,19 @@ struct Workspace {
 inline constexpr int minimumWidth = 118 + 126 + 12;
 
 inline Workspace columns(int width, int height) {
+    using enum Part;
     Workspace result{width < wideWidth ? Mode::compact : Mode::wide, std::nullopt, {}};
     constexpr std::array visible{
-        Part::title, Part::searchLabel, Part::search, Part::headerRule,
-        Part::groupsHeading, Part::groupList, Part::groupAction,
-        Part::entriesHeading, Part::entries, Part::detailHeading,
-        Part::userLabel, Part::userField, Part::urlLabel, Part::urlField,
-        Part::footerRule, Part::statusLabel
+        title, searchLabel, search, headerRule,
+        groupsHeading, groupList, groupAction,
+        entriesHeading, entries, detailHeading,
+        userLabel, userField, urlLabel, urlField,
+        footerRule, statusLabel
     };
     const auto layout = placements(width, height);
-    std::copy_if(layout.begin(), layout.end(), std::back_inserter(result.parts),
+    std::ranges::copy_if(layout, std::back_inserter(result.parts),
         [&visible](const Placement& item) {
-            return std::find(visible.begin(), visible.end(), item.part) != visible.end();
+            return std::ranges::find(visible, item.part) != visible.end();
         });
     return result;
 }
@@ -47,42 +48,43 @@ inline Workspace columns(int width, int height) {
 // The caller owns the current pane and any selection across resizes.
 // Only visible ordinary content is returned. No dialog or control state is changed.
 inline std::optional<Workspace> compose(int width, int height, Pane current) {
+    using enum Part;
     if (width < minimumWidth || height < minHeight) return std::nullopt;
     if (width >= minWidth) return columns(width, height);
 
     const int bodyWidth = width - 24;
     const auto destination = current == Pane::entries ? Pane::groups : Pane::entries;
     Workspace result{Mode::single, Navigation{destination,12,42,76,17}, {
-        {Part::title,10,12,62,15},
-        {Part::searchLabel,74,13,42,12},
-        {Part::search,118,10,width-130,17},
-        {Part::headerRule,0,35,width,1},
-        {Part::footerRule,0,height-21,width,1},
-        {Part::statusLabel,12,height-16,bodyWidth,12}
+        {title,10,12,62,15},
+        {searchLabel,74,13,42,12},
+        {search,118,10,width-130,17},
+        {headerRule,0,35,width,1},
+        {footerRule,0,height-21,width,1},
+        {statusLabel,12,height-16,bodyWidth,12}
     }};
     // Leave the same seven-unit gap above the footer as the desktop lists.
     const int bottom = height - 28;
     switch (current) {
     case Pane::groups:
         result.parts.insert(result.parts.end(), {
-            {Part::groupsHeading,96,43,width-108,15},
-            {Part::groupList,12,66,bodyWidth,bottom-66-23},
-            {Part::groupAction,12,bottom-17,bodyWidth,17}
+            {groupsHeading,96,43,width-108,15},
+            {groupList,12,66,bodyWidth,bottom-66-23},
+            {groupAction,12,bottom-17,bodyWidth,17}
         });
         break;
     case Pane::entries:
         result.parts.insert(result.parts.end(), {
-            {Part::entriesHeading,96,43,width-108,15},
-            {Part::entries,12,66,bodyWidth,bottom-66}
+            {entriesHeading,96,43,width-108,15},
+            {entries,12,66,bodyWidth,bottom-66}
         });
         break;
     case Pane::detail:
         result.parts.insert(result.parts.end(), {
-            {Part::detailHeading,96,43,width-108,15},
-            {Part::userLabel,12,70,bodyWidth,12},
-            {Part::userField,12,86,bodyWidth,16},
-            {Part::urlLabel,12,114,bodyWidth,12},
-            {Part::urlField,12,130,bodyWidth,16}
+            {detailHeading,96,43,width-108,15},
+            {userLabel,12,70,bodyWidth,12},
+            {userField,12,86,bodyWidth,16},
+            {urlLabel,12,114,bodyWidth,12},
+            {urlField,12,130,bodyWidth,16}
         });
         break;
     }

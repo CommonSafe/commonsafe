@@ -87,7 +87,8 @@ add_dependencies(runtime Commonsafe check-fixture)
 
 enable_testing()
 add_executable(check-desktop-layout check-desktop-layout.cpp)
-target_compile_features(check-desktop-layout PRIVATE cxx_std_17)
+# The standalone ordinary geometry test uses C++20 ranges and enum imports.
+target_compile_features(check-desktop-layout PRIVATE cxx_std_20)
 add_test(NAME desktop-layout COMMAND check-desktop-layout)
 add_executable(check-desktop-layout-win32 check-desktop-layout-win32.cpp check-desktop-layout-win32.rc)
 target_compile_features(check-desktop-layout-win32 PRIVATE cxx_std_17)

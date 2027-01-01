@@ -70,19 +70,20 @@ bool separate(const Placement& a, const Rect& b) {
 }
 
 bool validParts(const Workspace& view, int w, int h, Pane pane) {
+    using enum Part;
     const bool single = w < 462;
-    std::vector expected{Part::title, Part::searchLabel, Part::search,
-        Part::headerRule, Part::footerRule, Part::statusLabel};
+    std::vector expected{title, searchLabel, search,
+        headerRule, footerRule, statusLabel};
     if (!single || pane == Pane::groups)
-        expected.insert(expected.end(), {Part::groupsHeading, Part::groupList, Part::groupAction});
+        expected.insert(expected.end(), {groupsHeading, groupList, groupAction});
     if (!single || pane == Pane::entries)
-        expected.insert(expected.end(), {Part::entriesHeading, Part::entries});
+        expected.insert(expected.end(), {entriesHeading, entries});
     if (!single || pane == Pane::detail)
-        expected.insert(expected.end(), {Part::detailHeading, Part::userLabel, Part::userField,
-            Part::urlLabel, Part::urlField});
+        expected.insert(expected.end(), {detailHeading, userLabel, userField,
+            urlLabel, urlField});
 
     for (const auto& item : view.parts) {
-        const auto found = std::find(expected.begin(), expected.end(), item.part);
+        const auto found = std::ranges::find(expected, item.part);
         if (found == expected.end() || !inside(item,w,h)) return false;
         expected.erase(found);
         if (view.link && !separate(item,*view.link)) return false;
@@ -97,7 +98,7 @@ bool verifyColumns(const Workspace& view, int w, int h) {
     if (const auto mode = w < 554 ? Mode::compact : Mode::wide;
         view.mode != mode || view.link) return false;
     const auto original = desktop_layout::placements(w,h);
-    return std::all_of(view.parts.begin(), view.parts.end(), [&original](const Placement& item) {
+    return std::ranges::all_of(view.parts, [&original](const Placement& item) {
         const auto& ref = original.at(index(item.part));
         return item.x == ref.x && item.y == ref.y && item.w == ref.w && item.h == ref.h;
     });
@@ -109,21 +110,23 @@ bool verifyList(const Placement& item, int w, int h, Pane pane) {
 }
 
 bool verifyBody(const Placement& item, int w, int h, Pane pane) {
-    if (item.part == Part::groupList || item.part == Part::entries)
+    using enum Part;
+    if (item.part == groupList || item.part == entries)
         return verifyList(item,w,h,pane);
-    if (item.part == Part::groupAction)
+    if (item.part == groupAction)
         return item.y+item.h == h-28 && item.h >= 17;
-    if (item.part == Part::userField || item.part == Part::urlField)
+    if (item.part == userField || item.part == urlField)
         return item.x == 12 && item.w == w-24 && item.h >= 16;
     return true;
 }
 
 bool verifySingle(const Workspace& view, int w, int h, Pane pane) {
+    using enum Pane;
     const auto& link = view.link;
-    if (const auto destination = pane == Pane::entries ? Pane::groups : Pane::entries;
+    if (const auto destination = pane == entries ? groups : entries;
         view.mode != Mode::single || !link || !inside(*link,w,h) ||
         link->destination != destination || link->w < 76 || link->h < 17) return false;
-    return std::all_of(view.parts.begin(), view.parts.end(), [w,h,pane](const Placement& item) {
+    return std::ranges::all_of(view.parts, [w,h,pane](const Placement& item) {
         if (item.part == Part::search)
             return item.x == 118 && item.w >= 126 && item.x+item.w == w-12;
         if (item.part == Part::footerRule)
@@ -149,28 +152,30 @@ bool verifyWidths(int h, Pane pane) {
 }
 
 bool rejectsUnsupportedSizes() {
+    using enum Pane;
     struct Sample { int width; int height; Pane pane; };
     constexpr std::array samples{
-        Sample{255,270,Pane::entries}, Sample{256,269,Pane::groups},
-        Sample{0,0,Pane::detail}, Sample{-1,650,Pane::entries}, Sample{554,-1,Pane::detail}
+        Sample{255,270,entries}, Sample{256,269,groups},
+        Sample{0,0,detail}, Sample{-1,650,entries}, Sample{554,-1,detail}
     };
-    return std::none_of(samples.begin(), samples.end(), [](const Sample& sample) {
+    return std::ranges::none_of(samples, [](const Sample& sample) {
         return compose(sample.width,sample.height,sample.pane).has_value();
     });
 }
 
 bool verifyResponsive() {
+    using enum Pane;
     if (!rejectsUnsupportedSizes()) return false;
 
     // Return from a fictional detail to its list, visit groups, then return to the list.
-    auto current = Pane::detail;
-    for (const auto next : {Pane::entries, Pane::groups, Pane::entries}) {
+    auto current = detail;
+    for (const auto next : {entries, groups, entries}) {
         const auto view = compose(256,270,current);
         if (!view || !view->link || view->link->destination != next) return false;
         current = view->link->destination;
     }
 
-    for (const auto pane : {Pane::groups, Pane::entries, Pane::detail}) {
+    for (const auto pane : {groups, entries, detail}) {
         for (const int h : {270,271,341,650}) {
             if (!verifyWidths(h,pane)) return false;
         }
