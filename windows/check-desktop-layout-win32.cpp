@@ -3,6 +3,7 @@
 #include <iostream>
 namespace {
 constexpr int layoutStudyId=3100;
+constexpr int largeStudyId=3101;
 INT_PTR CALLBACK studyProc(HWND,UINT,WPARAM,LPARAM) { return FALSE; }
 bool sized(HWND dialog, int width, int height) {
     RECT expected{0,0,width,height};
@@ -13,11 +14,12 @@ bool sized(HWND dialog, int width, int height) {
         SWP_NOZORDER|SWP_NOACTIVATE)) return false;
     return desktop_layout::resize(dialog);
 }
-bool captionFits(HWND dialog) {
-    const auto label = GetDlgItem(dialog,IDC_SEARCH_LABEL);
+bool captionFits(HWND dialog, int id) {
+    const auto label = GetDlgItem(dialog,id);
     std::array<wchar_t,64> caption{};
     RECT bounds{};
     if (!label || !GetClientRect(label,&bounds) ||
+        GetWindowTextLengthW(label) >= static_cast<int>(caption.size()) ||
         !GetWindowTextW(label,caption.data(),static_cast<int>(caption.size()))) return false;
     const auto dc = GetDC(label);
     if (!dc) return false;
@@ -26,9 +28,16 @@ bool captionFits(HWND dialog) {
     const auto height = DrawTextW(dc,caption.data(),-1,&text,DT_CALCRECT | DT_SINGLELINE);
     if (previous) SelectObject(dc,previous);
     ReleaseDC(label,dc);
-    std::cout << "Search caption " << text.right << "x" << height
+    std::cout << "Control " << id << " caption " << text.right << "x" << height
               << " in " << bounds.right << "x" << bounds.bottom << " px\n";
     return previous && height > 0 && height <= bounds.bottom && text.right <= bounds.right;
+}
+bool captionsFit(HWND dialog) {
+    for (const int id : {IDC_SEARCH_LABEL, IDC_WORKSPACE_TITLE, IDC_GROUPS_HEADING,
+                         IDC_ENTRIES_HEADING, IDC_DETAILS_HEADING}) {
+        if (!captionFits(dialog,id)) return false;
+    }
+    return true;
 }
 bool actual(HWND dialog) {
     RECT client{};
@@ -50,11 +59,13 @@ bool actual(HWND dialog) {
     }
     return true;
 }
-}
-int main() {
-    const auto dialog=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(layoutStudyId),
+int study(int resource, RECT& units) {
+    const auto dialog=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(resource),
         nullptr,studyProc,0);
     if (!dialog) return 1;
+    units = {0,0,4,8};
+    if (!MapDialogRect(dialog,&units)) { DestroyWindow(dialog); return 1; }
+    std::cout << "Resource " << resource << " base units " << units.right << "x" << units.bottom << " px\n";
     if (MINMAXINFO bounds{}; !desktop_layout::minimumWindow(dialog,&bounds) || bounds.ptMinTrackSize.x<=0 || bounds.ptMinTrackSize.y<=0) {
         DestroyWindow(dialog); return 1;
     }
@@ -68,7 +79,7 @@ int main() {
     constexpr std::array<int,9> heights{270,340,650,340,270,650,340,340,270};
     for (std::size_t i=0;i<widths.size();++i) {
         std::array<wchar_t,32> query{};
-        if (!sized(dialog,widths.at(i),heights.at(i)) || !actual(dialog) || !captionFits(dialog) ||
+        if (!sized(dialog,widths.at(i),heights.at(i)) || !actual(dialog) || !captionsFit(dialog) ||
             GetWindowTextW(search,query.data(),static_cast<int>(query.size()))!=8 ||
             lstrcmpW(query.data(),L"Workshop")!=0 || SendMessageW(list,LB_GETCURSEL,0,0)!=1) {
             std::cerr << "FAIL Win32 presentation adapter size " << widths.at(i) << '\n';
@@ -76,5 +87,16 @@ int main() {
         }
     }
     DestroyWindow(dialog);
-    std::cout << "PASS 9 native adapter transitions, all 26 positions and fictional state preserved\n";
+    return 0;
+}
+}
+int main() {
+    RECT normal{};
+    RECT large{};
+    if (study(layoutStudyId,normal) || study(largeStudyId,large)) return 1;
+    if (large.right <= normal.right || large.bottom <= normal.bottom) {
+        std::cerr << "FAIL larger font did not increase dialog base units\n";
+        return 1;
+    }
+    std::cout << "PASS 9 native adapter transitions per font, 5 captions fit, all 26 positions and fictional state preserved\n";
 }
