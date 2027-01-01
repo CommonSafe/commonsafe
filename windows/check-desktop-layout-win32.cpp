@@ -13,6 +13,23 @@ bool sized(HWND dialog, int width, int height) {
         SWP_NOZORDER|SWP_NOACTIVATE)) return false;
     return desktop_layout::resize(dialog);
 }
+bool captionFits(HWND dialog) {
+    const auto label = GetDlgItem(dialog,IDC_SEARCH_LABEL);
+    std::array<wchar_t,64> caption{};
+    RECT bounds{};
+    if (!label || !GetClientRect(label,&bounds) ||
+        !GetWindowTextW(label,caption.data(),static_cast<int>(caption.size()))) return false;
+    const auto dc = GetDC(label);
+    if (!dc) return false;
+    const auto previous = SelectObject(dc,GetWindowFont(label));
+    RECT text{};
+    const auto height = DrawTextW(dc,caption.data(),-1,&text,DT_CALCRECT | DT_SINGLELINE);
+    if (previous) SelectObject(dc,previous);
+    ReleaseDC(label,dc);
+    std::cout << "Search caption " << text.right << "x" << height
+              << " in " << bounds.right << "x" << bounds.bottom << " px\n";
+    return previous && height > 0 && height <= bounds.bottom && text.right <= bounds.right;
+}
 bool actual(HWND dialog) {
     RECT client{};
     RECT units{0,0,4,8};
@@ -51,7 +68,7 @@ int main() {
     constexpr std::array<int,9> heights{270,340,650,340,270,650,340,340,270};
     for (std::size_t i=0;i<widths.size();++i) {
         std::array<wchar_t,32> query{};
-        if (!sized(dialog,widths.at(i),heights.at(i)) || !actual(dialog) ||
+        if (!sized(dialog,widths.at(i),heights.at(i)) || !actual(dialog) || !captionFits(dialog) ||
             GetWindowTextW(search,query.data(),static_cast<int>(query.size()))!=8 ||
             lstrcmpW(query.data(),L"Workshop")!=0 || SendMessageW(list,LB_GETCURSEL,0,0)!=1) {
             std::cerr << "FAIL Win32 presentation adapter size " << widths.at(i) << '\n';

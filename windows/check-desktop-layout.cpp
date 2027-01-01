@@ -13,6 +13,25 @@ constexpr std::size_t index(Part part) {
     }
     throw std::out_of_range("Unknown workspace part");
 }
+bool verifyHeader() {
+    int previousLeft = 74;
+    int previousWidth = 152;
+    for (int w = 462; w <= 1100; ++w) {
+        const auto p = desktop_layout::placements(w,270);
+        const auto& title = p.at(index(Part::title));
+        const auto& label = p.at(index(Part::searchLabel));
+        const auto& field = p.at(index(Part::search));
+        if (const auto& open = p.at(index(Part::open));
+            label.x < previousLeft || label.x > previousLeft+1 || label.w != 54 ||
+            label.x < title.x+title.w+2 || field.x != label.x+label.w+2 ||
+            field.w < previousWidth || field.x+field.w+8 != open.x || open.x != w-172)
+            return false;
+        if (w >= 554 && label.x != p.at(index(Part::entriesHeading)).x) return false;
+        previousLeft = label.x;
+        previousWidth = field.w;
+    }
+    return true;
+}
 bool verify(int w,int h) {
     const auto p=desktop_layout::placements(w,h);
     for (std::size_t i=0;i<p.size();++i) {
@@ -188,6 +207,11 @@ bool verifyResponsive() {
 }
 }
 int main() {
+    if (!verifyHeader()) {
+        std::cerr << "FAIL responsive search header\n";
+        return 1;
+    }
+    std::cout << "PASS search header alignment and input growth at 639 widths\n";
     if (!verifyResponsive()) {
         std::cerr << "FAIL responsive presentation geometry\n";
         return 1;
