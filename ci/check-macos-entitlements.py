@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check an exported CommonSafe macOS bundle without launching it."""
+
 import argparse
 import plistlib
 import re
@@ -7,15 +8,21 @@ import subprocess
 
 parser = argparse.ArgumentParser()
 parser.add_argument("bundle")
-parser.add_argument("--team", help="Expected Apple TeamIdentifier for a distribution build")
+parser.add_argument(
+    "--team", help="Expected Apple TeamIdentifier for a distribution build"
+)
 args = parser.parse_args()
 
 subprocess.run(["codesign", "--verify", "--strict", args.bundle], check=True)
 info = subprocess.run(
     ["codesign", "-dv", "--verbose=4", args.bundle],
-    check=True, capture_output=True, text=True,
+    check=True,
+    capture_output=True,
+    text=True,
 ).stderr
-raw = subprocess.check_output(["codesign", "-d", "--entitlements", "-", args.bundle], stderr=subprocess.DEVNULL)
+raw = subprocess.check_output(
+    ["codesign", "-d", "--entitlements", "-", args.bundle], stderr=subprocess.DEVNULL
+)
 entitlements = plistlib.loads(raw) if raw.strip() else {}
 for entitlement in (
     "com.apple.security.get-task-allow",

@@ -55,7 +55,9 @@ class CoverageProvenanceTest(unittest.TestCase):
         self.assertTrue(result.stderr.startswith("Coverage provenance: "))
         self.assertIn(message, result.stderr)
 
-    def test_retains_totals_and_distinguishes_unmapped_unreported_and_outside_rows(self):
+    def test_retains_totals_and_distinguishes_unmapped_unreported_and_outside_rows(
+        self,
+    ):
         result = run_cli(json.dumps(document()))
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
@@ -67,12 +69,35 @@ class CoverageProvenanceTest(unittest.TestCase):
         self.assertEqual(recorded["declared_file_count"], 3)
         self.assertEqual(recorded["reported_file_count"], 3)
         self.assertEqual(recorded["unreported_declared_count"], 1)
-        self.assertEqual(recorded["files"], [
-            {"path": "outside/fixture.rs", "declared": False, "covered": 3, "measured": 4},
-            {"path": "src/example.rs", "declared": True, "covered": 1, "measured": 2},
-            {"path": "src/unmapped.rs", "declared": True, "covered": 0, "measured": 0},
-            {"path": "src/unreported.rs", "declared": True, "covered": None, "measured": None},
-        ])
+        self.assertEqual(
+            recorded["files"],
+            [
+                {
+                    "path": "outside/fixture.rs",
+                    "declared": False,
+                    "covered": 3,
+                    "measured": 4,
+                },
+                {
+                    "path": "src/example.rs",
+                    "declared": True,
+                    "covered": 1,
+                    "measured": 2,
+                },
+                {
+                    "path": "src/unmapped.rs",
+                    "declared": True,
+                    "covered": 0,
+                    "measured": 0,
+                },
+                {
+                    "path": "src/unreported.rs",
+                    "declared": True,
+                    "covered": None,
+                    "measured": None,
+                },
+            ],
+        )
 
     def test_output_is_independent_of_input_order(self):
         data = document()
@@ -114,12 +139,24 @@ class CoverageProvenanceTest(unittest.TestCase):
         recorded = json.loads(result.stdout)
         self.assertEqual(recorded["unreported_declared_count"], 1)
         rows = {row["path"]: row for row in recorded["files"]}
-        self.assertEqual(rows["./src/example.rs"], {
-            "path": "./src/example.rs", "declared": True, "covered": None, "measured": None,
-        })
-        self.assertEqual(rows["src/example.rs"], {
-            "path": "src/example.rs", "declared": False, "covered": 1, "measured": 2,
-        })
+        self.assertEqual(
+            rows["./src/example.rs"],
+            {
+                "path": "./src/example.rs",
+                "declared": True,
+                "covered": None,
+                "measured": None,
+            },
+        )
+        self.assertEqual(
+            rows["src/example.rs"],
+            {
+                "path": "src/example.rs",
+                "declared": False,
+                "covered": 1,
+                "measured": 2,
+            },
+        )
         self.assertEqual(recorded["reported_lines"], {"covered": 4, "measured": 6})
 
     def test_rejects_duplicate_declared_or_reported_paths(self):

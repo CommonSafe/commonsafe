@@ -1,11 +1,11 @@
 """Fictional release-evidence records."""
 
 import json
-from pathlib import Path
 import runpy
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("release-evidence-matrix.py")
 RENDER = runpy.run_path(str(SCRIPT))["render_matrix"]
@@ -50,18 +50,25 @@ class ReleaseEvidenceMatrixTest(unittest.TestCase):
 
     def test_documented_example_works_over_stdin(self):
         docs = SCRIPT.parent.parent / "docs" / "release-evidence.md"
-        example = docs.read_text(encoding="utf-8").split("```json\n", 1)[1].split("```", 1)[0]
+        example = (
+            docs.read_text(encoding="utf-8").split("```json\n", 1)[1].split("```", 1)[0]
+        )
         result = run_cli(example)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
-        self.assertEqual(result.stdout.splitlines()[3:], [
-            "macOS: build passed, test unverified | 2026-01-02T03:04:05Z | fictional-build-run-1",
-            "iPhone: build missing, test missing",
-            "iPad: build missing, test missing",
-            "Windows: build missing, test missing",
-        ])
+        self.assertEqual(
+            result.stdout.splitlines()[3:],
+            [
+                "macOS: build passed, test unverified | 2026-01-02T03:04:05Z | fictional-build-run-1",
+                "iPhone: build missing, test missing",
+                "iPad: build missing, test missing",
+                "Windows: build missing, test missing",
+            ],
+        )
 
-    def test_orders_platforms_and_distinguishes_missing_unverified_failed_and_passed(self):
+    def test_orders_platforms_and_distinguishes_missing_unverified_failed_and_passed(
+        self,
+    ):
         payload = matrix(
             record("Windows", test="failed"),
             record("iPhone", build="unverified", test="unverified"),
@@ -70,15 +77,18 @@ class ReleaseEvidenceMatrixTest(unittest.TestCase):
         result = run_cli(json.dumps(payload))
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
-        self.assertEqual(result.stdout.splitlines(), [
-            f"Revision: {REVISION}",
-            "Configuration: Release",
-            "",
-            "macOS: build passed, test passed | 2026-01-02T03:04:05Z | fictional-run",
-            "iPhone: build unverified, test unverified | 2026-01-02T03:04:05Z | fictional-run",
-            "iPad: build missing, test missing",
-            "Windows: build passed, test failed | 2026-01-02T03:04:05Z | fictional-run",
-        ])
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [
+                f"Revision: {REVISION}",
+                "Configuration: Release",
+                "",
+                "macOS: build passed, test passed | 2026-01-02T03:04:05Z | fictional-run",
+                "iPhone: build unverified, test unverified | 2026-01-02T03:04:05Z | fictional-run",
+                "iPad: build missing, test missing",
+                "Windows: build passed, test failed | 2026-01-02T03:04:05Z | fictional-run",
+            ],
+        )
 
     def test_rejects_member_revision_or_configuration_mismatch(self):
         for changed in (record(revision="f" * 40), record(configuration="Debug")):
@@ -92,7 +102,9 @@ class ReleaseEvidenceMatrixTest(unittest.TestCase):
         for second in (record(build="failed"), record(evidence="fictional-rerun")):
             with self.subTest(record=second):
                 payload = matrix(first, second)
-                with self.assertRaisesRegex(ValueError, "Conflicting records for macOS"):
+                with self.assertRaisesRegex(
+                    ValueError, "Conflicting records for macOS"
+                ):
                     RENDER(payload)
 
     def test_refuses_malformed_outcome_timestamp_and_reference(self):
@@ -121,7 +133,10 @@ class ReleaseEvidenceMatrixTest(unittest.TestCase):
         for payload, diagnostic in (
             (missing_records, "must contain revision, configuration, and records"),
             (matrix() | {"records": {}}, "Records must be a list"),
-            (matrix() | {"revision": REVISION[:7]}, "full 40-character lowercase Git revision"),
+            (
+                matrix() | {"revision": REVISION[:7]},
+                "full 40-character lowercase Git revision",
+            ),
         ):
             with self.subTest(payload=payload):
                 self.assert_refused(json.dumps(payload), diagnostic)

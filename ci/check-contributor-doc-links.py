@@ -4,10 +4,10 @@ Run with python3 ci/check-contributor-doc-links.py. Code fences and links withou
 a relative file path are skipped. This check does not validate anchor names.
 """
 
-from pathlib import Path, PurePosixPath
 import posixpath
 import subprocess
 import sys
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 DOCS = (
@@ -23,7 +23,9 @@ DOCS = (
 def indexed_paths(files):
     """Include directories implied by tracked files, without walking the checkout."""
     files = set(files)
-    directories = {str(parent) for file in files for parent in PurePosixPath(file).parents}
+    directories = {
+        str(parent) for file in files for parent in PurePosixPath(file).parents
+    }
     return files | directories | {f"{directory}/" for directory in directories}
 
 
@@ -70,13 +72,17 @@ def link_destination(line, start):
         close_angle = line.find(">", start + 1)
         if close_angle <= start + 1:
             return None
-        href = line[start + 1:close_angle]
+        href = line[start + 1 : close_angle]
         if "<" in href:
             return None
         offset = close_angle + 1
     else:
         offset = start
-        while offset < len(line) and not line[offset].isspace() and line[offset] not in "()<>":
+        while (
+            offset < len(line)
+            and not line[offset].isspace()
+            and line[offset] not in "()<>"
+        ):
             offset += 1
         href = line[start:offset]
     end = destination_end(line, offset)
@@ -113,13 +119,19 @@ def relative_links(doc, text):
 
 def check_document(doc, text, targets):
     links = list(relative_links(doc, text))
-    missing = [f"{doc}:{line}: missing tracked link target {target}" for line, target in links if target not in targets]
+    missing = [
+        f"{doc}:{line}: missing tracked link target {target}"
+        for line, target in links
+        if target not in targets
+    ]
     return len(links), missing
 
 
 def main():
     root = Path(__file__).resolve().parent.parent
-    result = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, encoding="utf-8")
+    result = subprocess.check_output(
+        ["git", "ls-files", "-z"], cwd=root, encoding="utf-8"
+    )
     files = set(result.split("\0")) - {""}
     targets = indexed_paths(files)
     checked = total = 0
@@ -140,7 +152,9 @@ def main():
 
     for error in errors:
         print(error, file=sys.stderr)
-    print(f"Checked {total} relative links across {checked} contributor guides. {len(errors)} issue(s).")
+    print(
+        f"Checked {total} relative links across {checked} contributor guides. {len(errors)} issue(s)."
+    )
     return int(bool(errors))
 
 
