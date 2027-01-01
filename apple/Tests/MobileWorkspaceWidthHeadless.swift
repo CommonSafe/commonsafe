@@ -16,7 +16,9 @@ struct MobileWorkspaceWidthHeadless {
                         }
                     }
                     .frame(width: width, height: 300)
-                ImageRenderer(content: workspace).render { _, _ in }
+                ImageRenderer(content: workspace).render { _, _ in
+                    // Layout measurements are recorded by the view; drawing is unnecessary.
+                }
                 let actual = measured.withLock { $0 }
                 let expected = expanded ? width : min(width, 480)
                 precondition(abs(actual - expected) <= 0.5,
