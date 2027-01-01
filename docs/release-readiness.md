@@ -96,8 +96,34 @@ qualifies the selected ordinary browse, search, and background lifecycle
 regressions; it does not claim all smoke tests, physical-device or release
 distribution acceptance.
 
+## Distribution decisions still open
+
+For each platform, name a packaging owner and an independent reviewer.
+Record the chosen channel, package format and signing responsibilities
+alongside the [build and test matrix](release-evidence.md). Keep decisions
+separate from verified results. The options below are examples only.
+
+- [ ] **macOS.** Choose the Mac App Store or direct distribution. For the
+  store, identify who handles distribution signing and App Review. For
+  direct downloads, specify the installer or disk image and who handles
+  [Developer ID signing and notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+- [ ] **iPhone and iPad.** Define the audience for
+  [TestFlight or App Store distribution](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases).
+  Identify who will confirm program enrollment, bundle ID, signing and
+  provisioning requirements. Plan separate physical installation checks
+  for iPhone and iPad.
+- [ ] **Windows x64.** Choose a [package format](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/packaging/)
+  and a Store or direct download channel. For MSIX, document whether the
+  [Store or publisher signs the package](https://learn.microsoft.com/en-us/windows/msix/package/signing-package-overview).
+  For a standalone installer, assign responsibility for publisher signing
+  and updates.
+
 ## Before distribution
 
+- [ ] **Independent review.** Have the reviewer compare the exact package
+  and its contents with the recorded decisions, license inventory and
+  installation evidence. Record unresolved findings. Independent security
+  review remains pending and is required before primary-vault use.
 - [ ] **Accessibility.** Record keyboard or touch navigation, focus order,
   accessible names, and screen-reader results for the packaged build. Include
   VoiceOver on Apple platforms and Narrator on Windows. Keep the results for
@@ -118,3 +144,5 @@ distribution acceptance.
   channel. Check the version, supported platforms, installation instructions,
   and support links against the exact package. Keep pre-release limitations
   visible until qualification is complete.
+  Check that users can find and follow the installation and update
+  instructions with a screen reader and keyboard or touch navigation.
