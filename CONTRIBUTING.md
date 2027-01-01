@@ -15,7 +15,7 @@ These commands give local feedback. All required CI checks still apply.
 | Swift | SwiftLint 0.61.0 | `./ci/check-swift-style.sh` and `(cd apple && swiftlint lint --strict App Tests)` |
 | Windows C++ | clang-tidy 19.1.5, CMake 3.25+ | [Configure and build with Ninja in Developer PowerShell](docs/code-quality.md#windows-c-static-lint-qualification) |
 | Shell scripts and GitHub Actions | [ShellCheck 0.12.0 and actionlint 1.7.12](docs/code-quality.md#shell-and-github-actions-lint) | `sh ci/check-shell-workflows.sh` |
-| Python CI helpers | [Ruff 0.17.8](docs/code-quality.md#python-ci-helper-lint) | `sh ci/check-python-style.sh` |
+| Python helpers | [Ruff 0.17.8](docs/code-quality.md#python-ci-helper-lint) | `sh ci/check-python-style.sh` |
 | PowerShell | [PSScriptAnalyzer 1.25.0](docs/code-quality.md#powershell-ci-helper-lint) | `pwsh -NoProfile -File ci/check-powershell.ps1` |
 | YAML, TOML, JSON, XML and CMake | [CPython 3.13.9 and pinned packages](ci/config-lint.md) | `"$tools/env/bin/python" -I ci/check-config.py` |
 
