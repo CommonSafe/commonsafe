@@ -65,8 +65,8 @@ struct VaultView: View {
         #endif
     }
 
-    private var vaultChooser: some View {
-        VStack(alignment: .leading, spacing: 16) {
+    private var chooserContent: some View {
+        Group {
             Text("Commonsafe").font(.largeTitle)
             if database != nil {
                 Text(filename).font(.headline)
@@ -76,7 +76,7 @@ struct VaultView: View {
                     if let selection {
                         entryDetails(selection)
                     } else {
-                        browser
+                        browser(group: nil)
                     }
                 } else {
                     SecureField("Master password", text: $password)
@@ -111,13 +111,33 @@ struct VaultView: View {
                     Text("Sample password: commonsafe-test").font(.footnote)
                 }
             }
+        }
+    }
+
+    private var vaultChooser: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            #if os(macOS)
+            if database != nil && session != nil {
+                DesktopWorkspace(filename: filename, query: $query, lockVault: lockAllVaults,
+                                 groups: browseResult?.request == browseRequest ? browseResult?.groups : nil,
+                                 browser: browser, details: selection.map(entryDetails))
+                    .onChange(of: query) { _, _ in recordActivity() }
+            } else {
+                chooserContent
+            }
+            #else
+            chooserContent
+            #endif
             if pendingWork != nil { Button("Cancel") { lock() } }
             if let error { Text(error).foregroundStyle(.red) }
         }
+        #if os(macOS)
+        .padding(session == nil ? 24 : 0)
+        .frame(minWidth: session == nil ? 360 : 520, minHeight: session == nil ? 280 : 440)
+        .frame(maxWidth: session == nil ? 480 : .infinity)
+        #else
         .padding(24)
         .frame(minWidth: 240, maxWidth: 480)
-        #if os(macOS)
-        .frame(minWidth: 360, minHeight: 280)
         #endif
         .privacySensitive()
         .opacity(canShowVault ? 1 : 0)
@@ -162,48 +182,27 @@ struct VaultView: View {
         .background { VaultMacActivity(onActivity: { recordActivity() }) }
         #endif
     }
-
 }
 
 extension VaultView {
-    private var browser: some View {
+    private func browser(group: String?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            #if os(iOS)
             TextField("Search titles", text: $query)
                 .accessibilityIdentifier("titleSearch")
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
-                #if os(iOS)
                 .textInputAutocapitalization(.never)
-                #endif
-                .onChange(of: query) { _, _ in
-                    recordActivity()
-                }
+                .onChange(of: query) { _, _ in recordActivity() }
+            #endif
 
             if let browseResult, browseResult.request == browseRequest, let groups = browseResult.groups {
                 if groups.isEmpty {
                     Text(query.isEmpty ? "No entries" : "No matching titles")
                         .foregroundStyle(.secondary)
                 } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 16) {
-                            ForEach(groups.keys.sorted(), id: \.self) { path in
-                                if let entries = groups[path] {
-                                    Section {
-                                        ForEach(entries) { entry in
-                                            Button(entry.displayTitle) { select(entry) }
-                                                .accessibilityIdentifier("entry-\(entry.id.uuidString)")
-                                        }
-                                    } header: {
-                                        Text(path).font(.headline)
-                                            .accessibilityAddTraits(.isHeader)
-                                            .accessibilityIdentifier("groupBreadcrumb")
-                                    }
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(minHeight: 80)
+                    VaultEntryList(groups: groups, group: group, selectedID: selection?.entry.id, select: select)
+                        .frame(minHeight: 80)
                 }
             } else {
                 if browseResult?.request == browseRequest {
