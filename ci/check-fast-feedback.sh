@@ -36,6 +36,7 @@ if [ "$stage" = quick ]; then
     run_check 'Rust formatting' rustup run 1.100.0 cargo fmt --all -- --check
     run_check 'Contributor link checker tests' python3 -B ci/test-contributor-doc-links.py
     run_check 'Release evidence reporter tests' python3 -B ci/test-release-evidence-matrix.py
+    run_check 'Layout coverage helper tests' python3 -B ci/test-layout-coverage.py
     run_check 'Contributor links' python3 -B ci/check-contributor-doc-links.py
     run_check 'Rust lint inheritance' rustup run 1.100.0 python3 -B ci/check-rust-lint-inheritance.py
     printf 'Quick checks passed.\n'
