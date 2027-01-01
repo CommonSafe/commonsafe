@@ -11,10 +11,7 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
     @State private var group: String?
 
     @Environment(\.colorScheme) private var scheme
-
-    private var sidebarColor: Color {
-        scheme == .dark ? Color(red: 0.118, green: 0.129, blue: 0.149) : Color(white: 0.95)
-    }
+    @Environment(\.desktopPalette) private var palette
 
     private func header(_ layout: DesktopWorkspaceLayout) -> some View {
         HStack(spacing: 12) {
@@ -33,17 +30,11 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
             if layout == .narrow && details == nil {
                 groupMenu
             }
-            HStack(spacing: 12) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Search titles", text: $query)
-                    .accessibilityIdentifier("titleSearch")
-                    .textFieldStyle(.plain)
-                    .autocorrectionDisabled()
-                    .font(.system(size: 15))
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 40)
-            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+            TextField("Search titles", text: $query, prompt: Text("Search titles").foregroundColor(palette.supporting))
+                .accessibilityIdentifier("titleSearch")
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .modifier(DesktopSearchChrome())
             if layout == .narrow {
                 Button("Lock vault", systemImage: "lock") { lockVault() }
                     .labelStyle(.iconOnly)
@@ -57,38 +48,34 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
                     .padding(.trailing, 12)
             }
         }
-        .frame(height: 63)
-        .background(sidebarColor)
+        .frame(minHeight: 63)
+        .background(palette.rail)
     }
 
     private func sidebar(width: CGFloat, navigationEnabled: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(filename).font(.headline).lineLimit(1).truncationMode(.middle).help(filename)
-                    Text("Vault unlocked").font(.subheadline).foregroundStyle(.secondary)
-                }
-            } icon: {
-                Image(systemName: "folder").foregroundStyle(.blue)
-            }
-            .padding(8)
-            Divider()
-            groupButton(nil).disabled(!navigationEnabled)
-            Text("Groups").textCase(.uppercase).font(.caption.bold()).tracking(1)
-                .foregroundStyle(.secondary).padding(.leading, 8).accessibilityAddTraits(.isHeader)
-            ScrollView {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                DesktopVaultIdentity(filename: filename)
+                separator
+                DesktopSectionTitle(title: "Views")
+                groupButton(nil).disabled(!navigationEnabled)
+                DesktopSectionTitle(title: "Groups")
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(groups?.keys.sorted() ?? [], id: \.self) { path in
                         groupButton(path).disabled(!navigationEnabled)
                     }
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 14)
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 14)
         .frame(width: width, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(sidebarColor)
+        .background(palette.rail)
+    }
+
+    private var separator: some View {
+        Rectangle().fill(palette.border).frame(height: 1).accessibilityHidden(true)
     }
 
     private var groupMenu: some View {
@@ -109,19 +96,18 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
         return Button {
             group = path
         } label: {
-            Label(title, systemImage: path == nil ? "tray.full" : "folder")
-                .font(.system(size: 14, weight: group == path ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(group == path ? Color.accentColor.opacity(0.18) : .clear,
-                            in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
+            DesktopNavigationLabel(title: title, symbol: path == nil ? "tray.full" : "folder",
+                                   count: navigationCount(for: path), selected: group == path)
         }
         .buttonStyle(.plain)
         .help(title)
         .accessibilityAddTraits(group == path ? .isSelected : [])
+    }
+
+    private func navigationCount(for path: String?) -> Int? {
+        guard let groups else { return nil }
+        if let path { return groups[path]?.count }
+        return groups.values.reduce(0) { $0 + $1.count }
     }
 
     private var listPresentation: DesktopListPresentation {
@@ -139,7 +125,7 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
         VStack(spacing: 0) {
             DesktopListHeader(title: listPresentation.title,
                               countLabel: DesktopListPresentation.countLabel(for: entryCount))
-            Divider()
+            separator
             browser(group)
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -151,11 +137,14 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
             if let details {
                 details
             } else {
-                ContentUnavailableView("Select an entry", systemImage: "rectangle.split.2x1")
+                VStack(spacing: 0) {
+                    DesktopDetailBar { EmptyView() }
+                    ContentUnavailableView("Select an entry", systemImage: "rectangle.split.2x1")
+                }
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(scheme == .dark ? Color(red: 0.098, green: 0.110, blue: 0.129) : Color(white: 0.985))
+        .background(palette.detail)
     }
 
     var body: some View {
@@ -164,18 +153,18 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
             let panes = layout.panes(hasDetails: details != nil)
             VStack(spacing: 0) {
                 header(layout)
-                Divider()
+                separator
                 HStack(spacing: 0) {
                     if let navigationWidth = layout.navigationWidth {
                         sidebar(width: navigationWidth,
                                 navigationEnabled: layout.showsBothContentPanes || details == nil)
-                        Divider()
+                        Rectangle().fill(palette.border).frame(width: 1).accessibilityHidden(true)
                     }
                     if panes != .detail {
-                        entries
+                        entries.frame(width: layout.listWidth(in: geometry.size.width))
                     }
                     if panes == .split {
-                        Divider()
+                        Rectangle().fill(palette.border).frame(width: 1).accessibilityHidden(true)
                     }
                     if panes != .list {
                         detailPane

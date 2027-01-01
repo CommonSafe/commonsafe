@@ -39,10 +39,7 @@ struct VaultEntryList: View {
                         } header: {
                             Text(path)
                                 #if os(macOS)
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                                .padding(.horizontal, 20).padding(.vertical, 10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(.primary.opacity(0.035))
+                                .modifier(DesktopGroupHeading())
                                 #else
                                 .modifier(MobileGroupHeadingStyle())
                                 #endif
@@ -62,18 +59,7 @@ struct VaultEntryList: View {
         return Button {
             select(entry)
         } label: {
-            HStack(spacing: 12) {
-                EntryMonogram(title: entry.displayTitle, size: 36)
-                Text(entry.displayTitle).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-            }
-            .padding(.horizontal, 20)
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-            .background(selected ? Color.accentColor.opacity(0.22) : .clear)
-            .overlay(alignment: .leading) {
-                if selected { Rectangle().fill(Color.accentColor).frame(width: 3) }
-            }
-            .overlay(alignment: .bottom) { Rectangle().fill(.primary.opacity(0.12)).frame(height: 1) }
-            .contentShape(Rectangle())
+            DesktopEntryLabel(title: entry.displayTitle, selected: selected)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -89,22 +75,6 @@ struct VaultEntryList: View {
     }
 }
 
-#if os(macOS)
-private struct EntryMonogram: View {
-    let title: String
-    let size: CGFloat
-
-    var body: some View {
-        Text(String(title.prefix(1)).uppercased())
-            .font(.system(size: size * 0.48, weight: .bold))
-            .foregroundStyle(Color.accentColor)
-            .frame(width: size, height: size)
-            .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: size / 4))
-            .accessibilityHidden(true)
-    }
-}
-#endif
-
 struct VaultEntryDetails: View {
     enum Action {
         case back, hideCode, showCode, concealPassword, revealPassword, copyPassword
@@ -117,27 +87,17 @@ struct VaultEntryDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             #if os(macOS)
-            HStack {
-                Text("Entry details").font(.headline).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Back to entries") { act(.back) }
+            DesktopDetailBar {
+                Button("Back to entries", systemImage: "chevron.left") { act(.back) }
+                    .controlSize(.large)
             }
-            .padding(.horizontal, 16)
-            .frame(height: 64)
-            .overlay(alignment: .bottom) { Rectangle().fill(.primary.opacity(0.12)).frame(height: 1) }
             #else
             Button("Back to entries") { act(.back) }
             #endif
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     #if os(macOS)
-                    HStack(spacing: 14) {
-                        EntryMonogram(title: selection.entry.displayTitle, size: 52)
-                        Text(selection.entry.displayTitle)
-                            .font(.system(size: 24, weight: .bold))
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    .padding(.vertical, 14)
+                    DesktopDetailTitle(title: selection.entry.displayTitle)
                     ordinaryField("Username", value: selection.details.username)
                     ordinaryField("URL", value: selection.details.url)
                     #else
@@ -163,11 +123,7 @@ struct VaultEntryDetails: View {
 
     #if os(macOS)
     private func ordinaryField(_ title: LocalizedStringKey, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 15))
-            Divider().padding(.top, 6)
-        }
+        DesktopField(title: title, value: value)
     }
     #endif
 

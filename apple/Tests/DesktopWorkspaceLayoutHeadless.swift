@@ -19,9 +19,98 @@ struct DesktopWorkspaceLayoutHeadless {
         checkLabels()
         checkCounts()
         checkHeader()
+        checkWorkspace()
+        checkLongLabels()
         print("PASS unavailable, empty, missing, zero and multi-group counts with and without search")
         print("PASS desktop list titles, sidebar labels, counts and pane selection")
         print("PASS responsive desktop layout: 10 width boundaries, rail widths and content-pane policy")
+    }
+
+    @MainActor
+    private static func checkLongLabels() {
+        let long = "Community / Garden committee / Annual volunteer scheduling and shared equipment reservations"
+        for scheme: ColorScheme in [.light, .dark] {
+            for width: CGFloat in [165, 195, 230] {
+                checkGrowth(DesktopVaultIdentity(filename: long + ".kdbx"), width, scheme)
+                for selected in [false, true] {
+                    let label = DesktopNavigationLabel(title: long, symbol: "folder", count: 123456, selected: selected)
+                    checkGrowth(label, width, scheme)
+                }
+            }
+            for width: CGFloat in [391, 431, 514, 520, 574, 627] {
+                checkGrowth(DesktopEntryLabel(title: long, selected: true), width, scheme)
+                checkGrowth(Text(long).modifier(DesktopGroupHeading()), width, scheme)
+                checkGrowth(DesktopField(title: "URL", value: String(repeating: "Garden", count: 26)),
+                            width - 48, scheme)
+            }
+        }
+        print("PASS wrapped rail, row, group and field labels at default and 22 pt")
+    }
+
+    @MainActor
+    private static func checkGrowth(_ view: some View, _ width: CGFloat, _ scheme: ColorScheme) {
+        func height(_ font: Font?, _ contrast: ColorSchemeContrast) -> Int {
+            let palette = DesktopPalette(scheme: scheme, contrast: contrast)
+            let renderer = ImageRenderer(content: view.font(font)
+                .environment(\.colorScheme, scheme).environment(\.desktopPalette, palette))
+            renderer.proposedSize = ProposedViewSize(width: width, height: nil)
+            guard let image = renderer.cgImage else { preconditionFailure("Missing label") }
+            precondition(image.width <= Int(width) && image.height > 0)
+            return image.height
+        }
+        let normal = height(nil, .standard)
+        let large = height(.system(size: 22), .standard)
+        precondition(large > normal, "\(type(of: view)) at \(width) did not expand: \(normal), \(large)")
+        precondition(height(nil, .increased) == normal)
+        precondition(height(.system(size: 22), .increased) == large)
+    }
+
+    @MainActor
+    private static func checkWorkspace() {
+        for width: CGFloat in [520, 699, 700, 760, 999, 1000, 1080, 1279, 1280, 1440] {
+            let layout = DesktopWorkspaceLayout(width: width)
+            if let list = layout.listWidth(in: width), let rail = layout.navigationWidth {
+                let detail = width - list - rail - 2
+                let target = width >= 1280 ? 1.12 : 1.0
+                precondition(width >= 1000 && detail >= 390 && abs(list / detail - target) < 0.006)
+                print("Workspace", width, "rail", rail, "list", list, "detail", detail)
+            } else {
+                precondition(width < 1000 && layout.listWidth(in: width) == nil)
+            }
+        }
+        for scheme: ColorScheme in [.light, .dark] {
+            for width: CGFloat in [391, 431, 520, 627] {
+                checkComponents(width: width, scheme: scheme)
+            }
+        }
+        print("PASS desktop pane proportions and eight fictional component sets")
+    }
+
+    @MainActor
+    private static func checkComponents(width: CGFloat, scheme: ColorScheme) {
+        func size(_ view: some View, at proposedWidth: CGFloat) -> CGSize {
+            let renderer = ImageRenderer(content: view.environment(\.colorScheme, scheme))
+            renderer.proposedSize = ProposedViewSize(width: proposedWidth, height: nil)
+            guard let image = renderer.cgImage else { preconditionFailure("Missing desktop render") }
+            precondition(image.width > 0 && image.width <= Int(proposedWidth) && image.height > 0)
+            return CGSize(width: image.width, height: image.height)
+        }
+        let title = "Community garden membership and weekend volunteer schedules"
+        let search = size(Text("Search titles").modifier(DesktopSearchChrome()), at: width)
+        precondition(search.width == width && search.height >= 42)
+        let row = size(DesktopEntryLabel(title: title, selected: false), at: width)
+        precondition(row.width == width && row.height >= 66)
+        precondition(size(DesktopEntryLabel(title: title, selected: true), at: width) == row)
+        let bar = size(DesktopDetailBar { EmptyView() }, at: width)
+        precondition(bar.height == 64 && bar.width == width)
+        let short = size(DesktopDetailTitle(title: "Garden"), at: width - 48)
+        precondition(size(DesktopDetailTitle(title: title + title), at: width - 48).height > short.height)
+        for rail: CGFloat in [185, 215, 250] {
+            let identity = DesktopVaultIdentity(filename: "Volunteer schedules and garden inventory.kdbx")
+            precondition(size(identity, at: rail - 20).height >= 52)
+            let label = DesktopNavigationLabel(title: title, symbol: "folder", count: 123456, selected: true)
+            precondition(size(label, at: rail - 20).height >= 36)
+        }
     }
 
     @MainActor

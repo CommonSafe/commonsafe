@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <commctrl.h>
 #include "resource.h"
 #define IDD_LAYOUT_STUDY 3100
 IDD_LAYOUT_STUDY DIALOGEX 0, 0, 554, 270
@@ -10,4 +11,22 @@ FONT 9, "Segoe UI"
 IDD_LAYOUT_STUDY_LARGE DIALOGEX 0, 0, 554, 270
 STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
 FONT 12, "Segoe UI"
+#include "check-desktop-layout-win32.rc2"
+
+#define TREE_STUDY 1
+3110 DIALOGEX 0, 0, 554, 270
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+FONT 9, "Segoe UI"
+#include "check-desktop-layout-win32.rc2"
+3111 DIALOGEX 0, 0, 554, 270
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+FONT 12, "Segoe UI"
+#include "check-desktop-layout-win32.rc2"
+3112 DIALOGEX 0, 0, 554, 270
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+FONT 15, "Segoe UI"
+#include "check-desktop-layout-win32.rc2"
+3113 DIALOGEX 0, 0, 554, 270
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+FONT 18, "Segoe UI"
 #include "check-desktop-layout-win32.rc2"
