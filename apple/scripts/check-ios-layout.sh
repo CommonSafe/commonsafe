@@ -27,11 +27,17 @@ trap 'rm -rf -- "$build"' EXIT
 trap 'exit 1' HUP INT TERM
 export TMPDIR="$build"
 
-for test_name in EmptyEntryListHeadless MobileGroupHeadingHeadless; do
+run_layout() {
+    test_name=$1
+    shift
     printf 'Running %s\n' "$test_name"
     xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target "$target" \
         -swift-version 6 -strict-concurrency=complete -warnings-as-errors \
-        -module-cache-path "$build/modules" "$apple/App/MobileEntryRow.swift" \
+        -module-cache-path "$build/modules" "$@" \
         "$apple/Tests/$test_name.swift" -o "$build/$test_name"
     xcrun simctl spawn "$udid" "$build/$test_name"
-done
+}
+
+run_layout EmptyEntryListHeadless "$apple/App/MobileEntryRow.swift"
+run_layout MobileGroupHeadingHeadless "$apple/App/MobileEntryRow.swift"
+run_layout MobileContrastHeadless "$apple/App/MobileEntryRow.swift" "$apple/App/MobileSearchFieldChrome.swift"
