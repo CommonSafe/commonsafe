@@ -70,6 +70,12 @@ struct DesktopListPresentation {
 struct DesktopListHeader: View {
     let title: String
     let countLabel: String?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var secondaryText: Color {
+        scheme == .light && contrast == .standard ? .primary.opacity(0.7) : .secondary
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -95,7 +101,7 @@ struct DesktopListHeader: View {
 
     @ViewBuilder private var count: some View {
         if let countLabel {
-            Text(countLabel).monospacedDigit().foregroundStyle(.secondary)
+            Text(countLabel).monospacedDigit().foregroundStyle(secondaryText)
         }
     }
 }
