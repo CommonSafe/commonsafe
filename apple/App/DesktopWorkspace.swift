@@ -105,7 +105,7 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
     }
 
     private func groupButton(_ path: String?) -> some View {
-        let title = path ?? (query.isEmpty ? "All entries" : "All results")
+        let title = path ?? listPresentation.sidebarRootTitle
         return Button {
             group = path
         } label: {
@@ -124,24 +124,21 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
         .accessibilityAddTraits(group == path ? .isSelected : [])
     }
 
-    private var listTitle: String {
-        if !query.isEmpty { return "Search results" }
-        return group == nil ? "All entries" : "Entries"
+    private var listPresentation: DesktopListPresentation {
+        DesktopListPresentation(isSearching: !query.isEmpty, hasSelectedGroup: group != nil)
+    }
+
+    private var entryCount: Int? {
+        listPresentation.entryCount(
+            groupSizes: groups?.values.lazy.map(\.count),
+            selectedSize: group.flatMap { groups?[$0]?.count }
+        )
     }
 
     private var entries: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(listTitle)
-                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
-                if let groups {
-                    let count = group.map { groups[$0]?.count ?? 0 } ?? groups.values.reduce(0) { $0 + $1.count }
-                    Text(count == 1 ? "1 entry" : "\(count) entries").foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 20)
-            .frame(height: 64)
+            DesktopListHeader(title: listPresentation.title,
+                              countLabel: DesktopListPresentation.countLabel(for: entryCount))
             Divider()
             browser(group)
         }
@@ -164,6 +161,7 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
     var body: some View {
         GeometryReader { geometry in
             let layout = DesktopWorkspaceLayout(width: geometry.size.width)
+            let panes = layout.panes(hasDetails: details != nil)
             VStack(spacing: 0) {
                 header(layout)
                 Divider()
@@ -173,13 +171,13 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
                                 navigationEnabled: layout.showsBothContentPanes || details == nil)
                         Divider()
                     }
-                    if layout.showsBothContentPanes || details == nil {
+                    if panes != .detail {
                         entries
                     }
-                    if layout.showsBothContentPanes {
+                    if panes == .split {
                         Divider()
                     }
-                    if layout.showsBothContentPanes || details != nil {
+                    if panes != .list {
                         detailPane
                     }
                 }
