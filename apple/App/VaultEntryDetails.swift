@@ -44,7 +44,7 @@ struct VaultEntryList: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(.primary.opacity(0.035))
                                 #else
-                                .font(.headline)
+                                .modifier(MobileGroupHeadingStyle())
                                 #endif
                                 .accessibilityAddTraits(.isHeader)
                                 .accessibilityIdentifier("groupBreadcrumb")
