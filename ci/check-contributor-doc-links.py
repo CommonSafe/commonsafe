@@ -17,6 +17,9 @@ DOCS = (
     "windows/README.md",
     "docs/code-quality.md",
     "docs/local-candidate-review.md",
+    "docs/native-ui-style-guide.md",
+    "docs/release-evidence.md",
+    "docs/release-readiness.md",
 )
 
 
