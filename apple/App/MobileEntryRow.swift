@@ -24,3 +24,15 @@ struct MobileEntryRow: View {
         .contentShape(Rectangle())
     }
 }
+
+struct EmptyEntryListStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(.secondary)
+            #if os(iOS)
+            .font(.callout)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            #endif
+    }
+}
