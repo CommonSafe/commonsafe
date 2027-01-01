@@ -17,9 +17,11 @@ if(COMMONSAFE_EXPERIMENTAL_PERSISTENCE AND NOT COMMONSAFE_EXPERIMENTAL_DRAFT)
 endif()
 set(persistence_enabled "$<AND:$<BOOL:${COMMONSAFE_EXPERIMENTAL_PERSISTENCE}>,${draft_enabled}>")
 set(memory_draft_enabled "$<AND:${draft_enabled},$<NOT:${persistence_enabled}>>")
-set(cargo_out "${CMAKE_CURRENT_BINARY_DIR}/cargo/$<IF:${persistence_enabled},persistent,$<IF:${draft_enabled},draft,ordinary>>")
+set(cargo_out
+    "${CMAKE_CURRENT_BINARY_DIR}/cargo/$<IF:${persistence_enabled},persistent,$<IF:${draft_enabled},draft,ordinary>>")
 set(core_dir "${cargo_out}/${rust_target}/release")
 add_custom_target(core
+    COMMENT "Building the CommonSafe Rust core for Windows"
     COMMAND "${RUSTUP}" run 1.100.0 cargo build --locked -p commonsafe-core --lib --release
             --target "${rust_target}" --target-dir "${cargo_out}"
             "$<${memory_draft_enabled}:--features=windows-created-draft>"
@@ -50,6 +52,7 @@ target_link_libraries(check-fixture PRIVATE vault)
 
 # Both executables run from the same configuration-specific directory.
 add_custom_target(runtime ALL
+    COMMENT "Copying the CommonSafe core DLL to the executable directory"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${core_dir}/commonsafe_core.dll"
             "$<TARGET_FILE_DIR:Commonsafe>"
     VERBATIM)
@@ -80,12 +83,12 @@ add_test(NAME provisional-details COMMAND check-details
 add_executable(check-password check-password.cpp)
 target_link_libraries(check-password PRIVATE ole32 oleaut32 uiautomationcore uuid)
 
-
 if(COMMONSAFE_EXPERIMENTAL_DRAFT)
     add_executable(check-draft EXCLUDE_FROM_ALL check-draft.cpp)
     target_link_libraries(check-draft PRIVATE vault)
     add_test(NAME temporary-draft COMMAND check-draft
-        "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/compatibility-rich/commonsafe-authored-icons.kdbx" CONFIGURATIONS Debug)
+        "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/compatibility-rich/commonsafe-authored-icons.kdbx"
+        CONFIGURATIONS Debug)
 endif()
 
 if(COMMONSAFE_EXPERIMENTAL_PERSISTENCE)
@@ -100,6 +103,7 @@ if(COMMONSAFE_TEST_NTFS)
     set(ntfs_cargo "${CMAKE_CURRENT_BINARY_DIR}/cargo/ntfs-fixture")
     set(ntfs_dir "${ntfs_cargo}/${rust_target}/release")
     add_custom_target(ntfs-fixture-core
+        COMMENT "Building the Rust core for the NTFS fixture"
         COMMAND "${RUSTUP}" run 1.100.0 cargo build --locked --offline -p commonsafe-core
             --lib --release --features windows-ntfs-fixture --target "${rust_target}"
             --target-dir "${ntfs_cargo}"
@@ -110,12 +114,13 @@ if(COMMONSAFE_TEST_NTFS)
         ntfs-fixture-store.cpp ntfs-fixture-record.cpp)
     target_compile_features(check-ntfs-fixture PRIVATE cxx_std_17)
     target_compile_definitions(check-ntfs-fixture PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
-    set_target_properties(check-ntfs-fixture PROPERTIES RUNTIME_OUTPUT_DIRECTORY
-        "${CMAKE_CURRENT_BINARY_DIR}/ntfs-fixture/$<CONFIG>")
+    set_target_properties(check-ntfs-fixture PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ntfs-fixture/$<CONFIG>")
     add_dependencies(check-ntfs-fixture ntfs-fixture-core)
     target_link_libraries(check-ntfs-fixture PRIVATE "${ntfs_dir}/commonsafe_core.dll.lib"
         advapi32 ole32 shell32 uuid)
     add_custom_command(TARGET check-ntfs-fixture POST_BUILD
+        COMMENT "Copying the core DLL to the NTFS fixture directory"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ntfs_dir}/commonsafe_core.dll"
             "$<TARGET_FILE_DIR:check-ntfs-fixture>"
         VERBATIM)
