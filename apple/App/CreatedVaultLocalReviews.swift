@@ -101,26 +101,32 @@ struct CreatedVaultLocalReviews: View {
             Button("Run Vault Checkup") { model.runCheckup() }
             if let checkup = model.checkup {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Vault Checkup").font(.headline)
+                    Text("Vault Checkup")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
                     if checkup.findings.isEmpty { Text("No findings in the local checks.") }
                     ForEach(Array(checkup.duplicateGroups.enumerated()), id: \.offset) { _, ids in
-                        Text("Possible duplicate · \(ids.count) entries")
+                        CheckupCategoryHeading(title: "Possible duplicate", count: ids.count)
                         if (2...8).contains(ids.count), model.mergeReview == nil {
                             Button("Select this group for comparison") { model.useCheckupCandidates(ids) }
                         }
                         ForEach(ids, id: \.self) { id in
                             if let entry = model.entries.first(where: { $0.id == id }) {
-                                Button(entry.displayTitle) { model.chooseCheckupEntry(id) }
+                                Button { model.chooseCheckupEntry(id) } label: {
+                                    CheckupEntryLabel(title: entry.displayTitle)
+                                }
                             }
                         }
                     }
                     ForEach(CheckupKind.allCases.filter { $0 != .duplicate }, id: \.self) { kind in
                         let rows = checkup.findings.filter { $0.kind == kind }
                         if !rows.isEmpty {
-                            Text("\(kind.title) · \(rows.count) entries").font(.subheadline)
+                            CheckupCategoryHeading(title: kind.title, count: rows.count)
                             ForEach(rows, id: \.entry) { item in
                                 if let entry = model.entries.first(where: { $0.id == item.entry }) {
-                                    Button(entry.displayTitle) { model.chooseCheckupEntry(item.entry) }
+                                    Button { model.chooseCheckupEntry(item.entry) } label: {
+                                        CheckupEntryLabel(title: entry.displayTitle)
+                                    }
                                     if !item.reasons.isEmpty { Text(item.reasons.joined(separator: " · ")) }
                                 }
                             }
