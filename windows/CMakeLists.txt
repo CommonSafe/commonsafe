@@ -93,7 +93,7 @@ add_test(NAME desktop-layout COMMAND check-desktop-layout)
 add_executable(check-desktop-layout-win32 check-desktop-layout-win32.cpp check-desktop-layout-win32.rc)
 target_compile_features(check-desktop-layout-win32 PRIVATE cxx_std_17)
 target_compile_definitions(check-desktop-layout-win32 PRIVATE UNICODE _UNICODE)
-target_link_libraries(check-desktop-layout-win32 PRIVATE user32)
+target_link_libraries(check-desktop-layout-win32 PRIVATE user32 comctl32)
 add_test(NAME desktop-layout-win32 COMMAND check-desktop-layout-win32)
 add_test(NAME fixture COMMAND check-fixture
     "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/interop.kdbx"

@@ -1,31 +1,41 @@
 #include "desktop-layout-win32.h"
 #include <windowsx.h>
+#include <CommCtrl.h>
+#include <string>
 #include <iostream>
 namespace {
 constexpr int layoutStudyId=3100;
 constexpr int largeStudyId=3101;
 INT_PTR CALLBACK studyProc(HWND,UINT,WPARAM,LPARAM) { return FALSE; }
-bool sized(HWND dialog, int width, int height) {
-    RECT expected{0,0,width,height};
-    if (!MapDialogRect(dialog,&expected) ||
-        !AdjustWindowRectEx(&expected,static_cast<DWORD>(GetWindowLongPtrW(dialog,GWL_STYLE)),FALSE,
+bool clientSized(HWND dialog, RECT expected) {
+    if (!AdjustWindowRectEx(&expected,static_cast<DWORD>(GetWindowLongPtrW(dialog,GWL_STYLE)),FALSE,
             static_cast<DWORD>(GetWindowLongPtrW(dialog,GWL_EXSTYLE)))) return false;
     if (!SetWindowPos(dialog,nullptr,0,0,expected.right-expected.left,expected.bottom-expected.top,
         SWP_NOZORDER|SWP_NOACTIVATE)) return false;
     return desktop_layout::resize(dialog);
 }
-bool captionFits(HWND dialog, int id) {
+bool sized(HWND dialog, int width, int height) {
+    RECT expected{0,0,width,height};
+    return MapDialogRect(dialog,&expected) && clientSized(dialog,expected);
+}
+bool captionFits(HWND dialog, int id, const wchar_t* sample = nullptr) {
     const auto label = GetDlgItem(dialog,id);
     std::array<wchar_t,64> caption{};
     RECT bounds{};
     if (!label || !GetClientRect(label,&bounds) ||
         GetWindowTextLengthW(label) >= static_cast<int>(caption.size()) ||
         !GetWindowTextW(label,caption.data(),static_cast<int>(caption.size()))) return false;
+    if (id == IDC_SEARCH) {
+        RECT format{};
+        Edit_GetRect(label,&format);
+        bounds.right = format.right-format.left;
+        bounds.bottom = format.bottom-format.top;
+    }
     const auto dc = GetDC(label);
     if (!dc) return false;
     const auto previous = SelectObject(dc,GetWindowFont(label));
     RECT text{};
-    const auto height = DrawTextW(dc,caption.data(),-1,&text,DT_CALCRECT | DT_SINGLELINE);
+    const auto height = DrawTextW(dc,sample ? sample : caption.data(),-1,&text,DT_CALCRECT | DT_SINGLELINE);
     if (previous) SelectObject(dc,previous);
     ReleaseDC(label,dc);
     std::cout << "Control " << id << " caption " << text.right << "x" << height
@@ -39,11 +49,26 @@ bool captionsFit(HWND dialog) {
     }
     return true;
 }
+using ClientRects = std::array<RECT,desktop_layout::controlIds.size()>;
+bool noOverlap(const ClientRects& measured) {
+    for (std::size_t i = 0; i < measured.size(); ++i) {
+        for (std::size_t j = 0; j < i; ++j) {
+            RECT overlap{};
+            if (IntersectRect(&overlap,&measured.at(i),&measured.at(j))) {
+                std::cerr << "Overlapping controls " << desktop_layout::controlIds.at(i)
+                          << " and " << desktop_layout::controlIds.at(j) << '\n';
+                return false;
+            }
+        }
+    }
+    return true;
+}
 bool actual(HWND dialog) {
     RECT client{};
     RECT units{0,0,4,8};
     if (!GetClientRect(dialog,&client) || !MapDialogRect(dialog,&units) || !units.right || !units.bottom) return false;
     const auto expected=desktop_layout::placements(MulDiv(client.right,4,units.right),MulDiv(client.bottom,8,units.bottom));
+    ClientRects measured{};
     for (std::size_t i = 0; i < expected.size(); ++i) {
         const auto& p = expected.at(i);
         const auto id=desktop_layout::controlIds.at(i);
@@ -54,11 +79,189 @@ bool actual(HWND dialog) {
         std::array<POINT,2> corners{{{got.left,got.top},{got.right,got.bottom}}};
         MapWindowPoints(nullptr,dialog,corners.data(),static_cast<UINT>(corners.size()));
         got = {corners[0].x,corners[0].y,corners[1].x,corners[1].y};
+        if (id == IDC_WORKSPACE_HEADER_SEPARATOR || id == IDC_WORKSPACE_FOOTER_SEPARATOR)
+            want.right = client.right;
+        if (got.left < 0 || got.top < 0 || got.right > client.right || got.bottom > client.bottom) {
+            std::cerr << "Out of bounds " << id << " " << got.right << "," << got.bottom << " in " << client.right << "," << client.bottom << std::endl;
+            return false;
+        }
+        measured.at(i) = got;
         if (!EqualRect(&want,&got)) { std::cerr << "Unexpected rectangle for control " << id << '\n'; return false; }
         if (!(GetWindowLongPtrW(child,GWL_STYLE) & WS_VISIBLE)) return false;
     }
+    return noOverlap(measured);
+}
+// Exercise the same native row metrics as StyleWorkspace, without activating a window.
+constexpr wchar_t groupName[] = L"North Harbor Studios East";
+constexpr wchar_t queryText[] = L"North Harbor annual workshop reservations";
+
+bool rowFits(HWND list) {
+    RECT client{};
+    RECT row{};
+    SIZE size{};
+    const auto dc = GetDC(list);
+    if (!dc) return false;
+    const auto previous = SelectObject(dc,GetWindowFont(list));
+    const bool measured = GetTextExtentPoint32W(dc,groupName,lstrlenW(groupName),&size) != FALSE;
+    if (previous) SelectObject(dc,previous);
+    ReleaseDC(list,dc);
+    if (!previous || !measured || !GetClientRect(list,&client) ||
+        ListBox_GetItemRect(list,1,&row)==LB_ERR || ListBox_GetCurSel(list)!=1) return false;
+    std::cout << "Group text " << size.cx << " / " << row.right-row.left
+              << " selected bottom " << row.bottom << " / " << client.bottom << '\n';
+    return size.cx+4 <= row.right-row.left && row.top >= 0 && row.bottom <= client.bottom &&
+        size.cy <= row.bottom-row.top;
+}
+
+bool treeFits(HWND tree, HTREEITEM item) {
+    RECT label{};
+    RECT client{};
+    if (!TreeView_GetItemRect(tree,item,&label,TRUE) || !GetClientRect(tree,&client)) return false;
+    std::cout << "Tree label " << label.left << "," << label.top << " to " << label.right
+              << "," << label.bottom << " in " << client.right << "x" << client.bottom << '\n';
+    return label.left >= 0 && label.top >= 0 && label.right > label.left &&
+        label.right+2 <= client.right && label.bottom <= client.bottom;
+}
+
+bool populateList(HWND dialog, HFONT heading) {
+    const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
+    const auto list = GetDlgItem(dialog,IDC_GROUP_NAV);
+    const auto search = GetDlgItem(dialog,IDC_SEARCH);
+    for (int id : {IDC_WORKSPACE_TITLE,IDC_GROUPS_HEADING,IDC_ENTRIES_HEADING,IDC_DETAILS_HEADING,IDC_ENTRIES}) {
+        SetWindowFont(GetDlgItem(dialog,id),heading,FALSE);
+    }
+    RECT row{0,0,0,26};
+    if (!MapDialogRect(dialog,&row)) return false;
+    TreeView_SetItemHeight(tree,row.bottom);
+    if (ListBox_SetItemHeight(list,0,TreeView_GetItemHeight(tree)) == LB_ERR ||
+        ListBox_AddString(list,L"Annex") != 0 || ListBox_AddString(list,groupName) != 1 ||
+        ListBox_SetCurSel(list,1) != 1 || !SetWindowTextW(search,queryText)) return false;
+    // Force a real vertical scrollbar even at the largest rail height.
+    for (int i = 0; i < 16; ++i) {
+        if (ListBox_AddString(list,L"Annex") < 0) return false;
+    }
     return true;
 }
+
+struct TreeItems { HTREEITEM root; HTREEITEM child; };
+TreeItems populateTree(HWND tree) {
+    std::array<wchar_t,64> rootText{};
+    if (wcscpy_s(rootText.data(),rootText.size(),groupName)) return {};
+    std::wstring childText = L"Workshop reservations";
+    TVINSERTSTRUCTW insert{};
+    insert.hParent = TVI_ROOT;
+    insert.hInsertAfter = TVI_LAST;
+    insert.item.mask = TVIF_TEXT | TVIF_STATE;
+    insert.item.stateMask = TVIS_BOLD;
+    insert.item.state = TVIS_BOLD;
+    insert.item.pszText = rootText.data();
+    const auto root = TreeView_InsertItem(tree,&insert);
+    if (!root) return {};
+    insert.hParent = root;
+    insert.item.mask = TVIF_TEXT;
+    insert.item.pszText = childText.data();
+    const auto child = TreeView_InsertItem(tree,&insert);
+    if (!child || !TreeView_Expand(tree,root,TVE_EXPAND) || !TreeView_SelectItem(tree,child)) return {};
+    // Include enough siblings to require the native vertical scrollbar.
+    std::wstring siblingText = L"Workshop";
+    insert.item.pszText = siblingText.data();
+    for (int i = 0; i < 16; ++i) {
+        if (!TreeView_InsertItem(tree,&insert)) return {};
+    }
+    return {root,child};
+}
+
+bool populatedCaptionsFit(HWND dialog, HWND tree, HWND list, TreeItems items) {
+    bool passed = true;
+    for (int id : {IDC_SEARCH_LABEL,IDC_WORKSPACE_TITLE,IDC_GROUPS_HEADING,IDC_ENTRIES_HEADING,
+                   IDC_DETAILS_HEADING,IDC_WORKSPACE_USER_LABEL,IDC_WORKSPACE_URL_LABEL,
+                   IDC_GO_TO_GROUP,IDC_OPEN,IDCANCEL,IDC_STATUS}) {
+        if (!captionFits(dialog,id)) passed = false;
+    }
+    if (!captionFits(dialog,IDC_SEARCH)) passed = false;
+    if (!captionFits(dialog,IDC_WORKSPACE_PASSWORD_LABEL,L"Password")) passed = false;
+    if (!captionFits(dialog,IDC_REVEAL,L"Hide revealed password")) passed = false;
+    if (!captionFits(dialog,IDC_SHOW_CODE,L"Show two-factor code")) passed = false;
+    if (!captionFits(dialog,IDC_CODE,L"Invalid or unsupported two-factor settings.")) passed = false;
+    if (!captionFits(dialog,IDC_CODE,L"Could not show a current two-factor code.")) passed = false;
+    if (!captionFits(dialog,IDC_WORKSPACE_TITLE,L"CommonSafe")) passed = false;
+    if (!rowFits(list)) passed = false;
+    if (!treeFits(tree,items.root)) passed = false;
+    if (!treeFits(tree,items.child)) passed = false;
+    return passed;
+}
+
+bool checkPopulated(HWND dialog, TreeItems items) {
+    const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
+    const auto list = GetDlgItem(dialog,IDC_GROUP_NAV);
+    const auto search = GetDlgItem(dialog,IDC_SEARCH);
+    RECT client{};
+    if (IsWindowVisible(dialog) || !actual(dialog) || !GetClientRect(dialog,&client)) return false;
+    std::cout << "Client " << client.right << "x" << client.bottom << '\n';
+    if (std::array<wchar_t,64> query{};
+        !(GetWindowLongPtrW(tree,GWL_STYLE) & WS_VSCROLL) ||
+        !(GetWindowLongPtrW(list,GWL_STYLE) & WS_VSCROLL) ||
+        !GetWindowTextW(search,query.data(),static_cast<int>(query.size())) ||
+        lstrcmpW(query.data(),queryText) || TreeView_GetSelection(tree)!=items.child ||
+        !(TreeView_GetItemState(tree,items.child,TVIS_SELECTED) & TVIS_SELECTED)) return false;
+    return populatedCaptionsFit(dialog,tree,list,items);
+}
+
+constexpr std::array<int,11> requestedWidths{554,553,462,461,360,320,300,301,462,554,720};
+
+// Replay the same requests with the hosted client's actual pixel ceiling.
+bool hostedSizes(HWND dialog, TreeItems items) {
+    constexpr LONG maxWidth = 1028;
+    constexpr LONG maxHeight = 749;
+    if (!clientSized(dialog,{0,0,maxWidth,maxHeight}) || !checkPopulated(dialog,items)) return false;
+    if (RECT capped{}; !GetClientRect(dialog,&capped) || capped.right != maxWidth || capped.bottom != maxHeight) return false;
+    for (int width : requestedWidths) {
+        RECT size{0,0,width,270};
+        if (!MapDialogRect(dialog,&size)) return false;
+        if (size.right > maxWidth) size.right = maxWidth;
+        if (size.bottom > maxHeight) size.bottom = maxHeight;
+        if (!clientSized(dialog,size) || !checkPopulated(dialog,items)) return false;
+    }
+    return true;
+}
+
+bool probe(HWND dialog, HFONT heading) {
+    const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
+    if (!populateList(dialog,heading)) return false;
+    const auto items = populateTree(tree);
+    if (!items.root || !items.child) return false;
+    bool passed = true;
+    for (int width : requestedWidths) {
+        if (!sized(dialog,width,270) || !checkPopulated(dialog,items)) passed = false;
+    }
+    if (!hostedSizes(dialog,items)) passed = false;
+    for (int width : {300,301,320,360,461,462,553,554,720}) {
+        if (!sized(dialog,width,187) || !checkPopulated(dialog,items)) passed = false;
+    }
+    if (!sized(dialog,554,270) || !checkPopulated(dialog,items)) passed = false;
+    return passed;
+}
+
+bool readability(int resource) {
+    const auto dialog = CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(resource),
+        nullptr,studyProc,0);
+    if (!dialog) return false;
+    LOGFONTW font{};
+    if (!GetObjectW(GetWindowFont(dialog),sizeof(font),&font)) {
+        DestroyWindow(dialog);
+        return false;
+    }
+    std::cout << "Study " << resource << " font height " << font.lfHeight << '\n';
+    font.lfWeight = FW_SEMIBOLD;
+    font.lfHeight = MulDiv(font.lfHeight,11,9);
+    const auto heading = CreateFontIndirectW(&font);
+    const bool ok = heading && probe(dialog,heading);
+    DestroyWindow(dialog);
+    if (heading) DeleteObject(heading);
+    return ok;
+}
+
+
 int study(int resource, RECT& units) {
     const auto dialog=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(resource),
         nullptr,studyProc,0);
@@ -75,8 +278,8 @@ int study(int resource, RECT& units) {
     ListBox_AddString(list,L"Notes");
     ListBox_AddString(list,L"Calendar");
     SendMessageW(list,LB_SETCURSEL,1,0);
-    constexpr std::array<int,9> widths{554,720,1100,520,462,553,554,720,554};
-    constexpr std::array<int,9> heights{270,340,650,340,270,650,340,340,270};
+    constexpr std::array<int,14> widths{554,720,1100,520,462,461,300,360,461,462,553,554,720,554};
+    constexpr std::array<int,14> heights{270,340,650,340,270,270,270,490,650,340,650,340,340,270};
     for (std::size_t i=0;i<widths.size();++i) {
         std::array<wchar_t,32> query{};
         if (!sized(dialog,widths.at(i),heights.at(i)) || !actual(dialog) || !captionsFit(dialog) ||
@@ -98,5 +301,13 @@ int main() {
         std::cerr << "FAIL larger font did not increase dialog base units\n";
         return 1;
     }
-    std::cout << "PASS 9 native adapter transitions per font, 5 captions fit, all 26 positions and fictional state preserved\n";
+    std::cout << "PASS 14 native adapter transitions per font, 5 captions fit, all 26 positions and fictional state preserved\n";
+    if (const INITCOMMONCONTROLSEX controls{sizeof(INITCOMMONCONTROLSEX),ICC_TREEVIEW_CLASSES};
+        !InitCommonControlsEx(&controls)) return 1;
+    bool ok = true;
+    for (int resource : {3110,3111,3112,3113}) {
+        if (!readability(resource)) ok = false;
+    }
+    if (!ok) return 1;
+    std::cout << "PASS native group and selected tree rows, captions and query at four font sizes\n";
 }

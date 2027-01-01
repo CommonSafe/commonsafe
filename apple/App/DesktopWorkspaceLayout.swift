@@ -32,6 +32,13 @@ enum DesktopWorkspaceLayout: Equatable {
         self == .spacious || self == .regular
     }
 
+    // Two one-point pane dividers. Single-pane layouts fill the remaining space.
+    func listWidth(in width: CGFloat) -> CGFloat? {
+        guard showsBothContentPanes, let navigationWidth else { return nil }
+        let available = width - navigationWidth - 2
+        return (available * (self == .spacious ? 112.0 / 212.0 : 0.5)).rounded(.down)
+    }
+
     enum Panes {
         case list, detail, split
     }
@@ -102,6 +109,245 @@ struct DesktopListHeader: View {
     @ViewBuilder private var count: some View {
         if let countLabel {
             Text(countLabel).monospacedDigit().foregroundStyle(secondaryText)
+        }
+    }
+}
+
+// Desktop v10 surfaces. Keep native control styles and the system focus ring.
+struct DesktopPalette {
+    let scheme: ColorScheme
+    var contrast: ColorSchemeContrast = .standard
+    private var strong: Bool { contrast == .increased }
+
+    private func color(_ light: Int, _ dark: Int) -> Color {
+        let rgb = scheme == .dark ? dark : light
+        return Color(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+                     blue: Double(rgb & 255) / 255)
+    }
+
+    var rail: Color { color(0xF3F5F8, 0x1E2126) }
+    var input: Color { color(0xE9EDF4, 0x30343B) }
+    var raised: Color { color(0xF4F6FA, 0x24282F) }
+    var detail: Color { color(0xFFFFFF, 0x191C21) }
+    var border: Color { strong ? color(0x485869, 0xBECCDF) : color(0x708095, 0x91A0B6) }
+    var accent: Color { strong ? color(0x093875, 0xF0F7FF) : color(0x205EAC, 0xACD0FF) }
+    var navigation: Color { color(0xD7E7FB, 0x314766) }
+    var selection: Color { color(0xE7F0FC, 0x293E5A) }
+    var supporting: Color { strong ? color(0x25364B, 0xF1F5FA) : color(0x536477, 0xBAC6D8) }
+}
+
+private struct DesktopPaletteKey: EnvironmentKey {
+    static let defaultValue: DesktopPalette? = nil
+}
+
+extension EnvironmentValues {
+    var desktopPalette: DesktopPalette {
+        get { self[DesktopPaletteKey.self] ?? DesktopPalette(scheme: colorScheme, contrast: colorSchemeContrast) }
+        set { self[DesktopPaletteKey.self] = newValue }
+    }
+}
+
+struct DesktopSectionTitle: View {
+    let title: LocalizedStringKey
+    @Environment(\.desktopPalette) private var palette
+
+    var body: some View {
+        Text(title).textCase(.uppercase).font(.subheadline).fontWeight(.semibold).tracking(1)
+            .foregroundStyle(palette.supporting).padding(.leading, 10).accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct DesktopSearchChrome: ViewModifier {
+    @Environment(\.desktopPalette) private var palette
+    @Environment(\.font) private var font
+
+    func body(content: Content) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass").foregroundStyle(palette.supporting).accessibilityHidden(true)
+            content.font(font ?? .title3)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+        .background(palette.input, in: RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(palette.border).allowsHitTesting(false) }
+    }
+}
+
+struct DesktopVaultIdentity: View {
+    let filename: String
+    @Environment(\.desktopPalette) private var palette
+    @Environment(\.font) private var font
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "folder").foregroundStyle(palette.accent)
+                .frame(width: 30, height: 30)
+                .background(palette.input, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(filename).font(font ?? .headline).fixedSize(horizontal: false, vertical: true)
+                    .help(filename)
+                Text("Vault unlocked").font(font ?? .subheadline).foregroundStyle(palette.supporting)
+            }
+        }
+        .padding(.leading, 4)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+    }
+}
+
+struct DesktopNavigationLabel: View {
+    let title: String
+    let symbol: String
+    let count: Int?
+    let selected: Bool
+    @Environment(\.desktopPalette) private var palette
+    @Environment(\.font) private var font
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Image(systemName: selected ? "checkmark" : symbol)
+                .frame(minWidth: 16).accessibilityHidden(true)
+                .foregroundStyle(selected ? palette.accent : palette.supporting)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    name
+                    Spacer(minLength: 0)
+                    total
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    name
+                    total
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 9)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .background(selected ? palette.navigation : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
+    }
+
+    private var name: some View {
+        Text(title).font(font ?? .body).fontWeight(selected ? .semibold : .regular)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var total: some View {
+        if let count {
+            Text(String(count)).font(font ?? .subheadline).monospacedDigit()
+                .foregroundStyle(palette.supporting)
+        }
+    }
+}
+
+struct DesktopMonogram: View {
+    let title: String
+    let size: CGFloat
+    @Environment(\.desktopPalette) private var palette
+
+    var body: some View {
+        Text(String(title.prefix(1)).uppercased())
+            .font(.system(size: size * 0.48, weight: .bold))
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .foregroundStyle(palette.accent)
+            .frame(width: size, height: size)
+            .background(palette.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: size / 4))
+            .accessibilityHidden(true)
+    }
+}
+
+struct DesktopEntryLabel: View {
+    let title: String
+    let selected: Bool
+    @Environment(\.desktopPalette) private var palette
+    @Environment(\.font) private var font
+
+    var body: some View {
+        HStack(spacing: 12) {
+            DesktopMonogram(title: title, size: 36)
+            Text(title).font(font ?? .headline).fontWeight(.semibold)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Image(systemName: "checkmark").foregroundStyle(palette.accent)
+                .opacity(selected ? 1 : 0).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 11)
+        .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
+        .background(selected ? palette.selection : .clear)
+        .overlay(alignment: .leading) {
+            if selected { Rectangle().fill(palette.accent).frame(width: 3) }
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.border).frame(height: 1) }
+        .contentShape(Rectangle())
+    }
+}
+
+struct DesktopDetailTitle: View {
+    let title: String
+    @Environment(\.desktopPalette) private var palette
+    @Environment(\.font) private var font
+
+    var body: some View {
+        HStack(spacing: 14) {
+            DesktopMonogram(title: title, size: 52)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.title).fontWeight(.semibold)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                Text("Read only").font(font ?? .subheadline).foregroundStyle(palette.supporting)
+            }
+        }
+        .padding(.vertical, 14)
+    }
+}
+
+struct DesktopGroupHeading: ViewModifier {
+    @Environment(\.desktopPalette) private var palette
+    @Environment(\.font) private var font
+
+    func body(content: Content) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "folder").accessibilityHidden(true)
+            content.fixedSize(horizontal: false, vertical: true)
+        }
+        .font(font ?? .subheadline).fontWeight(.semibold)
+        .foregroundStyle(palette.supporting)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.raised)
+    }
+}
+
+struct DesktopDetailBar<Actions: View>: View {
+    @ViewBuilder let actions: () -> Actions
+    @Environment(\.font) private var font
+    @Environment(\.desktopPalette) private var palette
+
+    var body: some View {
+        HStack {
+            Text("Entry details").font(font ?? .headline).foregroundStyle(palette.supporting)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            actions().fixedSize()
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 64)
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.border).frame(height: 1) }
+    }
+}
+
+struct DesktopField: View {
+    let title: LocalizedStringKey
+    let value: String
+    @Environment(\.desktopPalette) private var palette
+    @Environment(\.font) private var font
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(font ?? .subheadline).fontWeight(.medium).foregroundStyle(palette.supporting)
+            Text(value).font(font ?? .title3).fixedSize(horizontal: false, vertical: true)
+            Rectangle().fill(palette.border).frame(height: 1).padding(.top, 6).accessibilityHidden(true)
         }
     }
 }

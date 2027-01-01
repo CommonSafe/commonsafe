@@ -88,6 +88,37 @@ bool separate(const Placement& a, const Rect& b) {
     return a.x+a.w <= b.x || b.x+b.w <= a.x || a.y+a.h <= b.y || b.y+b.h <= a.y;
 }
 
+bool disjoint(const std::array<Placement,26>& grid, int w, int h) {
+    for (const auto& item : grid) {
+        if (!inside(item,w,h)) return false;
+        for (const auto& other : grid) {
+            if (item.part != other.part && !separate(item,other)) return false;
+        }
+    }
+    return true;
+}
+
+bool verifyLiveGrid(int w, int h) {
+    using enum Part;
+    const auto grid = desktop_layout::placements(w,h);
+    if (!disjoint(grid,w,h)) return false;
+    const auto& field = grid.at(index(search));
+    const auto& action = grid.at(index(reveal));
+    const auto& second = grid.at(index(showCode));
+    const auto& list = grid.at(index(entries));
+    const auto& group = grid.at(index(groupList));
+    const auto& user = grid.at(index(userField));
+    const auto& heading = grid.at(index(detailHeading));
+    if (action.x != w-122 || second.x != action.x || action.w != 110 || second.w != 110 ||
+        list.y+list.h != h-28 || list.h < 64 || group.h < 56 ||
+        user.x+user.w != w-12 || user.w < 114 || field.w < 152) return false;
+    if (group.w < 96 || list.w < 134 || user.x != heading.x) return false;
+    if (w < 462) return field.y > grid.at(index(open)).y+grid.at(index(open)).h && field.x+field.w == w-12 &&
+        group.x == list.x && group.w == list.w && list.x+list.w < heading.x;
+    return user.w == heading.w &&
+        (w < 554 || list.w*5 >= heading.w*4);
+}
+
 bool validParts(const Workspace& view, int w, int h, Pane pane) {
     using enum Part;
     const bool single = w < 462;
@@ -205,8 +236,66 @@ bool verifyResponsive() {
     }
     return true;
 }
+bool verifyShortGrid(int w, int h) {
+    using enum Part;
+    const auto grid = desktop_layout::placements(w,h);
+    if (!disjoint(grid,w,h)) return false;
+    for (std::size_t i = 0; i < grid.size(); ++i) {
+        const auto& item = grid.at(i);
+        const auto& original = desktop_layout::base.at(i);
+        if (item.part != original.part || item.h < std::min(12,original.h)) return false;
+    }
+    for (const auto part : {search,open,close,groupAction,reveal,showCode,userField,urlField,passwordField}) {
+        if (grid.at(index(part)).h < desktop_layout::base.at(index(part)).h) return false;
+    }
+    const auto& groups = grid.at(index(groupList));
+    const auto& tree = grid.at(index(entries));
+    const auto& footer = grid.at(index(footerRule));
+    return groups.h >= 54 && tree.h >= 54 && groups.w >= 96 && tree.w >= 134 &&
+        grid.at(index(search)).w >= 152 && grid.at(index(reveal)).w >= 110 &&
+        grid.at(index(showCode)).w >= 110 && footer.y == h-14 && footer.w == w;
+}
+
+bool verifyShortFrames() {
+    // 1028 x 749 client, native base units 11 x 28 and 13 x 32 pixels.
+    if (!verifyShortGrid(374,214) || !verifyShortGrid(316,187)) return false;
+    for (int h = 187; h < 265; ++h) {
+        for (int w = 300; w <= 1100; ++w) {
+            if (!verifyShortGrid(w,h)) {
+                std::cerr << "FAIL short client " << w << " x " << h << '\n';
+                return false;
+            }
+        }
+    }
+    std::cout << "PASS 62478 short client sizes with 26 disjoint controls and two full rows per list\n";
+    return true;
+}
+
+bool verifyLiveSizes() {
+    for (int w = 300; w <= 1100; ++w) {
+        for (int h : {270,271,340,650}) {
+            if (!verifyLiveGrid(w,h)) {
+                std::cerr << "FAIL live grid " << w << " x " << h << '\n';
+                return false;
+            }
+        }
+    }
+    std::cout << "PASS 3204 live grid sizes with all controls present and disjoint\n";
+    // A capped native frame can leave slightly less than the tracking minimum.
+    for (int w : {300,461,462,553,554,720}) {
+        for (int h = 265; h < 270; ++h) {
+            if (!disjoint(desktop_layout::placements(w,h),w,h)) {
+                std::cerr << "FAIL capped frame " << w << " x " << h << '\n';
+                return false;
+            }
+        }
+    }
+    return true;
+}
 }
 int main() {
+    if (!verifyLiveSizes()) return 1;
+    if (!verifyShortFrames()) return 1;
     if (!verifyHeader()) {
         std::cerr << "FAIL responsive search header\n";
         return 1;

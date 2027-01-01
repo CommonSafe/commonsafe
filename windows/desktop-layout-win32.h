@@ -16,7 +16,7 @@ inline constexpr std::array<int,26> controlIds{
 inline bool minimumWindow(HWND dialog, MINMAXINFO* info)
 {
     if (!info) return false;
-    RECT client{0,0,minWidth,minHeight};
+    RECT client{0,0,narrowWidth,minHeight};
     if (!MapDialogRect(dialog,&client) ||
         !AdjustWindowRectEx(&client,static_cast<DWORD>(GetWindowLongPtrW(dialog,GWL_STYLE)),FALSE,
             static_cast<DWORD>(GetWindowLongPtrW(dialog,GWL_EXSTYLE)))) return false;
@@ -39,6 +39,8 @@ inline bool resize(HWND dialog)
         const auto child = GetDlgItem(dialog,controlIds.at(i));
         RECT rect{part.x,part.y,part.x+part.w,part.y+part.h};
         if (!child || !MapDialogRect(dialog,&rect)) return false;
+        // A round trip through dialog units can overshoot by a pixel.
+        if (part.part == Part::headerRule || part.part == Part::footerRule) rect.right = client.right;
         moves.at(i) = {child,rect};
     }
     auto batch = BeginDeferWindowPos(static_cast<int>(moves.size()));
