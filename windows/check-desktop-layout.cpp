@@ -21,8 +21,8 @@ bool verifyHeader() {
         const auto& title = p.at(index(Part::title));
         const auto& label = p.at(index(Part::searchLabel));
         const auto& field = p.at(index(Part::search));
-        const auto& open = p.at(index(Part::open));
-        if (label.x < previousLeft || label.x > previousLeft+1 || label.w != 54 ||
+        if (const auto& open = p.at(index(Part::open));
+            label.x < previousLeft || label.x > previousLeft+1 || label.w != 54 ||
             label.x < title.x+title.w+2 || field.x != label.x+label.w+2 ||
             field.w < previousWidth || field.x+field.w+8 != open.x || open.x != w-172)
             return false;
