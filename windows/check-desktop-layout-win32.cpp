@@ -214,8 +214,7 @@ bool hostedSizes(HWND dialog, TreeItems items) {
     constexpr LONG maxWidth = 1028;
     constexpr LONG maxHeight = 749;
     if (!clientSized(dialog,{0,0,maxWidth,maxHeight}) || !checkPopulated(dialog,items)) return false;
-    RECT capped{};
-    if (!GetClientRect(dialog,&capped) || capped.right != maxWidth || capped.bottom != maxHeight) return false;
+    if (RECT capped{}; !GetClientRect(dialog,&capped) || capped.right != maxWidth || capped.bottom != maxHeight) return false;
     for (int width : requestedWidths) {
         RECT size{0,0,width,270};
         if (!MapDialogRect(dialog,&size)) return false;
