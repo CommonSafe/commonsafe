@@ -6,6 +6,33 @@ if(MSVC)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4>" "$<$<COMPILE_LANGUAGE:CXX>:/WX>")
 endif()
 
+# Optional during the lint-debt qualification; no existing gates are changed.
+option(COMMONSAFE_STRICT_CPP_LINT "Require the qualified clang-tidy rules" OFF)
+if(COMMONSAFE_STRICT_CPP_LINT)
+    if(NOT CMAKE_GENERATOR MATCHES "^Ninja")
+        message(FATAL_ERROR "Strict C++ lint requires the Ninja generator")
+    endif()
+    find_program(COMMONSAFE_CLANG_TIDY clang-tidy REQUIRED)
+    execute_process(COMMAND "${COMMONSAFE_CLANG_TIDY}" --version
+        RESULT_VARIABLE clang_tidy_result OUTPUT_VARIABLE clang_tidy_version)
+    if(NOT clang_tidy_result EQUAL 0 OR
+        NOT clang_tidy_version MATCHES "LLVM version 19[.]1[.]5[ \t]*(\r?\n|$)")
+        message(FATAL_ERROR "Strict C++ lint requires clang-tidy 19.1.5")
+    endif()
+    if(CMAKE_VERSION VERSION_LESS 3.25)
+        message(FATAL_ERROR "Strict C++ lint requires CMake 3.25 or newer")
+    endif()
+    execute_process(COMMAND "${COMMONSAFE_CLANG_TIDY}" --verify-config
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/.clang-tidy"
+        COMMAND_ERROR_IS_FATAL ANY)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+    # Pass the header filter explicitly so clang-tidy 19 checks included project headers.
+    set(CMAKE_CXX_CLANG_TIDY
+        "${COMMONSAFE_CLANG_TIDY}" --warnings-as-errors=*
+        "--header-filter=(^|[/\\\\])windows[/\\\\]"
+        -p "${CMAKE_BINARY_DIR}")
+endif()
+
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 find_program(RUSTUP rustup REQUIRED)
 set(rust_target x86_64-pc-windows-msvc)
