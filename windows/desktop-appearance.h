@@ -18,8 +18,8 @@ struct Palette {
 };
 
 // Desktop v10. The shared dialog surface uses the header/sidebar token.
-inline constexpr Palette light{0xF3F5F8,0xE9EDF4,0xFFFFFF,0xFFFFFF,0x172536,0x536477,0x215BA1};
-inline constexpr Palette dark{0x1E2126,0x30343B,0x191C21,0x22252A,0xEDF0F5,0xA0A8B6,0xA6CEE9};
+inline constexpr Palette lightPalette{0xF3F5F8,0xE9EDF4,0xFFFFFF,0xFFFFFF,0x172536,0x536477,0x215BA1};
+inline constexpr Palette darkPalette{0x1E2126,0x30343B,0x191C21,0x22252A,0xEDF0F5,0xA0A8B6,0xA6CEE9};
 
 // UISettings foreground is light for a dark app preference. Unknown or
 // custom colors leave the complete system palette in charge.
@@ -53,7 +53,7 @@ constexpr Role role(int id) {
 struct Pair { Rgb foreground; Rgb background; };
 constexpr std::optional<Pair> colors(Theme mode, int id, bool enabled) {
     if (mode == Theme::system || !enabled) return std::nullopt;
-    const auto& p = mode == Theme::dark ? dark : light;
+    const auto& p = mode == Theme::dark ? darkPalette : lightPalette;
     using enum Role;
     switch (role(id)) {
     case title: return Pair{p.emphasis,p.frame};

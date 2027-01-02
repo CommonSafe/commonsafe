@@ -360,7 +360,7 @@ bool verifyRealAppearanceRefresh(const AppearanceProbeControls& controls,
 
 bool verifyModeColors(const AppearanceProbeControls& controls, desktop_appearance::Theme mode) {
     using namespace desktop_appearance;
-    const auto& palette = mode == Theme::dark ? dark : light;
+    const auto& palette = mode == Theme::dark ? darkPalette : lightPalette;
     if (mode == Theme::system) {
         return !controls.response(mode,WM_CTLCOLORDLG,controls.dialog) &&
             !controls.response(mode,WM_CTLCOLOREDIT,controls.search) &&

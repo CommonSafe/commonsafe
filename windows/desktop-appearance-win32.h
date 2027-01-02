@@ -37,7 +37,7 @@ inline INT_PTR paint(Theme mode, UINT message, WPARAM wParam, LPARAM lParam) {
         message != WM_CTLCOLORLISTBOX)
         return FALSE;
     const auto dc = std::bit_cast<HDC>(wParam);
-    auto background = colorRef(mode == Theme::dark ? dark.frame : light.frame);
+    auto background = colorRef(mode == Theme::dark ? darkPalette.frame : lightPalette.frame);
     if (message != WM_CTLCOLORDLG) {
         const auto control = std::bit_cast<HWND>(lParam);
         const int id = GetDlgCtrlID(control);
