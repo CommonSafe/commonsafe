@@ -17,19 +17,26 @@ public static class OrdinaryNamesTest {
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32")]
-    private static extern bool MapDialogRect(IntPtr hwnd,ref Rect rect);
-    [DllImport("user32",EntryPoint="GetWindowLongW")]
-    private static extern int GetWindowLong(IntPtr hwnd,int index);
+    private static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
     [DllImport("user32")]
-    private static extern bool AdjustWindowRectEx(ref Rect rect,uint style,bool menu,uint exstyle);
+    private static extern bool GetClientRect(IntPtr hwnd,out Rect rect);
     [DllImport("user32")]
     private static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int width,int height,uint flags);
     public static bool ResizeClient(IntPtr hwnd,int width,int height) {
-        var rect=new Rect { Right=width, Bottom=height };
-        if (!MapDialogRect(hwnd,ref rect) ||
-            !AdjustWindowRectEx(ref rect,unchecked((uint)GetWindowLong(hwnd,-16)),false,
-                unchecked((uint)GetWindowLong(hwnd,-20)))) return false;
-        return SetWindowPos(hwnd,IntPtr.Zero,0,0,rect.Right-rect.Left,rect.Bottom-rect.Top,0x16);
+        // The hosted MapDialogRect call across processes failed. Estimate
+        // its dialog-unit scale from the fixed 76 x 17 Close button, then use
+        // actual window/client extents. The pane assertions prove the result.
+        var close = GetDlgItem(hwnd,2);
+        if (close == IntPtr.Zero || !GetWindowRect(close,out Rect button) ||
+            !GetWindowRect(hwnd,out Rect frame) || !GetClientRect(hwnd,out Rect client)) return false;
+        int buttonWidth = button.Right-button.Left;
+        int buttonHeight = button.Bottom-button.Top;
+        if (buttonWidth <= 0 || buttonHeight <= 0) return false;
+        int clientWidth = (int)Math.Round(width*buttonWidth/76.0);
+        int clientHeight = (int)Math.Round(height*buttonHeight/17.0);
+        int frameWidth = frame.Right-frame.Left-client.Right+client.Left;
+        int frameHeight = frame.Bottom-frame.Top-client.Bottom+client.Top;
+        return SetWindowPos(hwnd,IntPtr.Zero,0,0,clientWidth+frameWidth,clientHeight+frameHeight,0x16);
     }
     [DllImport("user32", CharSet=CharSet.Unicode)]
     public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr w, string text);
@@ -436,6 +443,9 @@ function Select-OrdinaryEntry($Title,$SkipEditTabContract = $false) {
         $row = [OrdinaryNamesTest]::Query($handle,0x110A,1,$row)
     }
     if (-not $found) { throw 'Expected fictional entry identity not found among duplicate titles' }
+    $heading = Wait-Control -Parent $root -Id 1100 -Class 'Static'
+    if ([OrdinaryNamesTest]::Text($heading.Current.NativeWindowHandle) -cne $Title -or
+        $heading.Current.Name -cne $Title) { throw 'Read-only entry title was not presented accessibly' }
     $edit = Wait-Control -Parent $root -Id 1121 -Class 'Button'
     if (-not $SkipEditTabContract -and
         [OrdinaryNamesTest]::GetNextDlgTabItem($root.Current.NativeWindowHandle,$handle,$false) -ne
@@ -830,6 +840,10 @@ try {
         [OrdinaryNamesTest]::Query($tree,0x110A,9,0) -ne $selected) { throw 'Draft cancel changed selection or published a file' }
     Write-Output 'PASS actual native draft survives two resizes; explicit cancel returns to original details'
     Invoke-Lock
+    $lockedHeading = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,1100)
+    if ([OrdinaryNamesTest]::Text($lockedHeading) -cne 'Entry details') {
+        throw 'Locked workspace retained selected title'
+    }
     Invoke-Close
     Write-Output 'PASS actual ordinary narrow pane navigation, selection, search, concealment, Enter reads, resize and lock'
 } finally {

@@ -243,8 +243,8 @@ bool verifyResponsive() {
 bool verifyProductPartVisibility(const desktop_layout::ordinary::Workspace& view,
                                  int width, Pane pane) {
     using enum Part;
-    const auto has=[&](Part part) {
-        return std::ranges::any_of(view.parts,[=](const Placement& p){return p.part==part;});
+    const auto has=[&view](Part part) {
+        return std::ranges::any_of(view.parts,[part](const Placement& p){return p.part==part;});
     };
     for (auto part : {title,searchLabel,search,headerRule,footerRule,statusLabel,open,close})
         if (!has(part)) return false;
@@ -255,19 +255,20 @@ bool verifyProductPartVisibility(const desktop_layout::ordinary::Workspace& view
     const bool detailVisible=!single || pane==Pane::detail;
     for (auto part : {groupsHeading,groupList,groupAction}) if (has(part)!=groupVisible) return false;
     for (auto part : {entriesHeading,entries,addEntry}) if (has(part)!=entriesVisible) return false;
-    for (auto part : {detailHeading,userLabel,userField,urlLabel,urlField,editCopy,reveal,
-                      passwordLabel,passwordField,showCode,code}) if (has(part)!=detailVisible) return false;
-    return true;
+    constexpr std::array details{detailHeading,userLabel,userField,urlLabel,urlField,editCopy,reveal,
+                                 passwordLabel,passwordField,showCode,code};
+    return std::ranges::all_of(details,[has,detailVisible](Part part){return has(part)==detailVisible;});
 }
 
 bool verifyProductPartGeometry(const desktop_layout::ordinary::Workspace& view,
                                int width, int height, Pane pane) {
+    using enum Pane;
     for (const auto& item : view.parts) {
         if (!inside(item,width,height) || (view.link && !separate(item,*view.link))) return false;
         for (const auto& other : view.parts)
             if (item.part!=other.part && !separate(item,other)) return false;
     }
-    return !view.link || (view.link->destination==(pane==Pane::entries ? Pane::groups : Pane::entries) &&
+    return !view.link || (view.link->destination==(pane==entries ? groups : entries) &&
                           inside(*view.link,width,height));
 }
 
@@ -278,13 +279,13 @@ bool verifyProductPane(int width, int height, Pane pane) {
 }
 
 bool verifyProductWidth(int width, Pane pane) {
-    for (int height : {270,340,490,650})
-        if (!verifyProductPane(width,height,pane)) return false;
-    return true;
+    constexpr std::array heights{270,340,490,650};
+    return std::ranges::all_of(heights,[width,pane](int height){return verifyProductPane(width,height,pane);});
 }
 
 bool verifyProductPanes() {
-    for (const auto pane : {Pane::groups,Pane::entries,Pane::detail}) {
+    using enum Pane;
+    for (const auto pane : {groups,entries,detail}) {
         for (int width=300;width<=1100;++width)
             if (!verifyProductWidth(width,pane)) return false;
     }

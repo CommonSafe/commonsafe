@@ -88,7 +88,7 @@ inline std::optional<ordinary::Mode> presentOrdinary(HWND dialog,ordinary::Pane 
         return resize(dialog) ? std::optional{Mode::compact} : std::nullopt;
     }
     if (!target) return std::nullopt;
-    auto position=[&](HWND child,const auto& part,bool rule) {
+    auto position=[dialog,&client](HWND child,const auto& part,bool rule) {
         RECT rect{part.x,part.y,part.x+part.w,part.y+part.h};
         if (!child || !MapDialogRect(dialog,&rect)) return false;
         if (rule) rect.right=client.right;

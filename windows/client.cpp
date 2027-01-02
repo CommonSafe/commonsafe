@@ -670,6 +670,9 @@ static void ShowEntry(HWND dialog, DialogState& state, LPARAM row)
     EndCopyEdit(dialog,state);
 #endif
     state.selected.reset();
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    SetDlgItemTextW(dialog, IDC_DETAILS_HEADING, L"Entry details");
+#endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
     state.draftFieldsReady = false;
     ClearOrganization(dialog, state);
@@ -688,9 +691,13 @@ static void ShowEntry(HWND dialog, DialogState& state, LPARAM row)
 
     EntryDetails details;
     if (row > 0 && static_cast<size_t>(row) <= state.entries.size()) {
-        const auto& id = state.entries[static_cast<size_t>(row) - 1].id;
-        if (state.vault->details(id, details)) {
-            state.selected = id;
+        const auto& entry = state.entries[static_cast<size_t>(row) - 1];
+        if (state.vault->details(entry.id, details)) {
+            state.selected = entry.id;
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            const auto title = entry.title.empty() ? L"(Untitled)" : DisplayText(entry.title);
+            SetDlgItemTextW(dialog, IDC_DETAILS_HEADING, title.c_str());
+#endif
             SetDlgItemTextW(dialog, IDC_STATUS, L"Vault unlocked");
         } else {
             SetDlgItemTextW(dialog, IDC_STATUS, L"Could not load entry details.");

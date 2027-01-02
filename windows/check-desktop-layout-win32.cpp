@@ -233,8 +233,8 @@ bool verifyPaneControl(HWND dialog, RECT client, const desktop_layout::ordinary:
     const auto part=desktop_layout::base.at(index).part;
     const auto child=GetDlgItem(dialog,desktop_layout::controlIds.at(index));
     const bool visible=(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE)!=0;
-    const auto found=std::ranges::find_if(expected.parts,[&](const auto& p){return p.part==part;});
-    if (visible!=(found!=expected.parts.end())) return false;
+    if (const auto found=std::ranges::find_if(expected.parts,[part](const auto& p){return p.part==part;});
+        visible!=(found!=expected.parts.end())) return false;
     if (!visible) return true;
     RECT bounds{};
     if (!GetWindowRect(child,&bounds)) return false;
@@ -273,9 +273,9 @@ bool verifyPaneAtWidth(HWND dialog, TreeItems items, desktop_layout::ordinary::P
 }
 
 bool verifyPaneAdapter(HWND dialog,TreeItems items) {
-    using desktop_layout::ordinary::Pane;
+    using enum desktop_layout::ordinary::Pane;
     if (!GetDlgItem(dialog,IDC_PANE_NAV)) return false;
-    for (auto pane : {Pane::groups,Pane::entries,Pane::detail}) {
+    for (auto pane : {groups,entries,detail}) {
         for (int width : {554,462,461,360,300,554,300})
             if (!verifyPaneAtWidth(dialog,items,pane,width)) return false;
     }
