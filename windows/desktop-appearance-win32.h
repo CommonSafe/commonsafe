@@ -4,7 +4,24 @@
 #include "desktop-appearance.h"
 
 namespace desktop_appearance {
-Theme preference() noexcept;
+// One owner on the dialog thread, constructed before any appearance queries
+// and destroyed only after the last dialog using it has closed.
+class UiThreadAppearance final {
+public:
+    UiThreadAppearance() noexcept;
+    ~UiThreadAppearance();
+    UiThreadAppearance(const UiThreadAppearance&) = delete;
+    UiThreadAppearance& operator=(const UiThreadAppearance&) = delete;
+    UiThreadAppearance(UiThreadAppearance&&) = delete;
+    UiThreadAppearance& operator=(UiThreadAppearance&&) = delete;
+
+    Theme preference() const noexcept;
+    void refresh(HWND dialog, Theme& mode) const;
+
+private:
+    const DWORD threadId;
+    const HRESULT initialization;
+};
 
 inline COLORREF colorRef(Rgb rgb) {
     return RGB((rgb >> 16) & 255U,(rgb >> 8) & 255U,rgb & 255U);
@@ -34,5 +51,4 @@ inline bool changed(UINT message) {
     return message == WM_SETTINGCHANGE || message == WM_THEMECHANGED || message == WM_SYSCOLORCHANGE;
 }
 
-void refresh(HWND dialog, Theme& mode);
 }
