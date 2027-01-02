@@ -33,6 +33,8 @@ jobs:
           printf '%s\n' "$tools_dir" >> "$GITHUB_PATH"
       - name: Run strict shell and workflow lint
         run: sh ci/check-shell-workflows.sh
+      - name: Test disposable Files restart handling
+        run: bash ci/test-restart-files.sh
       - name: Run strict configuration lint
         shell: bash
         run: |
