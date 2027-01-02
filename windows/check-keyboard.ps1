@@ -16,7 +16,7 @@ public class BrowseFocus {
 '@
 $file = (Resolve-Path $Fixture).Path
 $probe = Join-Path (Split-Path (Resolve-Path $Executable).Path) 'check-password.exe'
-function Native-Name($control) {
+function Get-NativeName($control) {
     $name = & $probe $control.Current.NativeWindowHandle name
     if ($LASTEXITCODE) { throw 'Native UI Automation name lookup failed' }
     $name
@@ -29,7 +29,7 @@ function Find-Control($parent, $property, $value) {
 }
 function ByName($parent, $name) { Find-Control -parent $parent -Property ([Windows.Automation.AutomationElement]::NameProperty) -Value $name }
 function ById($parent, $id) { Find-Control -parent $parent -Property ([Windows.Automation.AutomationElement]::AutomationIdProperty) -Value ([string]$id) }
-function Await-State($check, $message) {
+function Wait-State($check, $message) {
     $until = [datetime]::UtcNow.AddSeconds(10)
     do {
         $v = & $check
@@ -39,7 +39,7 @@ function Await-State($check, $message) {
     throw $message
 }
 try {
-    $main = Await-State { $app.Refresh(); if ($app.MainWindowHandle.ToInt64()) {
+    $main = Wait-State { $app.Refresh(); if ($app.MainWindowHandle.ToInt64()) {
         [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     }} 'Main window missing'
     $shell = New-Object -ComObject WScript.Shell
@@ -53,20 +53,20 @@ try {
     if (!$shell.AppActivate($app.Id)) { throw 'Could not activate test instance' }
     Start-Sleep -Milliseconds 300
     Send-Key '%o'
-    [void](Await-State { ByName $main 'Open a vault' } 'Saved-name manager missing')
+    [void](Wait-State { ByName $main 'Open a vault' } 'Saved-name manager missing')
     Send-Key '{ENTER}'
-    [void](Await-State { ByName $main 'Open' } 'Open dialog missing')
+    [void](Wait-State { ByName $main 'Open' } 'Open dialog missing')
     Send-Key $file
     Send-Key '{ENTER}'
-    [void](Await-State { ByName $main 'Unlock vault' } 'Unlock dialog missing')
+    [void](Wait-State { ByName $main 'Unlock vault' } 'Unlock dialog missing')
     Send-Key 'commonsafe-test'
     Send-Key '{ENTER}'
-    [void](Await-State { ByName $main 'Vault unlocked' } 'Unlock failed')
+    [void](Wait-State { ByName $main 'Vault unlocked' } 'Unlock failed')
     Send-Key 'absent'
-    [void](Await-State { ByName $main 'No matching titles' } 'Keyboard search failed')
+    [void](Wait-State { ByName $main 'No matching titles' } 'Keyboard search failed')
     Send-Key '{HOME}+{END}'
     Send-Key '{BACKSPACE}'
-    [void](Await-State { ByName $main 'Vault unlocked' } 'Clear search failed')
+    [void](Wait-State { ByName $main 'Vault unlocked' } 'Clear search failed')
     Send-Key '{TAB}'
     $tree = ById $main 1006
     $password = ById $main 1009
@@ -74,29 +74,29 @@ try {
     if (!$tree.Current.HasKeyboardFocus) { throw 'Tab did not move from search to the results tree' }
     Send-Key '{HOME}'
     Send-Key '{RIGHT}'
-    function Password-Length {
+    function Get-PasswordLength {
         [BrowseFocus]::SendMessage($password.Current.NativeWindowHandle, 0x000E, 0, 0).ToInt64()
     }
-    [void](Await-State {
-        $reveal.Current.IsEnabled -and !$password.Current.IsEnabled -and (Password-Length) -eq 0 -and
-            (Native-Name $reveal) -eq 'Reveal password'
+    [void](Wait-State {
+        $reveal.Current.IsEnabled -and !$password.Current.IsEnabled -and (Get-PasswordLength) -eq 0 -and
+            (Get-NativeName $reveal) -eq 'Reveal password'
     } 'Selecting an entry did not leave its password concealed')
     Send-Key '%v'
-    [void](Await-State {
-        $password.Current.IsEnabled -and (Password-Length) -gt 0 -and
-            (Native-Name $reveal) -eq 'Hide revealed password'
+    [void](Wait-State {
+        $password.Current.IsEnabled -and (Get-PasswordLength) -gt 0 -and
+            (Get-NativeName $reveal) -eq 'Hide revealed password'
     } 'Alt+V did not reveal the selected entry')
     Send-Key '%v'
-    [void](Await-State {
-        !$password.Current.IsEnabled -and (Password-Length) -eq 0 -and
-            (Native-Name $reveal) -eq 'Reveal password'
+    [void](Wait-State {
+        !$password.Current.IsEnabled -and (Get-PasswordLength) -eq 0 -and
+            (Get-NativeName $reveal) -eq 'Reveal password'
     } 'Alt+V did not conceal the selected entry')
     Send-Key '%v'
-    [void](Await-State { $password.Current.IsEnabled -and (Password-Length) -gt 0 } 'Could not reveal again before locking')
+    [void](Wait-State { $password.Current.IsEnabled -and (Get-PasswordLength) -gt 0 } 'Could not reveal again before locking')
     Send-Key '%l'
-    [void](Await-State {
+    [void](Wait-State {
         (ByName $main 'Vault locked') -and !$password.Current.IsEnabled -and
-            !$reveal.Current.IsEnabled -and (Password-Length) -eq 0
+            !$reveal.Current.IsEnabled -and (Get-PasswordLength) -eq 0
     } 'Keyboard lock left password details active')
     $kind = if ($Duplicates) { 'duplicate' } else { 'normal' }
     "PASS keyboard $kind fixture unlock, search, select, Alt+V reveal and conceal, lock while revealed"

@@ -9,7 +9,10 @@ $base = [Environment]::GetFolderPath('LocalApplicationData')
 if ([string]::IsNullOrEmpty($base)) { throw 'LocalApplicationData is unavailable' }
 $script:sequence = 0
 
-function Start-Fixture([string]$Action, [string]$Token, [switch]$ReadLine) {
+function Start-Fixture {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Action, [string]$Token, [switch]$ReadLine)
+    if (!$PSCmdlet.ShouldProcess('disposable NTFS test process', 'Start fixture')) { throw 'Test fixture was not started' }
     $script:sequence++
     $stem = Join-Path $run ('{0}-{1}' -f $script:sequence, $Action)
     if ($Action -notmatch '^[a-z-]+$' -or $Token -match '["\s]') {
@@ -34,7 +37,7 @@ function Start-Fixture([string]$Action, [string]$Token, [switch]$ReadLine) {
     }
 }
 
-function Finish-Fixture($Job, [int]$Milliseconds) {
+function Complete-Fixture($Job, [int]$Milliseconds) {
     try {
         if (!$Job.Process.WaitForExit($Milliseconds)) {
             $Job.Process.Kill()
@@ -51,7 +54,7 @@ function Finish-Fixture($Job, [int]$Milliseconds) {
 }
 
 function Invoke-Fixture([string]$Action, [string]$Token, [int]$Expected = 0, [string]$Message = '') {
-    $result = Finish-Fixture (Start-Fixture $Action $Token) 30000
+    $result = Complete-Fixture (Start-Fixture $Action $Token) 30000
     if ($result.Code -ne $Expected -or ($Message -and $result.Stderr -notlike "*$Message*")) {
         throw "$Action exited $($result.Code), expected $Expected. $($result.Stderr)"
     }
@@ -59,51 +62,54 @@ function Invoke-Fixture([string]$Action, [string]$Token, [int]$Expected = 0, [st
 }
 
 function New-Workspace {
+    [CmdletBinding(SupportsShouldProcess)]
+    param()
+    if (!$PSCmdlet.ShouldProcess('disposable NTFS test workspace', 'Create fixture')) { throw 'Test workspace was not created' }
     $token = [Guid]::NewGuid().ToString('N')
     $path = Join-Path $base "CommonSafe-NTFS-Fixture-$token"
-    if ((Invoke-Fixture init $token).Trim() -ne $path) { throw 'Unexpected isolated fixture path' }
-    Invoke-Fixture first $token | Out-Null
+    if ((Invoke-Fixture -Action init -Token $token).Trim() -ne $path) { throw 'Unexpected isolated fixture path' }
+    Invoke-Fixture -Action first -Token $token | Out-Null
     [pscustomobject]@{ Token = $token; Path = $path; First = (Join-Path $path 'commit-1.record') }
 }
 
-function First-Hash($Workspace) {
+function Get-FirstHash($Workspace) {
     (Get-FileHash -LiteralPath $Workspace.First -Algorithm SHA256).Hash
 }
 
 $main = New-Workspace
-$original = First-Hash $main
-Invoke-Fixture verify-first $main.Token | Out-Null
-Invoke-Fixture stale $main.Token 1 'Stale fixture generation' | Out-Null
-Invoke-Fixture cancel $main.Token 1 'Test save cancelled before publication' | Out-Null
-Invoke-Fixture interrupt-before $main.Token 71 | Out-Null
-Invoke-Fixture verify-first $main.Token | Out-Null
-if ((First-Hash $main) -ne $original) { throw 'Original changed before publication' }
-Invoke-Fixture interrupt-after $main.Token 72 | Out-Null
-Invoke-Fixture verify-second $main.Token | Out-Null
-if ((First-Hash $main) -ne $original) { throw 'Original changed after publication' }
+$original = Get-FirstHash $main
+Invoke-Fixture -Action verify-first -Token $main.Token | Out-Null
+Invoke-Fixture -Action stale -Token $main.Token -Expected 1 -Message 'Stale fixture generation' | Out-Null
+Invoke-Fixture -Action cancel -Token $main.Token -Expected 1 -Message 'Test save cancelled before publication' | Out-Null
+Invoke-Fixture -Action interrupt-before -Token $main.Token -Expected 71 | Out-Null
+Invoke-Fixture -Action verify-first -Token $main.Token | Out-Null
+if ((Get-FirstHash $main) -ne $original) { throw 'Original changed before publication' }
+Invoke-Fixture -Action interrupt-after -Token $main.Token -Expected 72 | Out-Null
+Invoke-Fixture -Action verify-second -Token $main.Token | Out-Null
+if ((Get-FirstHash $main) -ne $original) { throw 'Original changed after publication' }
 'PASS restart, cancellation, stale generation and interrupted publication preserve the previous snapshot'
 
 $normal = New-Workspace
-Invoke-Fixture second $normal.Token | Out-Null
-Invoke-Fixture verify-second $normal.Token | Out-Null
+Invoke-Fixture -Action second -Token $normal.Token | Out-Null
+Invoke-Fixture -Action verify-second -Token $normal.Token | Out-Null
 $lease = Start-Fixture hold-lease $normal.Token -ReadLine
 try {
     if (!$lease.Stdout.Wait(3000) -or $lease.Stdout.GetAwaiter().GetResult() -ne 'READY' -or $lease.Process.HasExited) {
         throw 'Fixture child did not acquire the private file lease'
     }
-    Invoke-Fixture verify-second $normal.Token 1 'Open fixture handle' | Out-Null
+    Invoke-Fixture -Action verify-second -Token $normal.Token -Expected 1 -Message 'Open fixture handle' | Out-Null
 } finally {
-    $finished = Finish-Fixture $lease 8000
+    $finished = Complete-Fixture $lease 8000
     if ($finished.Code -ne 0) { throw "Fixture lease holder failed. $($finished.Stderr)" }
 }
-Invoke-Fixture verify-second $normal.Token | Out-Null
+Invoke-Fixture -Action verify-second -Token $normal.Token | Out-Null
 'PASS an active child lease excludes another process; acknowledged save reopens after restart'
 
 $collision = New-Workspace
-$original = First-Hash $collision
-Invoke-Fixture collision $collision.Token 1 'Publish fixture without replacement' | Out-Null
+$original = Get-FirstHash $collision
+Invoke-Fixture -Action collision -Token $collision.Token -Expected 1 -Message 'Publish fixture without replacement' | Out-Null
 $marker = Get-Content -LiteralPath (Join-Path $collision.Path 'commit-2.record') -Raw
-if ($marker -ne 'synthetic collision marker' -or (First-Hash $collision) -ne $original) {
+if ($marker -ne 'synthetic collision marker' -or (Get-FirstHash $collision) -ne $original) {
     throw 'Existing generation or collision marker was replaced'
 }
 'PASS no-overwrite publication leaves both the prior commit and the existing destination intact'
@@ -111,7 +117,7 @@ if ($marker -ne 'synthetic collision marker' -or (First-Hash $collision) -ne $or
 $extra = New-Workspace
 $linked = New-Workspace
 New-Item -ItemType HardLink -Path (Join-Path $extra.Path 'synthetic-hardlink') -Target $linked.First | Out-Null
-Invoke-Fixture verify-first $linked.Token 1 'Fixture refuses hard-linked files' | Out-Null
+Invoke-Fixture -Action verify-first -Token $linked.Token -Expected 1 -Message 'Fixture refuses hard-linked files' | Out-Null
 'PASS multi-link files are rejected'
 
 $changed = New-Workspace
@@ -120,10 +126,10 @@ $held = Join-Path $extra.Path 'synthetic-prior-identity'
 [IO.File]::Move($changed.First, $held)
 [IO.File]::Copy($held, $changed.First, $false)
 Set-Acl -LiteralPath $changed.First -AclObject $acl
-if ((First-Hash $changed) -ne (Get-FileHash -LiteralPath $held -Algorithm SHA256).Hash) {
+if ((Get-FirstHash $changed) -ne (Get-FileHash -LiteralPath $held -Algorithm SHA256).Hash) {
     throw 'Identity test did not preserve file bytes'
 }
-Invoke-Fixture verify-first $changed.Token 1 'Fixture commit integrity or identity differs' | Out-Null
+Invoke-Fixture -Action verify-first -Token $changed.Token -Expected 1 -Message 'Fixture commit integrity or identity differs' | Out-Null
 'PASS an identical-byte replacement with a different NTFS file identity is rejected'
 
 $damaged = New-Workspace
@@ -137,12 +143,12 @@ try {
 } finally {
     $stream.Dispose()
 }
-Invoke-Fixture verify-first $damaged.Token 1 'Fixture commit integrity or identity differs' | Out-Null
+Invoke-Fixture -Action verify-first -Token $damaged.Token -Expected 1 -Message 'Fixture commit integrity or identity differs' | Out-Null
 
 $gap = New-Workspace
-Invoke-Fixture second $gap.Token | Out-Null
+Invoke-Fixture -Action second -Token $gap.Token | Out-Null
 [IO.File]::Move($gap.First, (Join-Path $extra.Path 'synthetic-missing-generation'))
-Invoke-Fixture verify-second $gap.Token 1 'Fixture history has a missing generation' | Out-Null
+Invoke-Fixture -Action verify-second -Token $gap.Token -Expected 1 -Message 'Fixture history has a missing generation' | Out-Null
 'PASS a corrupted record and a missing older generation are rejected'
 
 $broadened = New-Workspace
@@ -152,12 +158,12 @@ $readRule = [Security.AccessControl.FileSystemAccessRule]::new(
     $everyone, [Security.AccessControl.FileSystemRights]::Read, [Security.AccessControl.AccessControlType]::Allow)
 $acl.AddAccessRule($readRule)
 Set-Acl -LiteralPath $broadened.First -AclObject $acl
-Invoke-Fixture verify-first $broadened.Token 1 'Fixture DACL is not owner-only' | Out-Null
+Invoke-Fixture -Action verify-first -Token $broadened.Token -Expected 1 -Message 'Fixture DACL is not owner-only' | Out-Null
 'PASS a broadened DACL on a generated snapshot is rejected'
 
 $junction = [Guid]::NewGuid().ToString('N')
 $link = Join-Path $base "CommonSafe-NTFS-Fixture-$junction"
 New-Item -ItemType Junction -Path $link -Target $main.Path | Out-Null
-Invoke-Fixture verify-second $junction 1 'Fixture refuses reparse points' | Out-Null
-Invoke-Fixture verify-first '\\example.invalid\not-accessed' 1 'Fixture requires a 32-character lowercase hex token' | Out-Null
+Invoke-Fixture -Action verify-second -Token $junction -Expected 1 -Message 'Fixture refuses reparse points' | Out-Null
+Invoke-Fixture -Action verify-first -Token '\\example.invalid\not-accessed' -Expected 1 -Message 'Fixture requires a 32-character lowercase hex token' | Out-Null
 'PASS a synthetic junction and an external path token are rejected'
