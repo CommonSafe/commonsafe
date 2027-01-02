@@ -6,14 +6,21 @@
 #include <winrt/Windows.UI.ViewManagement.h>
 
 namespace desktop_appearance {
-Theme preference() noexcept {
+UiThreadAppearance::UiThreadAppearance() noexcept
+    : threadId(GetCurrentThreadId()), initialization(RoInitialize(RO_INIT_SINGLETHREADED)) {}
+
+UiThreadAppearance::~UiThreadAppearance() {
+    // S_OK and S_FALSE both own one initialization. A failed call owns none.
+    if (SUCCEEDED(initialization)) RoUninitialize();
+}
+
+Theme UiThreadAppearance::preference() const noexcept {
+    if (FAILED(initialization) || GetCurrentThreadId() != threadId) return Theme::system;
     HIGHCONTRASTW contrast{};
     contrast.cbSize = sizeof(contrast);
     if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST,contrast.cbSize,&contrast,0) ||
         (contrast.dwFlags & HCF_HIGHCONTRASTON)) return Theme::system;
 
-    // Query on the UI thread, balancing even an existing STA's S_FALSE.
-    if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return Theme::system;
     Theme result = Theme::system;
     try {
         using namespace winrt::Windows::UI::ViewManagement;
@@ -22,11 +29,10 @@ Theme preference() noexcept {
     } catch (...) {
         // A missing runtime or unavailable preference must not break native painting.
     }
-    RoUninitialize();
     return result;
 }
 
-void refresh(HWND dialog, Theme& mode) {
+void UiThreadAppearance::refresh(HWND dialog, Theme& mode) const {
     const auto previous = mode;
     mode = preference();
     // Supported on Windows 11. Older DWM versions retain their default frame.
