@@ -162,6 +162,9 @@ try {
         $open = Await-State { $b = ById $main 1002; if ($b.Current.IsEnabled) { $b } } 'Open button unavailable'
         [void][BrowseFocus]::PostMessage($main.Current.NativeWindowHandle, 0x111, 1002, $open.Current.NativeWindowHandle)
         Write-Output "Testing $attempt"
+        $manager = Await-State { ByName $main 'Open a vault' } 'Saved-name manager missing'
+        [void](Await-State { ByName $manager 'Open file once...' } 'Open once action missing')
+        Invoke-DialogCommand $manager 1
         $picker = Await-State { ByName $main 'Open' } 'File picker missing'
         $edit = Await-State { Find-Control -parent $picker -Property ([Windows.Automation.AutomationElement]::ClassNameProperty) -Value 'Edit' } 'Filename edit missing'
         Set-Edit $edit $file

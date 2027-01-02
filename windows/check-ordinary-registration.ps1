@@ -1,0 +1,359 @@
+using namespace System.Windows.Automation
+#requires -Version 7.0
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or
+    $env:PICKER_RUNNER -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
+    $env:GITHUB_JOB -ne 'windows-ordinary-registration') {
+    throw 'Hosted ordinary registration dispatch only'
+}
+
+# Ordinary hosted acceptance against a fixed repository fictional file only.
+# Use normal native controls of the launched process; no capture, desktop search or global input.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class OrdinaryNamesTest {
+    [DllImport("user32", CharSet=CharSet.Unicode)]
+    public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr w, string text);
+    [DllImport("user32")]
+    public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32")]
+    public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+    [DllImport("user32")]
+    public static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32")]
+    public static extern IntPtr GetDlgItem(IntPtr parent, int id);
+    [DllImport("user32")]
+    public static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32")]
+    public static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32")]
+    public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32", CharSet=CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int capacity);
+    public static string NativeClass(IntPtr hwnd) {
+        var name = new System.Text.StringBuilder(64);
+        return GetClassName(hwnd,name,name.Capacity) == 0 ? "" : name.ToString();
+    }
+}
+"@
+
+$executable = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../build/windows/Release/Commonsafe.exe')).Path
+$fixture = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../fixtures/compatibility-v1/4.1-aes-argon2id.kdbx')).Path
+$hash = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash
+$label = 'CS82-ordinary-' + [guid]::NewGuid().ToString('N').Substring(0,8)
+$catalog = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'CommonSafe/VaultDisplayNames.v1'
+if (Test-Path -LiteralPath $catalog) { throw 'Expected fresh hosted registration state' }
+$publicCorpusKey = 'commonsafe-corpus'
+
+function Assert-Unchanged {
+    if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne $hash) {
+        throw 'Synthetic fixture changed'
+    }
+}
+function Wait-Condition($Check, $Description) {
+    $until = [datetime]::UtcNow.AddSeconds(15)
+    do {
+        if ($app.HasExited) { throw "App exited during $Description" }
+        $result = & $Check
+        if ($result) { return $result }
+        Start-Sleep -Milliseconds 100
+    } while ([datetime]::UtcNow -lt $until)
+    throw "Timed out waiting for $Description"
+}
+function Get-AppRoot {
+    $app.Refresh()
+    if (!$app.MainWindowHandle.ToInt64()) { return }
+    $root = [AutomationElement]::FromHandle($app.MainWindowHandle)
+    if ($root.Current.ProcessId -eq $app.Id -and $root.Current.Name -ceq 'Commonsafe') { $root }
+}
+function Find-OwnedElement($Parent, $Property, $Value) {
+    if (!$Parent) { return }
+    $element = $Parent.FindFirst([TreeScope]::Descendants,[PropertyCondition]::new($Property,$Value))
+    if ($element -and $element.Current.ProcessId -ne $app.Id) { throw 'Unexpected UI process' }
+    return $element
+}
+function Find-ControlId($Parent, $Id) {
+    Find-OwnedElement -Parent $Parent -Property ([AutomationElement]::AutomationIdProperty) -Value ([string]$Id)
+}
+function Wait-Dialog($Title, $Owner = $null) {
+    Wait-Condition -Description $Title -Check {
+        $root = Get-AppRoot
+        $parent = if ($Owner) { $Owner } else { $root }
+        if (!$parent -or !$root) { return }
+        $dialog = Find-OwnedElement -Parent $root -Property ([AutomationElement]::NameProperty) -Value $Title
+        if (!$dialog -and $Owner) {
+            $dialog = Find-OwnedElement -Parent $Owner -Property ([AutomationElement]::NameProperty) -Value $Title
+        }
+        if ($dialog -and $dialog.Current.ClassName -eq '#32770' -and
+            [OrdinaryNamesTest]::GetWindow($dialog.Current.NativeWindowHandle,4) -eq $parent.Current.NativeWindowHandle) {
+            $dialog
+        }
+    }
+}
+function Wait-Control($Parent, $Id, $Class) {
+    $title = $Parent.Current.Name
+    Wait-Condition -Description "enabled $Class $Id in $title" -Check {
+        # Direct native children avoid matching a nested Shell view control with the same ID.
+        $direct = [OrdinaryNamesTest]::GetDlgItem($Parent.Current.NativeWindowHandle,$Id)
+        $item = if ($direct -and [OrdinaryNamesTest]::NativeClass($direct) -ceq $Class) {
+            [AutomationElement]::FromHandle($direct)
+        } else { Find-ControlId -Parent $Parent -Id $Id }
+        if ($item -and $item.Current.ProcessId -ne $app.Id) { throw 'Unexpected UI process' }
+        if (!$item) { return }
+        $hwnd = $item.Current.NativeWindowHandle
+        if ($hwnd -and [OrdinaryNamesTest]::IsChild($Parent.Current.NativeWindowHandle,$hwnd) -and
+            [OrdinaryNamesTest]::GetDlgCtrlID($hwnd) -eq $Id -and
+            [OrdinaryNamesTest]::NativeClass($hwnd) -ceq $Class -and
+            [OrdinaryNamesTest]::IsWindowEnabled($hwnd) -and
+            [OrdinaryNamesTest]::IsWindowVisible($hwnd)) { $item }
+    }
+}
+function Invoke-ControlButton($Parent, $Id) {
+    $button = Wait-Control -Parent $Parent -Id $Id -Class 'Button'
+    if (![OrdinaryNamesTest]::PostMessage($button.Current.NativeWindowHandle,0x00F5,0,0)) {
+        throw "Could not click control $Id"
+    }
+}
+function Invoke-Edit($Element, $Value) {
+    if (!$Element -or $Element.Current.ProcessId -ne $app.Id -or !$Element.Current.IsEnabled -or
+        [OrdinaryNamesTest]::NativeClass($Element.Current.NativeWindowHandle) -cne 'Edit' -or
+        [OrdinaryNamesTest]::SendMessage($Element.Current.NativeWindowHandle,12,0,$Value) -eq [IntPtr]::Zero) {
+        throw 'Native fictional input unavailable'
+    }
+}
+function Get-NameList($Manager) {
+    (Wait-Control -Parent $Manager -Id 1112 -Class 'ListBox').Current.NativeWindowHandle
+}
+function Get-NameCount($Manager) {
+    [OrdinaryNamesTest]::SendMessage((Get-NameList -Manager $Manager),0x018B,0,$null).ToInt32()
+}
+function Select-Name($Manager) {
+    $list = Get-NameList -Manager $Manager
+    if ((Get-NameCount -Manager $Manager) -ne 1 -or
+        [OrdinaryNamesTest]::SendMessage($list,0x0188,0,$null).ToInt32() -ne -1 -or
+        [OrdinaryNamesTest]::SendMessage($list,0x018F,-1,$label).ToInt32() -ne 0) {
+        throw 'Expected one unselected name'
+    }
+    if (![OrdinaryNamesTest]::PostMessage($list,0x0100,0x24,1) -or
+        ![OrdinaryNamesTest]::PostMessage($list,0x0101,0x24,0xC0000001)) { throw 'Name selection failed' }
+    [void](Wait-Condition -Description 'explicit selection' -Check {
+        [OrdinaryNamesTest]::SendMessage($list,0x0188,0,$null).ToInt32() -eq 0
+    })
+}
+function Wait-Status($Text) {
+    [void](Wait-Condition -Description $Text -Check {
+        $root = Get-AppRoot
+        $status = Find-ControlId -Parent $root -Id 1001
+        $status -and $status.Current.Name -ceq $Text
+    })
+}
+function Open-Manager {
+    $root = Wait-Condition -Description 'ordinary main window' -Check { Get-AppRoot }
+    Invoke-ControlButton -Parent $root -Id 1002
+    Wait-Dialog -Title 'Open a vault'
+}
+function Invoke-AddName($Manager) {
+    $edit = Wait-Control -Parent $Manager -Id 1113 -Class 'Edit'
+    Invoke-Edit -Element $edit -Value $label
+    Invoke-ControlButton -Parent $Manager -Id 1114
+}
+function Invoke-Picker($Cancel = $false, $Path = $fixture, $ExpectedEntries = $true) {
+    $picker = Wait-Dialog -Title 'Open'
+    if ($Cancel) {
+        Invoke-ControlButton -Parent $picker -Id 2
+        Wait-Status -Text 'Selection cancelled. No saved names changed.'
+        return
+    }
+    $edit = Wait-Condition -Description 'native filename edit' -Check {
+        $control = Find-ControlId -Parent $picker -Id 'FileNameControlHost'
+        if (!$control) { $control = Find-ControlId -Parent $picker -Id 1148 }
+        if ($control -and $control.Current.ClassName -eq 'Edit') { $control }
+        elseif ($control) {
+            Find-OwnedElement -Parent $control -Property ([AutomationElement]::ClassNameProperty) -Value 'Edit'
+        }
+    }
+    Invoke-Edit -Element $edit -Value $Path
+    Write-Output 'Native filename supplied; waiting for Open'
+    Invoke-ControlButton -Parent $picker -Id 1
+    $unlock = Wait-Dialog -Title 'Unlock vault'
+    Write-Output 'Ordinary unlock dialog reached'
+    $password = Wait-Control -Parent $unlock -Id 1003 -Class 'Edit'
+    Invoke-Edit -Element $password -Value $publicCorpusKey
+    Invoke-ControlButton -Parent $unlock -Id 1
+    Wait-Status -Text 'Vault unlocked'
+    $root = Get-AppRoot
+    $tree = Find-ControlId -Parent $root -Id 1006
+    if (!$tree -or !$tree.Current.IsEnabled) { throw 'Actual ordinary entry tree was unavailable' }
+    $count = [OrdinaryNamesTest]::SendMessage($tree.Current.NativeWindowHandle,0x1105,0,$null).ToInt64()
+    if (($ExpectedEntries -and $count -le 0) -or (!$ExpectedEntries -and $count -ne 0)) {
+        throw 'Unexpected ordinary fixture entry count'
+    }
+    Assert-Unchanged
+}
+function Invoke-Lock {
+    Invoke-ControlButton -Parent (Get-AppRoot) -Id 1002
+    Wait-Status -Text 'Vault locked'
+}
+function Invoke-Close {
+    Invoke-ControlButton -Parent (Get-AppRoot) -Id 2
+    if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Normal app close failed' }
+}
+
+foreach ($phase in 'register','reopen','forgotten') {
+    $app = Start-Process -FilePath $executable -WindowStyle Normal -PassThru
+    try {
+        [void](Wait-Condition -Description 'ordinary main window' -Check { Get-AppRoot })
+        $manager = Open-Manager
+        if ($phase -eq 'register') {
+            if ((Get-NameCount -Manager $manager) -ne 0) { throw 'Unexpected saved names' }
+            Invoke-AddName -Manager $manager
+            Invoke-Picker -Cancel $true
+            $manager = Open-Manager
+            if ((Get-NameCount -Manager $manager) -ne 0 -or (Test-Path -LiteralPath $catalog)) {
+                throw 'Cancel saved a registration'
+            }
+            Write-Output 'PASS ordinary native picker cancellation, no metadata'
+            Invoke-AddName -Manager $manager
+            Invoke-Picker
+            Invoke-Lock
+            $manager = Open-Manager
+            if ((Get-NameCount -Manager $manager) -ne 1) { throw 'Expected persisted name' }
+            Invoke-ControlButton -Parent $manager -Id 2
+            Write-Output 'PASS ordinary native read-only unlock and name registration'
+        } elseif ($phase -eq 'reopen') {
+            Select-Name -Manager $manager
+            Write-Output 'Persisted name explicitly selected after relaunch'
+            Invoke-ControlButton -Parent $manager -Id 1115
+            Invoke-Picker
+            Invoke-Lock
+            $manager = Open-Manager
+            Select-Name -Manager $manager
+            Invoke-ControlButton -Parent $manager -Id 1116
+            $confirm = Wait-Dialog -Title 'Forget vault name' -Owner $manager
+            Invoke-ControlButton -Parent $confirm -Id 6
+            [void](Wait-Condition -Description 'metadata forgotten' -Check { (Get-NameCount -Manager $manager) -eq 0 })
+            Invoke-ControlButton -Parent $manager -Id 2
+            Write-Output 'PASS ordinary relaunch, explicit reselect, lock and confirmed Forget'
+        } else {
+            if ((Get-NameCount -Manager $manager) -ne 0) { throw 'Forgotten name survived relaunch' }
+            Invoke-ControlButton -Parent $manager -Id 2
+            Write-Output 'PASS forgotten metadata stays removed after relaunch'
+        }
+        Invoke-Close
+    } finally {
+        if (!$app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
+        $app.Dispose()
+        Assert-Unchanged
+    }
+}
+Write-Output "PASS source fixture unchanged SHA-256 $hash"
+
+function Invoke-CreateName($Manager) {
+    $edit = Wait-Control -Parent $Manager -Id 1113 -Class 'Edit'
+    Invoke-Edit -Element $edit -Value $label
+    Invoke-ControlButton -Parent $Manager -Id 1118
+}
+function Invoke-CreateFolder($Directory, $Cancel = $false) {
+    $folder = Wait-Dialog -Title 'Choose local folder for new vault'
+    if ($Cancel) {
+        Invoke-ControlButton -Parent $folder -Id 2
+        Wait-Status -Text 'Selection cancelled. No saved names changed.'
+        return
+    }
+    $edit = Wait-Condition -Description 'native directory edit' -Check {
+        $control = Find-ControlId -Parent $folder -Id 'FileNameControlHost'
+        if (!$control) { $control = Find-ControlId -Parent $folder -Id 1148 }
+        if ($control -and $control.Current.ClassName -eq 'Edit') { $control }
+        elseif ($control) {
+            Find-OwnedElement -Parent $control -Property ([AutomationElement]::ClassNameProperty) -Value 'Edit'
+        }
+    }
+    Invoke-Edit -Element $edit -Value $Directory
+    Invoke-ControlButton -Parent $folder -Id 1
+}
+function Invoke-CreatePassword($Mismatch = $false) {
+    $prompt = Wait-Dialog -Title 'Create new local vault'
+    $password = Wait-Control -Parent $prompt -Id 1003 -Class 'Edit'
+    $confirmation = Wait-Control -Parent $prompt -Id 1119 -Class 'Edit'
+    Invoke-Edit -Element $password -Value $publicCorpusKey
+    if ($Mismatch) {
+        Invoke-Edit -Element $confirmation -Value 'wrong fictional confirmation'
+        Invoke-ControlButton -Parent $prompt -Id 1
+        [void](Wait-Condition -Description 'confirmation rejected' -Check {
+            $notice = Find-ControlId -Parent $prompt -Id 1120
+            $notice -and $notice.Current.Name -ceq 'Enter the same nonempty master password twice.'
+        })
+        Invoke-Edit -Element $password -Value $publicCorpusKey
+    }
+    Invoke-Edit -Element $confirmation -Value $publicCorpusKey
+    Invoke-ControlButton -Parent $prompt -Id 1
+}
+
+$label = 'CS82-created-' + [guid]::NewGuid().ToString('N').Substring(0,8)
+$creationDirectory = Join-Path $env:RUNNER_TEMP ('commonsafe-creation-' + [guid]::NewGuid().ToString('N'))
+$createdFile = Join-Path $creationDirectory ($label + '.kdbx')
+[void](New-Item -Path $creationDirectory -ItemType Directory -ErrorAction Stop)
+$app = Start-Process -FilePath $executable -WindowStyle Normal -PassThru
+try {
+    [void](Wait-Condition -Description 'ordinary main window' -Check { Get-AppRoot })
+    $manager = Open-Manager
+    if ((Get-NameCount -Manager $manager) -ne 0) { throw 'Expected empty names before creation' }
+    Invoke-CreateName -Manager $manager
+    Invoke-CreateFolder -Directory $creationDirectory -Cancel $true
+    if ((Get-ChildItem -LiteralPath $creationDirectory -Force).Count -ne 0) { throw 'Cancelled creation left a file' }
+    $manager = Open-Manager
+    if ((Get-NameCount -Manager $manager) -ne 0) { throw 'Cancel registered a name' }
+    Write-Output 'PASS ordinary creation folder cancellation, no file or registration'
+    Invoke-CreateName -Manager $manager
+    Invoke-CreateFolder -Directory $creationDirectory
+    Invoke-CreatePassword -Mismatch $true
+    Wait-Status -Text 'New local vault created. Choose its file by name to unlock.'
+    if (!(Test-Path -LiteralPath $createdFile -PathType Leaf)) { throw 'Ordinary new vault was not published' }
+    $createdBytes = [IO.File]::ReadAllBytes($createdFile)
+    if (($createdBytes | Select-Object -First 12) -join ',' -cne '3,217,162,154,103,251,75,181,1,0,4,0') {
+        throw 'New vault does not have KDBX 4.1 header'
+    }
+    $createdHash = (Get-FileHash -LiteralPath $createdFile -Algorithm SHA256).Hash
+    $manager = Open-Manager
+    if ((Get-NameCount -Manager $manager) -ne 1) { throw 'Expected one new name' }
+    Write-Output 'PASS ordinary creation confirmed and encrypted file published'
+    Invoke-CreateName -Manager $manager
+    Invoke-CreateFolder -Directory $creationDirectory
+    Invoke-CreatePassword
+    Wait-Status -Text 'A vault with that filename already exists. It was not changed.'
+    if ((Get-FileHash -LiteralPath $createdFile -Algorithm SHA256).Hash -ne $createdHash -or
+        (Get-ChildItem -LiteralPath $creationDirectory -Force).Count -ne 1) { throw 'Collision altered file or left staging' }
+    $manager = Open-Manager
+    if ((Get-NameCount -Manager $manager) -ne 1) { throw 'Collision registered another name' }
+    Invoke-ControlButton -Parent $manager -Id 2
+    Write-Output 'PASS ordinary creation collision preserved file and name'
+    Invoke-Close
+} finally {
+    if (!$app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
+    $app.Dispose()
+}
+$app = Start-Process -FilePath $executable -WindowStyle Normal -PassThru
+try {
+    [void](Wait-Condition -Description 'ordinary main window' -Check { Get-AppRoot })
+    $manager = Open-Manager
+    Select-Name -Manager $manager
+    Invoke-ControlButton -Parent $manager -Id 1115
+    Invoke-Picker -Path $createdFile -ExpectedEntries $false
+    Invoke-Lock
+    $manager = Open-Manager
+    Select-Name -Manager $manager
+    Invoke-ControlButton -Parent $manager -Id 1116
+    $confirm = Wait-Dialog -Title 'Forget vault name' -Owner $manager
+    Invoke-ControlButton -Parent $confirm -Id 6
+    [void](Wait-Condition -Description 'created name forgotten' -Check { (Get-NameCount -Manager $manager) -eq 0 })
+    Invoke-ControlButton -Parent $manager -Id 2
+    Invoke-Close
+    if ((Get-FileHash -LiteralPath $createdFile -Algorithm SHA256).Hash -ne $createdHash) { throw 'Created file changed' }
+    Write-Output 'PASS ordinary creation relaunch, explicit unlock empty vault, lock and Forget unchanged'
+} finally {
+    if (!$app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
+    $app.Dispose()
+}
+Assert-Unchanged

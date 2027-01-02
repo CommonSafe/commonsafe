@@ -1,10 +1,16 @@
 name: Native acceptance
 on:
   workflow_dispatch:
+    inputs:
+      ordinary_windows_only:
+        description: Run ordinary Windows vault-name registration using only fictional fixtures
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   macos-sample:
+    if: ${{ !inputs.ordinary_windows_only }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -26,6 +32,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/commonsafe-mac" \
             -resultBundlePath "$RUNNER_TEMP/commonsafe-mac.xcresult" test
   mobile-sample:
+    if: ${{ !inputs.ordinary_windows_only }}
     runs-on: macos-15
     timeout-minutes: 25
     strategy:
@@ -58,6 +65,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/commonsafe-mobile" \
             -resultBundlePath "$RUNNER_TEMP/commonsafe-mobile.xcresult" test
   windows-sample:
+    if: ${{ !inputs.ordinary_windows_only }}
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -73,4 +81,27 @@ jobs:
       - name: Verify standard fixture check
         run: ./ci/check-windows-qualification.ps1 -Stage Test
       - name: Run existing fictional sample browse acceptance
+        run: ./windows/check-browse.ps1 -Executable ./build/windows/Release/Commonsafe.exe -Fixture ./fixtures/interop.kdbx
+  windows-ordinary-registration:
+    if: inputs.ordinary_windows_only
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust target
+        run: rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
+      - name: Configure ordinary Release
+        run: ./ci/check-windows-qualification.ps1 -Stage Configure
+      - name: Build ordinary native application
+        run: ./ci/check-windows-qualification.ps1 -Stage Build
+      - name: Verify ordinary CTest regression
+        run: ./ci/check-windows-qualification.ps1 -Stage Test
+      - name: Exercise actual ordinary vault name registration with fixed fictional file
+        timeout-minutes: 5
+        env:
+          PICKER_RUNNER: ${{ runner.environment }}
+        run: ./windows/check-ordinary-registration.ps1
+      - name: Verify existing Open once fictional browse acceptance
         run: ./windows/check-browse.ps1 -Executable ./build/windows/Release/Commonsafe.exe -Fixture ./fixtures/interop.kdbx

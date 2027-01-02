@@ -71,9 +71,13 @@ target_link_libraries(vault PUBLIC "$<${persistence_enabled}:advapi32;ole32;shel
 add_dependencies(vault core)
 target_link_libraries(vault PUBLIC "${core_dir}/commonsafe_core.dll.lib")
 
+add_library(vault-registration STATIC vault-registration.cpp vault-registration-dialog.cpp vault-file-creation.cpp vault-creation-dialog.cpp)
+target_compile_features(vault-registration PUBLIC cxx_std_17 PRIVATE cxx_std_20)
+target_compile_definitions(vault-registration PRIVATE UNICODE _UNICODE NOMINMAX)
+target_link_libraries(vault-registration PUBLIC vault ole32 shell32 uuid)
 add_executable(Commonsafe WIN32 client.cpp client.rc)
 target_compile_definitions(Commonsafe PRIVATE UNICODE _UNICODE)
-target_link_libraries(Commonsafe PRIVATE vault comdlg32 comctl32 wtsapi32 "$<${draft_enabled}:ole32>")
+target_link_libraries(Commonsafe PRIVATE vault vault-registration comdlg32 comctl32 wtsapi32 "$<${draft_enabled}:ole32>")
 add_executable(check-fixture check-fixture.cpp)
 target_link_libraries(check-fixture PRIVATE vault)
 
@@ -106,6 +110,13 @@ add_test(NAME duplicate-fixture COMMAND check-fixture
 add_executable(check-details check-details.cpp vault.cpp)
 target_compile_features(check-details PRIVATE cxx_std_17)
 add_test(NAME provisional-details COMMAND check-details
+    "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/interop.kdbx")
+
+add_executable(check-vault-registration check-vault-registration.cpp)
+target_link_libraries(check-vault-registration PRIVATE vault vault-registration)
+add_dependencies(check-vault-registration runtime)
+add_test(NAME ordinary-vault-registration COMMAND check-vault-registration
+    "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/compatibility-v1/4.1-aes-argon2id.kdbx"
     "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/interop.kdbx")
 
 add_executable(check-password check-password.cpp)

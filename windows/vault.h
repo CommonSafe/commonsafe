@@ -186,6 +186,8 @@ public:
     int32_t totp(const EntryId& id, uint64_t time, OneTimeCode& code) const;
     void lock();
     bool unlocked() const { return active; }
+    // Named ordinary registrations must not accept a write-capable core session.
+    bool readOnlyRegistration() const { return active && commonsafe_can_edit(session) == 0; }
 
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
     bool createDraft(const uint8_t* password, size_t length);

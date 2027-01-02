@@ -117,6 +117,17 @@
 #define IDC_WORKSPACE_PASSWORD_LABEL 1109
 #define IDC_WORKSPACE_FIELD_SEPARATOR 1110
 #define IDC_WORKSPACE_FOOTER_SEPARATOR 1111
+#define IDD_NAMES 103
+#define IDC_NAMES_LIST 1112
+#define IDC_NAMES_EDIT 1113
+#define IDC_NAMES_ADD 1114
+#define IDC_NAMES_REOPEN 1115
+#define IDC_NAMES_FORGET 1116
+#define IDC_NAMES_STATUS 1117
+#define IDD_CREATE_PASSWORD 104
+#define IDC_NAMES_CREATE 1118
+#define IDC_PASSWORD_CONFIRM 1119
+#define IDC_CREATE_STATUS 1120
 #else
 inline constexpr int IDD_MAIN = 101;
 inline constexpr int IDC_STATUS = 1001;
@@ -231,6 +242,17 @@ inline constexpr int IDC_WORKSPACE_URL_LABEL = 1108;
 inline constexpr int IDC_WORKSPACE_PASSWORD_LABEL = 1109;
 inline constexpr int IDC_WORKSPACE_FIELD_SEPARATOR = 1110;
 inline constexpr int IDC_WORKSPACE_FOOTER_SEPARATOR = 1111;
+inline constexpr int IDD_NAMES = 103;
+inline constexpr int IDC_NAMES_LIST = 1112;
+inline constexpr int IDC_NAMES_EDIT = 1113;
+inline constexpr int IDC_NAMES_ADD = 1114;
+inline constexpr int IDC_NAMES_REOPEN = 1115;
+inline constexpr int IDC_NAMES_FORGET = 1116;
+inline constexpr int IDC_NAMES_STATUS = 1117;
+inline constexpr int IDD_CREATE_PASSWORD = 104;
+inline constexpr int IDC_NAMES_CREATE = 1118;
+inline constexpr int IDC_PASSWORD_CONFIRM = 1119;
+inline constexpr int IDC_CREATE_STATUS = 1120;
 #endif
 
 #endif

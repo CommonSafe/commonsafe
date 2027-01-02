@@ -189,3 +189,38 @@ BEGIN
     DEFPUSHBUTTON "&Unlock", IDOK, 100, 49, 58, 17
     PUSHBUTTON "Cancel", IDCANCEL, 166, 49, 58, 17
 END
+
+
+IDD_NAMES DIALOGEX 0, 0, 306, 184
+STYLE DS_SETFONT | DS_CENTER | WS_CAPTION | WS_SYSMENU
+CAPTION "Open a vault"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Saved vault names", -1, 12, 8, 282, 12
+    LTEXT "Names are visible before unlock. Choose a file each time; a name does not verify file identity.", -1, 12, 23, 282, 23
+    LISTBOX IDC_NAMES_LIST, 12, 48, 282, 49, LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "Choose file...", IDC_NAMES_REOPEN, 12, 101, 90, 17, WS_DISABLED
+    PUSHBUTTON "Forget name", IDC_NAMES_FORGET, 106, 101, 90, 17, WS_DISABLED
+    LTEXT "Display name", -1, 12, 125, 66, 12
+    EDITTEXT IDC_NAMES_EDIT, 81, 122, 119, 16, ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON "Add existing...", IDC_NAMES_ADD, 204, 122, 90, 17, WS_DISABLED
+    LTEXT "", IDC_NAMES_STATUS, 12, 143, 282, 12
+    DEFPUSHBUTTON "Open file once...", IDOK, 12, 160, 90, 17
+    PUSHBUTTON "Create new...", IDC_NAMES_CREATE, 106, 160, 106, 17, WS_DISABLED
+    PUSHBUTTON "Cancel", IDCANCEL, 224, 160, 70, 17
+END
+
+IDD_CREATE_PASSWORD DIALOGEX 0, 0, 264, 132
+STYLE DS_SETFONT | DS_CENTER | WS_CAPTION | WS_SYSMENU
+CAPTION "Create new local vault"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Creates a new encrypted KDBX 4.1 file. Existing files are not replaced.", -1, 12, 7, 240, 23
+    LTEXT "Master password", -1, 12, 33, 240, 10
+    EDITTEXT IDC_PASSWORD, 12, 45, 240, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "Confirm master password", -1, 12, 63, 240, 10
+    EDITTEXT IDC_PASSWORD_CONFIRM, 12, 75, 240, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "", IDC_CREATE_STATUS, 12, 92, 240, 12
+    DEFPUSHBUTTON "Create", IDOK, 126, 108, 60, 17
+    PUSHBUTTON "Cancel", IDCANCEL, 192, 108, 60, 17
+END
