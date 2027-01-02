@@ -100,53 +100,77 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
     }
 
     func testNewOrdinaryVaultRejectsCancelledLockedAndWrongKeyAdd() throws {
-        continueAfterFailure = false
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("CS83-add-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let originalName = "CS83-empty-" + String(UUID().uuidString.prefix(8))
-        let copyName = "CS83-populated-" + String(UUID().uuidString.prefix(8))
-        let original = directory.appendingPathComponent(originalName + ".kdbx")
-        let copy = directory.appendingPathComponent(copyName + ".kdbx")
-        let app = XCUIApplication()
-        app.launch()
-        defer { app.terminate() }
-        try createVault(app, folder: directory, label: originalName)
-        XCTAssertTrue(app.staticTexts["New local vault created. Choose its file by name to unlock."]
-            .waitForExistence(timeout: 15))
-        let source = try Data(contentsOf: original)
-        app.buttons["Back to vault chooser"].click()
-        try openOrdinary(app, label: originalName, file: original)
-        XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
-        try beginAdd(app, folder: directory)
-        app.textFields["addEntryTitle"].click()
-        app.textFields["addEntryTitle"].typeText("Discarded")
-        app.buttons["Cancel"].click()
-        XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 5))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
-        try beginAdd(app, folder: directory)
-        app.textFields["addEntryTitle"].click()
-        app.textFields["addEntryTitle"].typeText("Locked")
-        app.buttons["Lock vault"].click()
-        XCTAssertFalse(app.textFields["addEntryTitle"].exists)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
-        try openOrdinary(app, label: originalName, file: original)
-        try beginAdd(app, folder: directory)
-        try fillAdd(app, name: copyName, key: UUID().uuidString)
-        let rejected = "Could not verify and save a separate copy. Check the password and supported vault format."
-        XCTAssertTrue(app.staticTexts[rejected].waitForExistence(timeout: 15))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
-        app.buttons["Back to read-only vault"].click()
-        XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
-        XCTAssertEqual(try Data(contentsOf: original), source)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count, 1)
-        app.buttons["Lock vault"].click()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + originalName)).firstMatch.click()
+        try withEmptyOrdinaryVault { app, fixture in
+            try beginAdd(app, folder: fixture.directory)
+            app.textFields["addEntryTitle"].click()
+            app.textFields["addEntryTitle"].typeText("Discarded")
+            app.buttons["Cancel"].click()
+            XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 5))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.copy.path))
+            try beginAdd(app, folder: fixture.directory)
+            app.textFields["addEntryTitle"].click()
+            app.textFields["addEntryTitle"].typeText("Locked")
+            app.buttons["Lock vault"].click()
+            XCTAssertFalse(app.textFields["addEntryTitle"].exists)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.copy.path))
+            try openOrdinary(app, label: fixture.originalName, file: fixture.original)
+            try beginAdd(app, folder: fixture.directory)
+            try fillAdd(app, name: fixture.copyName, key: UUID().uuidString)
+            let rejected = "Could not verify and save a separate copy. Check the password and supported vault format."
+            XCTAssertTrue(app.staticTexts[rejected].waitForExistence(timeout: 15))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.copy.path))
+            app.buttons["Back to read-only vault"].click()
+            XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
+            XCTAssertEqual(try Data(contentsOf: fixture.original), fixture.source)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path).count, 1)
+            app.buttons["Lock vault"].click()
+            let forget = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@",
+                                                          "Forget " + fixture.originalName)).firstMatch
+            forget.click()
+        }
     }
 
     func testNewOrdinaryVaultAcceptsFirstEntryAndRejectsCollision() throws {
+        try withEmptyOrdinaryVault { app, fixture in
+            try beginAdd(app, folder: fixture.directory)
+            try fillAdd(app, name: fixture.copyName, key: publicCorpusKey)
+            let notice = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
+            XCTAssertTrue(app.staticTexts[notice].waitForExistence(timeout: 15))
+            let encrypted = try Data(contentsOf: fixture.copy)
+            XCTAssertEqual(try Data(contentsOf: fixture.original), fixture.source)
+            app.buttons["Back to read-only vault"].click()
+            XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 5))
+            try beginAdd(app, folder: fixture.directory)
+            try fillAdd(app, name: fixture.copyName, key: publicCorpusKey)
+            let collision = "A file with that name exists. The original and existing file were not changed."
+            XCTAssertTrue(app.staticTexts[collision].waitForExistence(timeout: 15))
+            XCTAssertEqual(try Data(contentsOf: fixture.copy), encrypted)
+            app.buttons["Lock vault"].click()
+            try openOrdinary(app, label: fixture.copyName, file: fixture.copy)
+            try selectOnlyOrdinaryEntry(app, title: "First fictional entry")
+            app.buttons["Lock vault"].click()
+            try openOrdinary(app, label: fixture.originalName, file: fixture.original)
+            XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
+            app.buttons["Lock vault"].click()
+            for label in [fixture.originalName, fixture.copyName] {
+                app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + label)).firstMatch.click()
+            }
+            XCTAssertEqual(try Data(contentsOf: fixture.original), fixture.source)
+            XCTAssertEqual(try Data(contentsOf: fixture.copy), encrypted)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path).count, 2)
+        }
+    }
+
+    private struct EmptyAddFixture {
+        let directory: URL
+        let originalName: String
+        let copyName: String
+        let original: URL
+        let copy: URL
+        let source: Data
+    }
+
+    private func withEmptyOrdinaryVault(_ exercise: (XCUIApplication, EmptyAddFixture) throws -> Void) throws {
         continueAfterFailure = false
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("CS83-add-" + UUID().uuidString, isDirectory: true)
@@ -167,32 +191,9 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         app.buttons["Back to vault chooser"].click()
         try openOrdinary(app, label: originalName, file: original)
         XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
-        try beginAdd(app, folder: directory)
-        try fillAdd(app, name: copyName, key: publicCorpusKey)
-        let notice = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
-        XCTAssertTrue(app.staticTexts[notice].waitForExistence(timeout: 15))
-        let encrypted = try Data(contentsOf: copy)
-        XCTAssertEqual(try Data(contentsOf: original), source)
-        app.buttons["Back to read-only vault"].click()
-        XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 5))
-        try beginAdd(app, folder: directory)
-        try fillAdd(app, name: copyName, key: publicCorpusKey)
-        let collision = "A file with that name exists. The original and existing file were not changed."
-        XCTAssertTrue(app.staticTexts[collision].waitForExistence(timeout: 15))
-        XCTAssertEqual(try Data(contentsOf: copy), encrypted)
-        app.buttons["Lock vault"].click()
-        try openOrdinary(app, label: copyName, file: copy)
-        try selectOnlyOrdinaryEntry(app, title: "First fictional entry")
-        app.buttons["Lock vault"].click()
-        try openOrdinary(app, label: originalName, file: original)
-        XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
-        app.buttons["Lock vault"].click()
-        for label in [originalName, copyName] {
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + label)).firstMatch.click()
-        }
-        XCTAssertEqual(try Data(contentsOf: original), source)
-        XCTAssertEqual(try Data(contentsOf: copy), encrypted)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count, 2)
+        let fixture = EmptyAddFixture(directory: directory, originalName: originalName, copyName: copyName,
+                                      original: original, copy: copy, source: source)
+        try exercise(app, fixture)
     }
 
     func testExistingOrdinaryVaultAddsEntryWithoutLosingExistingEntries() throws {

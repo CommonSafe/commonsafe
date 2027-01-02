@@ -134,34 +134,60 @@ enum OrdinaryMobilePicker {
         return files.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? files.firstMatch
     }
 
+    private static func searchForFile(_ app: XCUIApplication, filename: String, commitSearch: Bool = false) throws {
+        // Files can virtualize a crowded grid or retain an old provider listing.
+        // Search for the unique fictional filename through the actual native picker.
+        let search = app.searchFields["Search"].firstMatch
+        if !search.exists {
+            // Compact iPad Files presents the search icon as a button first.
+            let revealSearch = app.buttons["Search"].firstMatch
+            if revealSearch.waitForExistence(timeout: 5), revealSearch.isHittable { revealSearch.tap() }
+        }
+        guard search.waitForExistence(timeout: 5), search.isHittable else {
+            XCTFail("Native Files search could not be opened.")
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        search.tap()
+        let stem = (filename as NSString).deletingPathExtension
+        search.typeText(stem)
+        // The compact iPad picker offers the typed filename as a search token.
+        // Select that exact token when offered; then wait for the real file row.
+        let suggestion = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@ AND label CONTAINS %@", "Name Contains", stem
+        )).firstMatch
+        if suggestion.waitForExistence(timeout: 3), suggestion.isHittable {
+            suggestion.tap()
+        } else if commitSearch {
+            // Without a suggested token, submit the native search before selecting its result.
+            search.typeText("\n")
+        }
+    }
+
     static func selectFileFromFolder(_ app: XCUIApplication, filename: String, destination: String) throws {
         let files = fileRows(app, filename: filename)
         if availableFile(files, timeout: 3) == nil { try navigateFolder(app, destination: destination) }
         if availableFile(files, timeout: 5) == nil {
-            // Files can virtualize a crowded grid or retain an old provider listing.
-            // Search for the unique fictional filename through the actual native picker.
-            let search = app.searchFields["Search"].firstMatch
-            if !search.exists {
-                // Compact iPad Files presents the search icon as a button first.
-                let revealSearch = app.buttons["Search"].firstMatch
-                if revealSearch.waitForExistence(timeout: 5), revealSearch.isHittable { revealSearch.tap() }
-            }
-            guard search.waitForExistence(timeout: 5), search.isHittable else {
-                XCTFail("Native Files search could not be opened.")
-                throw CocoaError(.fileReadNoSuchFile)
-            }
-            search.tap()
-            let stem = (filename as NSString).deletingPathExtension
-            search.typeText(stem)
-            // The compact iPad picker offers the typed filename as a search token.
-            // Select that exact token when offered; then wait for the real file row.
-            let suggestion = app.buttons.matching(NSPredicate(
-                format: "label BEGINSWITH %@ AND label CONTAINS %@", "Name Contains", stem
-            )).firstMatch
-            if suggestion.waitForExistence(timeout: 3), suggestion.isHittable { suggestion.tap() }
+            try searchForFile(app, filename: filename)
         }
         guard let file = availableFile(files, timeout: 10) else {
             XCTFail("Expected fictional ciphertext row was not visible in the requested folder.")
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        file.tap()
+        try finishFileSelection(app, filename: filename)
+    }
+
+    static func chooseFileBySearch(_ app: XCUIApplication, choose: XCUIElement, filename: String) throws {
+        guard choose.waitForExistence(timeout: 5), choose.isHittable else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        choose.tap()
+        // Initial Files-grid taps occasionally fail to deliver a selection on fresh hosted
+        // simulators. Use the ordinary native search route and the exact file cell instead.
+        browseLocal(app)
+        try searchForFile(app, filename: filename, commitSearch: true)
+        guard let file = availableFile(fileRows(app, filename: filename), timeout: 15) else {
+            XCTFail("Expected fictional native search result not available")
             throw CocoaError(.fileReadNoSuchFile)
         }
         file.tap()

@@ -1,4 +1,5 @@
 #if os(iOS)
+import UIKit
 import XCTest
 
 final class OrdinaryCopyEditMobileSmoke: XCTestCase {
@@ -11,7 +12,13 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         defer { app.terminate() }
-        try OrdinaryMobilePicker.chooseFile(app, choose: app.buttons["Choose vault…"], filename: filename)
+        let choose = app.buttons["Choose vault…"]
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            try OrdinaryMobilePicker.chooseFileBySearch(app, choose: choose, filename: filename)
+        } else {
+            // iPad exposes the stable native grid directly in its larger picker.
+            try OrdinaryMobilePicker.chooseFile(app, choose: choose, filename: filename)
+        }
         try unlockEntry(app, title: "Café & 雪")
         try beginEditCopy(app)
         let draft = app.textFields["copyEditValue"]
