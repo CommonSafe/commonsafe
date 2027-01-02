@@ -20,6 +20,17 @@ private struct Probe: View {
     }
 }
 
+private struct SearchProbe: View {
+    @FocusState private var searching: Bool
+    let query: String
+
+    var body: some View {
+        MobileSearchPill(filename: "Garden.kdbx", query: .constant(query),
+                         searching: $searching, groups: { preconditionFailure("Layout probe opened groups") },
+                         vault: { preconditionFailure("Layout probe opened vault manager") })
+    }
+}
+
 @main
 @MainActor
 struct MobileContrastHeadless {
@@ -52,6 +63,27 @@ struct MobileContrastHeadless {
             }
         }
         print("PASS 18 contrast pairs with stable dimensions")
+        checkCompactControls()
+    }
+
+    private static func checkCompactControls() {
+        for width: CGFloat in [296, 366, 744] {
+            for size: DynamicTypeSize in [.large, .xxxLarge, .accessibility5] {
+                func height(_ view: some View) -> CGFloat {
+                    let host = UIHostingController(rootView: view.dynamicTypeSize(size).frame(width: width))
+                    let fit = host.sizeThatFits(in: CGSize(width: width, height: 4000))
+                    precondition(abs(fit.width - width) < 1)
+                    return fit.height
+                }
+                let empty = height(SearchProbe(query: ""))
+                let filled = height(SearchProbe(query: "Community garden reservations"))
+                precondition(empty >= 56 && filled == empty)
+                let title = "Community garden reservations for the east greenhouse"
+                let row = height(MobileEntryRow(title: title))
+                precondition(row >= 66 && row == height(MobileEntryRow(title: title, selected: true)))
+            }
+        }
+        print("PASS 9 iOS pill and selected-row size pairs at three Dynamic Type sizes")
     }
 
     // colorSchemeContrast is read-only. Seed SwiftUI from local UIKit traits on an invisible window.

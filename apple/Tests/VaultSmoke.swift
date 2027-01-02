@@ -53,6 +53,9 @@ final class VaultSmoke: XCTestCase {
         activate(app.buttons["Unlock vault"])
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertTrue(group.exists)
+        #if os(iOS)
+        verifySampleManager(app, search: search, password: password)
+        #endif
     }
 
     func testDuplicateDetailsRevealConcealAndLock() {
@@ -239,6 +242,22 @@ final class VaultSmoke: XCTestCase {
 }
 
 private extension VaultSmoke {
+    #if os(iOS)
+    func verifySampleManager(_ app: XCUIApplication, search: XCUIElement, password: XCUIElement) {
+        XCTAssertFalse(app.buttons["Add entry to a copy"].exists)
+        let vault = app.buttons["Active vault"]
+        XCTAssertEqual(vault.value as? String, "interop.kdbx")
+        activate(vault)
+        let manage = app.buttons["Lock and manage vaults"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 5))
+        XCTAssertFalse(search.exists)
+        activate(manage)
+        XCTAssertTrue(password.waitForExistence(timeout: 5))
+        XCTAssertFalse(vault.exists)
+        XCTAssertFalse(app.staticTexts["Vault unlocked"].exists)
+    }
+    #endif
+
     func checkSearchResults(_ app: XCUIApplication, search: XCUIElement, title: XCUIElement, group: XCUIElement) {
         XCTAssertTrue(search.exists)
         activate(search)

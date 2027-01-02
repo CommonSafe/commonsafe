@@ -11,15 +11,21 @@ rustup run 1.100.0 cargo fetch --locked
 
 For a universal Mac release, also install `x86_64-apple-darwin`. For an Intel simulator build, install `x86_64-apple-ios`. Xcode keeps the Cargo build products in DerivedData.
 
+## Compact mobile workspace
+
+The Groups drawer lists paths from the current title results. Clearing search restores all entries. Only the active pane is mounted. Back restores the list using the visible group or entry and marks the last read entry until the group or query changes. The active vault button shows the source name. **Lock and manage vaults** locks through the existing lock-all action before returning to the chooser. New entry and Edit a copy require the existing separate-copy capability. Saving always targets a new encrypted file.
+
+Batch selection and batch actions remain a separate requirement. The ordinary vault has no qualified batch operation. The compact workspace also leaves the landscape iPad split view to #33.
+
 ## Standalone layout tests
 
-From the repository root on macOS with Xcode selected, run `sh apple/scripts/check-layout.sh` to run seven local SwiftUI suites with fictional content. This check needs no Rust build, simulator or app launch.
+From the repository root on macOS with Xcode selected, run `sh apple/scripts/check-layout.sh` to run nine local suites with fictional content. This check needs no Rust build, simulator or app launch.
 
 The seventh suite measures the desktop list count and empty message against the list background at 240 and 432 points in light and dark appearances, with default and 20-point inherited text. It checks a minimum 4.5:1 ratio in offscreen renders. On the tested Mac, assigning high-contrast Aqua appearances to a detached hosting view still yielded standard SwiftUI contrast. The suite does not verify Increase Contrast or change system settings.
 
-Run `python3 apple/scripts/layout-coverage.py` for local LLVM execution counts across its fixed set of six presentation files. It runs the original six suites only, excluding the seventh contrast test. The helper excludes test harnesses and removes temporary profiles on exit. These counts describe only the fictional layout runs and do not measure app or iOS coverage.
+Run `python3 apple/scripts/layout-coverage.py` for local LLVM execution counts across its fixed set of six presentation files. It runs the original six suites only, excluding desktop contrast, source presentation and registration. The helper excludes test harnesses and removes temporary profiles on exit. These counts describe only the fictional layout runs and do not measure app or iOS coverage.
 
-For iOS, choose an already-booted simulator from `xcrun simctl list devices available` and run `sh apple/scripts/check-ios-layout.sh "$IPHONE_SIMULATOR_ID"` with its UDID. The script uses Python 3 to check the destination and runs only the fictional empty-list, group-heading and increased-contrast layout tests. It leaves simulator power state unchanged. Neither local runner launches the app or changes required CI checks.
+For iOS, choose an already-booted simulator from `xcrun simctl list devices available` and run `sh apple/scripts/check-ios-layout.sh "$IPHONE_SIMULATOR_ID"` with its UDID. The script uses Python 3 to check the destination and runs only the fictional empty-list, group-heading, increased-contrast and compact control layout checks. It leaves simulator power state unchanged. Neither local runner launches the app or changes required CI checks.
 
 ## Build and verify
 

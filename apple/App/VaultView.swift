@@ -108,11 +108,8 @@ struct VaultView: View {
                                  selectedID: selection?.entry.id, clearSelection: clearDetails)
                     .onChange(of: query) { _, _ in recordActivity() }
                 #else
-                Text("Commonsafe").font(.largeTitle)
-                Text(file.source?.displayName ?? "").font(.headline)
-                Text("Vault unlocked")
-                Button("Lock vault") { lockAllVaults() }
-                if let selection { entryDetails(selection) } else { browser(group: nil) }
+                MobileWorkspace(filename: file.source?.displayName ?? "", query: $query, lockVault: lockAllVaults,
+                                browser: browser, details: selection.map(entryDetails))
                 #endif
             }
             if pendingWork != nil { Button("Cancel") { cancelChoice() } }
@@ -124,7 +121,7 @@ struct VaultView: View {
         .frame(minWidth: session == nil ? 360 : 520, minHeight: session == nil ? 280 : 440)
         .frame(maxWidth: session == nil ? 480 : .infinity)
         #else
-        .padding(24)
+        .padding(session == nil || addingEntry ? 24 : 0)
         .modifier(MobileWorkspaceWidth(expanded: session != nil))
         #endif
         .privacySensitive()
@@ -182,7 +179,7 @@ struct VaultView: View {
     }
 }
 extension VaultView {
-    private func browser(group: String?) -> some View {
+    private func browser(group: String?) -> VaultBrowser {
         VaultBrowser(query: $query, group: group, selectedID: selection?.entry.id,
                      matchesRequest: browseResult?.request == browseRequest, groups: browseResult?.groups,
                      select: select, activity: { _ = recordActivity() },
