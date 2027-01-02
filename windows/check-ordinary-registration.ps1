@@ -262,12 +262,30 @@ function Invoke-CreateFolder($Directory, $Cancel = $false) {
         Wait-Status -Text 'Selection cancelled. No saved names changed.'
         return
     }
+    # IFileDialog's FOS_PICKFOLDERS control identity is different from GetOpenFileName.
+    $observed = @($folder.FindAll([TreeScope]::Descendants,[PropertyCondition]::new(
+        [AutomationElement]::ClassNameProperty,'Edit')) | Where-Object { $_.Current.ProcessId -eq $app.Id })
+    foreach ($item in $observed) {
+        Write-Output ("Folder picker edit ID={0}, control={1}, visible={2}, folder-label={3}" -f
+            $item.Current.AutomationId,[OrdinaryNamesTest]::GetDlgCtrlID($item.Current.NativeWindowHandle),
+            [OrdinaryNamesTest]::IsWindowVisible($item.Current.NativeWindowHandle),
+            ($item.Current.Name -in 'Folder:','Folder','File name:','File name'))
+    }
     $edit = Wait-Condition -Description 'native directory edit' -Check {
-        $control = Find-ControlId -Parent $folder -Id 'FileNameControlHost'
-        if (!$control) { $control = Find-ControlId -Parent $folder -Id 1148 }
-        if ($control -and $control.Current.ClassName -eq 'Edit') { $control }
-        elseif ($control) {
-            Find-OwnedElement -Parent $control -Property ([AutomationElement]::ClassNameProperty) -Value 'Edit'
+        foreach ($identity in 'FileNameControlHost','1148','1152') {
+            $control = Find-ControlId -Parent $folder -Id $identity
+            if ($control -and $control.Current.ClassName -eq 'Edit') { return $control }
+            if ($control) {
+                $child = Find-OwnedElement -Parent $control -Property ([AutomationElement]::ClassNameProperty) -Value 'Edit'
+                if ($child) { return $child }
+            }
+        }
+        $edits = $folder.FindAll([TreeScope]::Descendants,[PropertyCondition]::new(
+            [AutomationElement]::ClassNameProperty,'Edit'))
+        foreach ($candidate in $edits) {
+            if ($candidate.Current.ProcessId -ne $app.Id) { continue }
+            $name = $candidate.Current.Name
+            if ($name -in 'Folder:','Folder','File name:','File name') { return $candidate }
         }
     }
     Invoke-Edit -Element $edit -Value $Directory
