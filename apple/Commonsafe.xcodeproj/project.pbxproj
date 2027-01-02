@@ -17,6 +17,7 @@
 		0B233C976214E04E0CE99993 /* CheckupPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E81A4097875E76DE472C8C /* CheckupPresentation.swift */; };
 		0BCDEF8DA9D717DC2C06D29A /* VaultRegistrationChooser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FB9F7B09AE1E12A53986AAD /* VaultRegistrationChooser.swift */; };
 		0C8A92E2D63B336538A9E483 /* DesktopWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ABAADF8F07B95FF83FBDAE9 /* DesktopWorkspace.swift */; };
+		12E3262CE746E9117F129811 /* OrdinaryVisualReviewMobileSmoke.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7694EF49620F6B50D9C18D26 /* OrdinaryVisualReviewMobileSmoke.swift */; };
 		13E847DF41075799B923C903 /* MobileWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA69B2B4EAE6F8E949E61311 /* MobileWorkspace.swift */; };
 		15FCB95B075B581C295001BE /* DesktopWorkspaceLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C9E4BEF002A6ABF44D7B04 /* DesktopWorkspaceLayout.swift */; };
 		1AF8769471A23DBA9E0C39BB /* ImportPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62FD2BC5FF085D9C50EA8C32 /* ImportPresentation.swift */; };
@@ -39,6 +40,7 @@
 		3E1D7A5B8CF74ABFED44D06F /* CreatedVaultModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A58655A74645526B96E330F /* CreatedVaultModel.swift */; };
 		3F19F81223C1EE93F08E87A1 /* VaultRegistrationCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 071C5375832857A0D276B9CD /* VaultRegistrationCatalog.swift */; };
 		3F1C2C33CBAF3D85991D3D97 /* CreatedVaultMergePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B763DF60A9EB79404ADB958 /* CreatedVaultMergePanel.swift */; };
+		3F976464EEF3C1FC941ABFA4 /* OrdinaryVisualReviewMobileSmoke.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7694EF49620F6B50D9C18D26 /* OrdinaryVisualReviewMobileSmoke.swift */; };
 		42DFA448993F944F18DFDC8B /* VaultSmoke.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69631FE76306227303F07E6E /* VaultSmoke.swift */; };
 		439BE899EC6521907C81BC88 /* OrdinaryMacPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = E619DB31B8915FCCA4420EC6 /* OrdinaryMacPicker.swift */; };
 		443E1CD2D33650D8C76231F7 /* VaultCopyEditFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 977923CA88A019FCDF548A85 /* VaultCopyEditFlow.swift */; };
@@ -172,6 +174,7 @@
 		73C517B16BA34BA6A890D9C1 /* CreatedVaultLocalReviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatedVaultLocalReviews.swift; sourceTree = "<group>"; };
 		752588E40D47C78D31150472 /* 4.1-aes-argon2id.kdbx */ = {isa = PBXFileReference; path = "4.1-aes-argon2id.kdbx"; sourceTree = "<group>"; };
 		7608D9E9D64E0245056F2FAE /* OrdinaryRegistrationSmoke.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrdinaryRegistrationSmoke.swift; sourceTree = "<group>"; };
+		7694EF49620F6B50D9C18D26 /* OrdinaryVisualReviewMobileSmoke.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrdinaryVisualReviewMobileSmoke.swift; sourceTree = "<group>"; };
 		8ABAADF8F07B95FF83FBDAE9 /* DesktopWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWorkspace.swift; sourceTree = "<group>"; };
 		919CBD2C19CE1ACA60ABD569 /* MobileSearchFieldChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSearchFieldChrome.swift; sourceTree = "<group>"; };
 		973D86C2E7262CBDE61CD2F7 /* MobileWorkspaceWidth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileWorkspaceWidth.swift; sourceTree = "<group>"; };
@@ -281,6 +284,7 @@
 				9B777961EA364FE94D549199 /* OrdinaryMobilePicker.swift */,
 				CC9085EE7A848A675AE9B911 /* OrdinaryRegistrationMobileSmoke.swift */,
 				7608D9E9D64E0245056F2FAE /* OrdinaryRegistrationSmoke.swift */,
+				7694EF49620F6B50D9C18D26 /* OrdinaryVisualReviewMobileSmoke.swift */,
 				69631FE76306227303F07E6E /* VaultSmoke.swift */,
 			);
 			path = Tests;
@@ -548,6 +552,7 @@
 				8B63418A14034A9B563DAF53 /* OrdinaryMobilePicker.swift in Sources */,
 				A4D7A787CA638FA2CF028CBD /* OrdinaryRegistrationMobileSmoke.swift in Sources */,
 				08E024409C56D3A0D7C7ABC5 /* OrdinaryRegistrationSmoke.swift in Sources */,
+				12E3262CE746E9117F129811 /* OrdinaryVisualReviewMobileSmoke.swift in Sources */,
 				71B941FA64C833956DF56BA4 /* VaultSmoke.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -640,6 +645,7 @@
 				4FC7D643F7096EAAC3231110 /* OrdinaryMobilePicker.swift in Sources */,
 				B2B4BC4461E29C842E21FBE7 /* OrdinaryRegistrationMobileSmoke.swift in Sources */,
 				971907BAE8ABF4D23497938D /* OrdinaryRegistrationSmoke.swift in Sources */,
+				3F976464EEF3C1FC941ABFA4 /* OrdinaryVisualReviewMobileSmoke.swift in Sources */,
 				42DFA448993F944F18DFDC8B /* VaultSmoke.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
