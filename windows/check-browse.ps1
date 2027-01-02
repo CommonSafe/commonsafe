@@ -46,8 +46,8 @@ function Wait-State($check, $message) {
 function Set-Edit {
     [CmdletBinding(SupportsShouldProcess)]
     param($control, $text)
-    if (!$PSCmdlet.ShouldProcess('owned test edit control', 'Set test text')) { throw 'Test edit was not performed' }
-    if (!$control.Current.NativeWindowHandle) { throw 'Missing native edit handle' }
+    if (-not $PSCmdlet.ShouldProcess('owned test edit control', 'Set test text')) { throw 'Test edit was not performed' }
+    if (-not $control.Current.NativeWindowHandle) { throw 'Missing native edit handle' }
     [void][BrowseFocus]::SendMessage($control.Current.NativeWindowHandle, 12, 0, $text)
 }
 function Invoke-DialogCommand($dialog,$id) {
@@ -63,104 +63,120 @@ function Invoke-Button($button) {
     & $probe $button.Current.NativeWindowHandle invoke
     if ($LASTEXITCODE) { throw 'Native UI Automation Invoke failed' }
 }
-function Test-DuplicateEntry($main, $search, $tree) {
-    $username = ById $main 1007
-    $url = ById $main 1008
-    $password = ById $main 1009
-    $reveal = ById $main 1010
-    if (!$username -or !$url -or !$password -or !$reveal) { throw 'Entry detail controls missing' }
-    foreach ($label in @(@($username, 'Username'), @($url, 'URL'), @($password, 'Password'))) {
-        if ((Get-NativeName $label[0]) -ne $label[1]) { throw "Missing accessible label: $($label[1])" }
-    }
-    function Test-ClearDetail {
-        !(Get-ControlText $username) -and !(Get-ControlText $url) -and !(Get-ControlText $password) -and
-            !$username.Current.IsEnabled -and !$url.Current.IsEnabled -and
-            !$password.Current.IsEnabled -and !$reveal.Current.IsEnabled
-    }
-    function Test-Concealed {
-        !(Get-ControlText $password) -and !$password.Current.IsEnabled -and $reveal.Current.IsEnabled -and
-            (Get-NativeName $reveal) -eq 'Reveal password' -and
-            [BrowseFocus]::Query($password.Current.NativeWindowHandle, 0xC6, 0, 0) -eq [IntPtr]::Zero
-    }
-    function Test-TabOrder($controls) {
-        for ($i = 1; $i -lt $controls.Length; ++$i) {
-            $next = [BrowseFocus]::GetNextDlgTabItem($main.Current.NativeWindowHandle,
-                $controls[$i - 1].Current.NativeWindowHandle, $false)
-            if ($next.ToInt64() -ne $controls[$i].Current.NativeWindowHandle) {
-                throw 'Unexpected details tab order'
-            }
+function Test-ClearDetail($details) {
+    -not (Get-ControlText $details.username) -and -not (Get-ControlText $details.url) -and
+        -not (Get-ControlText $details.password) -and -not $details.username.Current.IsEnabled -and
+        -not $details.url.Current.IsEnabled -and -not $details.password.Current.IsEnabled -and
+        -not $details.reveal.Current.IsEnabled
+}
+function Test-Concealed($details) {
+    -not (Get-ControlText $details.password) -and -not $details.password.Current.IsEnabled -and
+        $details.reveal.Current.IsEnabled -and (Get-NativeName $details.reveal) -eq 'Reveal password' -and
+        [BrowseFocus]::Query($details.password.Current.NativeWindowHandle, 0xC6, 0, 0) -eq [IntPtr]::Zero
+}
+function Test-TabOrder($main, $controls) {
+    for ($i = 1; $i -lt $controls.Length; ++$i) {
+        $next = [BrowseFocus]::GetNextDlgTabItem($main.Current.NativeWindowHandle,
+            $controls[$i - 1].Current.NativeWindowHandle, $false)
+        if ($next.ToInt64() -ne $controls[$i].Current.NativeWindowHandle) {
+            throw 'Unexpected details tab order'
         }
     }
-    function Show-Password($expected) {
-        Invoke-Button $reveal
-        [void](Wait-State {
-            $password.Current.IsEnabled -and (Get-ControlText $password) -ceq $expected -and
-                (Get-NativeName $reveal) -eq 'Hide revealed password'
-        } 'Reveal did not show the selected duplicate password')
-        if (!([BrowseFocus]::GetWindowLong($password.Current.NativeWindowHandle, -16) -band 0x800)) {
-            throw 'Revealed password is editable'
-        }
+}
+function Show-Password($details, $expected) {
+    Invoke-Button $details.reveal
+    [void](Wait-State {
+        $details.password.Current.IsEnabled -and (Get-ControlText $details.password) -ceq $expected -and
+            (Get-NativeName $details.reveal) -eq 'Hide revealed password'
+    } 'Reveal did not show the selected duplicate password')
+    if (-not ([BrowseFocus]::GetWindowLong($details.password.Current.NativeWindowHandle, -16) -band 0x800)) {
+        throw 'Revealed password is editable'
     }
-    $treeHandle = $tree.Current.NativeWindowHandle
-    function Get-TreeItem($relation, $item) { [BrowseFocus]::Query($treeHandle, 0x110A, $relation, $item) }
-    function Select-TreeItem($item) {
-        [void][BrowseFocus]::Query($treeHandle, 0x110B, 9, $item)
-        if ((Get-TreeItem 9 0) -ne $item) { throw 'Tree selection failed' }
-    }
-    Set-Edit $search 'sHaReD lOgIn'
-    [void](Wait-State { (Measure-Row) -eq 3 } 'Expected a group with two duplicate results')
-    $group = Get-TreeItem 0 0
-    $first = Get-TreeItem 4 $group
-    $second = Get-TreeItem 1 $first
-    if (!$first.ToInt64() -or !$second.ToInt64() -or (Get-TreeItem 1 $second).ToInt64()) {
-        throw 'Expected identical titles under the same group'
-    }
-    Select-TreeItem $group
-    if (!(Test-ClearDetail)) { throw 'Group selection exposed details' }
-
+}
+function Get-TreeItem($treeHandle, $relation, $item) {
+    [BrowseFocus]::Query($treeHandle, 0x110A, $relation, $item)
+}
+function Select-TreeItem($treeHandle, $item) {
+    [void][BrowseFocus]::Query($treeHandle, 0x110B, 9, $item)
+    if ((Get-TreeItem -treeHandle $treeHandle -relation 9 -item 0) -ne $item) { throw 'Tree selection failed' }
+}
+function Test-RevealTabOrder($main, $search, $tree, $details, $entryFixture) {
+    $detailsOrder = @($search, $tree)
+    $copyEdit = ById $main 1121
+    if ($copyEdit -and $copyEdit.Current.IsEnabled) { $detailsOrder += $copyEdit }
+    $detailsOrder += @($details.username, $details.url, $details.reveal, $details.password,
+        (ById $main 1011), (ById $main 1002))
+    Test-TabOrder $main $detailsOrder
+    Invoke-Button $details.reveal
+    [void](Wait-State { Test-Concealed $details } 'Conceal did not clear and disable the password field')
+    Test-TabOrder $main @($details.reveal, (ById $main 1011), (ById $main 1002))
+    Show-Password $details $entryFixture[1]
+}
+function Test-DuplicateRowSelection($main, $search, $tree, $treeHandle, $details, $first, $second) {
     $expected = @{
         'first-user' = @('https://first.example', 'synthetic-first')
         'second-user' = @('https://second.example', 'synthetic-second')
     }
     foreach ($row in @($first, $second)) {
-        Select-TreeItem $row
-        $user = Get-ControlText $username
-        if (!$expected.ContainsKey($user)) { throw 'Duplicate row resolved to an unexpected or repeated username' }
+        Select-TreeItem $treeHandle $row
+        $user = Get-ControlText $details.username
+        if (-not $expected.ContainsKey($user)) { throw 'Duplicate row resolved to an unexpected or repeated username' }
         $fields = $expected[$user]
         $expected.Remove($user)
-        if ((Get-ControlText $url) -cne $fields[0]) { throw 'URL did not match the selected duplicate' }
-        if (!(Test-Concealed)) { throw 'Changing selection left a password visible' }
-        Show-Password $fields[1]
+        if ((Get-ControlText $details.url) -cne $fields[0]) { throw 'URL did not match the selected duplicate' }
+        if (-not (Test-Concealed $details)) { throw 'Changing selection left a password visible' }
+        Show-Password $details $fields[1]
         if ($row -eq $first) {
-            $detailsOrder = @($search, $tree)
-            $copyEdit = ById $main 1121
-            if ($copyEdit -and $copyEdit.Current.IsEnabled) { $detailsOrder += $copyEdit }
-            $detailsOrder += @($username, $url, $reveal, $password, (ById $main 1011), (ById $main 1002))
-            Test-TabOrder $detailsOrder
-            Invoke-Button $reveal
-            [void](Wait-State { Test-Concealed } 'Conceal did not clear and disable the password field')
-            Test-TabOrder @($reveal, (ById $main 1011), (ById $main 1002))
-            Show-Password $fields[1]
+            Test-RevealTabOrder -main $main -search $search -tree $tree -details $details -entryFixture $fields
         }
     }
-
-    Select-TreeItem $group
-    if (!(Test-ClearDetail)) { throw 'Moving from a revealed entry to the group exposed details' }
-    Select-TreeItem $second
-    $lastPassword = if ((Get-ControlText $username) -ceq 'first-user') { 'synthetic-first' } else { 'synthetic-second' }
-    Show-Password $lastPassword
+}
+function Test-FilteredAndLockedDetail($main, $search, $treeHandle, $details, $group, $second) {
+    Select-TreeItem $treeHandle $group
+    if (-not (Test-ClearDetail $details)) { throw 'Moving from a revealed entry to the group exposed details' }
+    Select-TreeItem $treeHandle $second
+    $lastPassword = if ((Get-ControlText $details.username) -ceq 'first-user') { 'synthetic-first' } else { 'synthetic-second' }
+    Show-Password $details $lastPassword
     Set-Edit $search 'absent'
-    [void](Wait-State { (ByName $main 'No matching titles') -and (Test-ClearDetail) } 'Filtering left entry details visible')
+    [void](Wait-State { (ByName $main 'No matching titles') -and (Test-ClearDetail $details) } 'Filtering left entry details visible')
     Set-Edit $search ''
     [void](Wait-State { (Measure-Row) -eq 3 } 'Clearing search did not restore duplicate rows')
-    Select-TreeItem (Get-TreeItem 4 (Get-TreeItem 0 0))
-    $expectedPassword = if ((Get-ControlText $username) -ceq 'first-user') { 'synthetic-first' } else { 'synthetic-second' }
-    Show-Password $expectedPassword
+    Select-TreeItem $treeHandle (Get-TreeItem -treeHandle $treeHandle -relation 4 -item (Get-TreeItem -treeHandle $treeHandle -relation 0 -item 0))
+    $expectedPassword = if ((Get-ControlText $details.username) -ceq 'first-user') { 'synthetic-first' } else { 'synthetic-second' }
+    Show-Password $details $expectedPassword
     Invoke-Button (ById $main 1002)
-    [void](Wait-State { (ByName $main 'Vault locked') -and (Test-ClearDetail) } 'Lock left entry details visible')
+    [void](Wait-State { (ByName $main 'Vault locked') -and (Test-ClearDetail $details) } 'Lock left entry details visible')
     if ((Measure-Row) -ne 0 -or $search.Current.IsEnabled) { throw 'Lock left the result tree or search active' }
+}
+function Test-DuplicateEntry($main, $search, $tree) {
+    $details = @{
+        username = (ById $main 1007)
+        url = (ById $main 1008)
+        password = (ById $main 1009)
+        reveal = (ById $main 1010)
+    }
+    if (-not $details.username -or -not $details.url -or -not $details.password -or -not $details.reveal) {
+        throw 'Entry detail controls missing'
+    }
+    foreach ($label in @(@($details.username, 'Username'), @($details.url, 'URL'), @($details.password, 'Password'))) {
+        if ((Get-NativeName $label[0]) -ne $label[1]) { throw "Missing accessible label: $($label[1])" }
+    }
+    $treeHandle = $tree.Current.NativeWindowHandle
+    Set-Edit $search 'sHaReD lOgIn'
+    [void](Wait-State { (Measure-Row) -eq 3 } 'Expected a group with two duplicate results')
+    $group = Get-TreeItem -treeHandle $treeHandle -relation 0 -item 0
+    $first = Get-TreeItem -treeHandle $treeHandle -relation 4 -item $group
+    $second = Get-TreeItem -treeHandle $treeHandle -relation 1 -item $first
+    if (-not $first.ToInt64() -or -not $second.ToInt64() -or (Get-TreeItem -treeHandle $treeHandle -relation 1 -item $second).ToInt64()) {
+        throw 'Expected identical titles under the same group'
+    }
+    Select-TreeItem $treeHandle $group
+    if (-not (Test-ClearDetail $details)) { throw 'Group selection exposed details' }
+    Test-DuplicateRowSelection -main $main -search $search -tree $tree -treeHandle $treeHandle -details $details -first $first -second $second
+    Test-FilteredAndLockedDetail -main $main -search $search -treeHandle $treeHandle -details $details -group $group -second $second
     'PASS: identical native rows resolve distinct username, URL and password; reveal, conceal, selection change, filtering and lock while visible'
 }
+
 try {
     $main = Wait-State { $app.Refresh(); if ($app.MainWindowHandle.ToInt64()) {
         [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
@@ -215,6 +231,6 @@ try {
     if ((Get-FileHash $file).Hash -ne $hash) { throw 'Fixture changed' }
     'PASS: cancel, wrong password, masked password field, unlock, search, clear, search-to-tree tab order, relock, unchanged fixture'
 } catch { Write-Output $_.ScriptStackTrace; throw } finally {
-    if (!$app.HasExited) { [void]$app.CloseMainWindow(); if (!$app.WaitForExit(2000)) { $app.Kill() } }
+    if (-not $app.HasExited) { [void]$app.CloseMainWindow(); if (-not $app.WaitForExit(2000)) { $app.Kill() } }
     $app.Dispose()
 }

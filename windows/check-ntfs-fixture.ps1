@@ -12,7 +12,7 @@ $script:sequence = 0
 function Start-Fixture {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Action, [string]$Token, [switch]$ReadLine)
-    if (!$PSCmdlet.ShouldProcess('disposable NTFS test process', 'Start fixture')) { throw 'Test fixture was not started' }
+    if (-not $PSCmdlet.ShouldProcess('disposable NTFS test process', 'Start fixture')) { throw 'Test fixture was not started' }
     $script:sequence++
     $stem = Join-Path $run ('{0}-{1}' -f $script:sequence, $Action)
     if ($Action -notmatch '^[a-z-]+$' -or $Token -match '["\s]') {
@@ -64,7 +64,7 @@ function Invoke-Fixture([string]$Action, [string]$Token, [int]$Expected = 0, [st
 function New-Workspace {
     [CmdletBinding(SupportsShouldProcess)]
     param()
-    if (!$PSCmdlet.ShouldProcess('disposable NTFS test workspace', 'Create fixture')) { throw 'Test workspace was not created' }
+    if (-not $PSCmdlet.ShouldProcess('disposable NTFS test workspace', 'Create fixture')) { throw 'Test workspace was not created' }
     $token = [Guid]::NewGuid().ToString('N')
     $path = Join-Path $base "CommonSafe-NTFS-Fixture-$token"
     if ((Invoke-Fixture -Action init -Token $token).Trim() -ne $path) { throw 'Unexpected isolated fixture path' }
