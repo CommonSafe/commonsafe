@@ -1,4 +1,6 @@
 #include "desktop-layout.h"
+#include "desktop-appearance.h"
+#include <cmath>
 #include "ordinary-layout.h"
 #include <algorithm>
 #include <array>
@@ -348,7 +350,53 @@ bool verifyLiveSizes() {
     return true;
 }
 }
+namespace {
+double luminance(desktop_appearance::Rgb rgb) {
+    const auto linear = [](unsigned channel) {
+        const double component = (channel & 255U) / 255.0;
+        if (component <= 0.04045) return component / 12.92;
+        return std::pow((component + 0.055) / 1.055,2.4);
+    };
+    return 0.2126*linear(rgb >> 16) + 0.7152*linear(rgb >> 8) + 0.0722*linear(rgb);
+}
+
+bool verifyAppearance() {
+    using namespace desktop_appearance;
+    static_assert(resolve(false,0U) == Theme::light && resolve(false,0xFFFFFFU) == Theme::dark);
+    static_assert(resolve(false,0x777777U) == Theme::system && resolve(false,std::nullopt) == Theme::system);
+    static_assert(resolve(std::nullopt,0U) == Theme::system && resolve(true,0xFFFFFFU) == Theme::system);
+    static_assert(role(IDC_WORKSPACE_TITLE) == Role::title && role(IDC_STATUS) == Role::heading);
+    static_assert(role(IDC_SEARCH_LABEL) == Role::label && role(IDC_SEARCH) == Role::input);
+    static_assert(role(IDC_USERNAME) == Role::detail);
+    for (const auto mode : {Theme::light, Theme::dark}) {
+        double minimum = 21.0;
+        for (const int id : {IDC_WORKSPACE_TITLE,IDC_ENTRIES_HEADING,IDC_GROUPS_HEADING,IDC_DETAILS_HEADING,
+                IDC_SEARCH_LABEL,IDC_WORKSPACE_USER_LABEL,IDC_COPY_MASTER_LABEL,IDC_STATUS,IDC_CODE,
+                IDC_SEARCH,IDC_COPY_NAME,IDC_COPY_FOLDER,IDC_ADD_USERNAME,IDC_ADD_URL,IDC_USERNAME,IDC_URL}) {
+            const auto pair = colors(mode,id,true);
+            if (!pair || colors(mode,id,false) || colors(Theme::system,id,true)) return false;
+            const double fg = luminance(pair->foreground);
+            const double bg = luminance(pair->background);
+            if ((fg > bg) != (mode == Theme::dark)) return false;
+            minimum = std::min(minimum,(std::max(fg,bg)+0.05)/(std::min(fg,bg)+0.05));
+        }
+        if (minimum < 4.5) return false;
+        for (int id : {IDC_GROUP_NAV,IDC_ENTRIES,IDC_OPEN,IDC_COPY_EDIT,IDC_ENTRY_PASSWORD,
+                       IDC_COPY_MASTER,IDC_COPY_VALUE,IDC_ADD_PASSWORD,IDC_COPY_FIELD,-1}) {
+            if (colors(mode,id,true)) return false;
+        }
+        std::cout << (mode == Theme::light ? "Light" : "Dark") << " minimum text contrast " << minimum << ":1\n";
+    }
+    return true;
+}
+}
+
 int main() {
+    if (!verifyAppearance()) {
+        std::cerr << "FAIL workspace contrast or native color fallback\n";
+        return 1;
+    }
+    std::cout << "PASS ordinary appearance, high contrast, disabled and native states\n";
     if (!verifyProductPanes()) { std::cerr << "FAIL live protected pane geometry\n"; return 1; }
     std::cout << "PASS live protected pane geometry: full actions and navigation\n";
     if (!verifyLiveSizes()) return 1;
