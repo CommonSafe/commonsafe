@@ -1,6 +1,5 @@
 #if os(iOS)
 import XCTest
-import UIKit
 
 final class OrdinaryRegistrationMobileSmoke: XCTestCase {
     private let publicCorpusKey = "commonsafe-corpus"
@@ -82,7 +81,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         try openCreatedVault(app, label: original)
         XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
         try beginAddFolder(app)
-        fillOrdinaryAdd(app, title: "First fictional entry", name: copy)
+        try fillOrdinaryAdd(app, title: "First fictional entry", name: copy)
         let notice = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
         XCTAssertTrue(app.staticTexts[notice].waitForExistence(timeout: 15))
         app.buttons["Back to read-only vault"].tap()
@@ -114,7 +113,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         let title = "New fictional corpus entry"
         try openCorpusForAdd(app)
         try beginAddFolder(app)
-        fillOrdinaryAdd(app, title: title, name: copy)
+        try fillOrdinaryAdd(app, title: title, name: copy)
         let notice = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
         XCTAssertTrue(app.staticTexts[notice].waitForExistence(timeout: 15))
         app.buttons["Back to read-only vault"].tap()
@@ -140,7 +139,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         forget.tap()
     }
 
-    private func fillOrdinaryAdd(_ app: XCUIApplication, title titleText: String, name copy: String) {
+    private func fillOrdinaryAdd(_ app: XCUIApplication, title titleText: String, name copy: String) throws {
         let title = app.textFields["addEntryTitle"]
         title.tap()
         title.typeText(titleText)
@@ -150,8 +149,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
             app.textFields[identifier].typeText(value)
         }
         let entryPassword = app.secureTextFields["addEntryPassword"]
-        entryPassword.tap()
-        entryPassword.typeText(UUID().uuidString)
+        try OrdinaryMobileFixtureInput.enter(UUID().uuidString, field: entryPassword, in: app)
         let name = app.textFields["addEntryName"]
         name.tap()
         name.typeText(copy)
@@ -288,43 +286,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
     }
 
     private func enterCreationKey(_ field: XCUIElement, in app: XCUIApplication) throws {
-        guard field.waitForExistence(timeout: 10), field.isHittable else {
-            throw CocoaError(.featureUnsupported)
-        }
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
-        // Hosted Xcode 26.2 drops all but one character when typing in the
-        // creation SecureField. The ordinary native Paste menu was qualified
-        // independently on both disposable hosted devices.
-        let environment = ProcessInfo.processInfo.environment
-        if environment["COMMONSAFE_HOSTED_FIXTURE_PASTE"] == "1" {
-            let hostedNames = ["CommonSafe Test Hosted iPhone", "CommonSafe Test Hosted iPad"]
-            guard let deviceName = environment["SIMULATOR_DEVICE_NAME"], hostedNames.contains(deviceName) else {
-                XCTFail("Fixture Paste is restricted to a named disposable hosted simulator")
-                throw CocoaError(.featureUnsupported)
-            }
-            try pastePublicCorpusKey(field, in: app)
-        } else {
-            field.typeText(publicCorpusKey)
-        }
-    }
-
-    private func pastePublicCorpusKey(_ field: XCUIElement, in app: XCUIApplication) throws {
-        // This method is used only on a named disposable hosted simulator,
-        // with a public fictional fixture key. No app input hook or permission change.
-        let pasteboard = UIPasteboard.general
-        pasteboard.string = publicCorpusKey
-        defer { pasteboard.items = [] }
-        field.press(forDuration: 1)
-        let menuItem = app.menuItems["Paste"].firstMatch
-        let button = app.buttons["Paste"].firstMatch
-        if menuItem.waitForExistence(timeout: 3), menuItem.isHittable {
-            menuItem.tap()
-        } else if button.waitForExistence(timeout: 3), button.isHittable {
-            button.tap()
-        } else {
-            XCTFail("Native Paste menu unavailable on the disposable hosted simulator")
-            throw CocoaError(.featureUnsupported)
-        }
+        try OrdinaryMobileFixtureInput.enter(publicCorpusKey, field: field, in: app)
     }
 
     func testOrdinaryCreationRejectsMismatchedConfirmation() throws {
