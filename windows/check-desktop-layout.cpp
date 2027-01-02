@@ -240,37 +240,53 @@ bool verifyResponsive() {
 }
 // The actual narrow workspace must never hide lock/close or a required action
 // when a contiguous group, entry or detail pane is active.
-bool verifyProductPanes() {
+bool verifyProductPartVisibility(const desktop_layout::ordinary::Workspace& view,
+                                 int width, Pane pane) {
     using enum Part;
-    using desktop_layout::ordinary::liveCompose;
+    const auto has=[&](Part part) {
+        return std::ranges::any_of(view.parts,[=](const Placement& p){return p.part==part;});
+    };
+    for (auto part : {title,searchLabel,search,headerRule,footerRule,statusLabel,open,close})
+        if (!has(part)) return false;
+    const bool single=width<462;
+    if (single!=(view.mode==Mode::single) || single!=view.link.has_value()) return false;
+    const bool groupVisible=!single || pane==Pane::groups;
+    const bool entriesVisible=!single || pane==Pane::entries;
+    const bool detailVisible=!single || pane==Pane::detail;
+    for (auto part : {groupsHeading,groupList,groupAction}) if (has(part)!=groupVisible) return false;
+    for (auto part : {entriesHeading,entries,addEntry}) if (has(part)!=entriesVisible) return false;
+    for (auto part : {detailHeading,userLabel,userField,urlLabel,urlField,editCopy,reveal,
+                      passwordLabel,passwordField,showCode,code}) if (has(part)!=detailVisible) return false;
+    return true;
+}
+
+bool verifyProductPartGeometry(const desktop_layout::ordinary::Workspace& view,
+                               int width, int height, Pane pane) {
+    for (const auto& item : view.parts) {
+        if (!inside(item,width,height) || (view.link && !separate(item,*view.link))) return false;
+        for (const auto& other : view.parts)
+            if (item.part!=other.part && !separate(item,other)) return false;
+    }
+    return !view.link || (view.link->destination==(pane==Pane::entries ? Pane::groups : Pane::entries) &&
+                          inside(*view.link,width,height));
+}
+
+bool verifyProductPane(int width, int height, Pane pane) {
+    const auto view=desktop_layout::ordinary::liveCompose(width,height,pane);
+    return view && verifyProductPartVisibility(*view,width,pane) &&
+        verifyProductPartGeometry(*view,width,height,pane);
+}
+
+bool verifyProductWidth(int width, Pane pane) {
+    for (int height : {270,340,490,650})
+        if (!verifyProductPane(width,height,pane)) return false;
+    return true;
+}
+
+bool verifyProductPanes() {
     for (const auto pane : {Pane::groups,Pane::entries,Pane::detail}) {
-        for (int width=300;width<=1100;++width) {
-            for (int height : {270,340,490,650}) {
-                const auto view=liveCompose(width,height,pane);
-                if (!view) return false;
-                auto has=[&](Part part) {
-                    return std::ranges::any_of(view->parts,[=](const Placement& p){return p.part==part;});
-                };
-                for (auto part : {title,searchLabel,search,headerRule,footerRule,statusLabel,open,close})
-                    if (!has(part)) return false;
-                const bool single=width<462;
-                if (single!=(view->mode==Mode::single) || single!=view->link.has_value()) return false;
-                const bool groupVisible=!single || pane==Pane::groups;
-                const bool entriesVisible=!single || pane==Pane::entries;
-                const bool detailVisible=!single || pane==Pane::detail;
-                for (auto part : {groupsHeading,groupList,groupAction}) if (has(part)!=groupVisible) return false;
-                for (auto part : {entriesHeading,entries,addEntry}) if (has(part)!=entriesVisible) return false;
-                for (auto part : {detailHeading,userLabel,userField,urlLabel,urlField,editCopy,reveal,
-                                  passwordLabel,passwordField,showCode,code}) if (has(part)!=detailVisible) return false;
-                for (const auto& item : view->parts) {
-                    if (!inside(item,width,height) || (view->link && !separate(item,*view->link))) return false;
-                    for (const auto& other : view->parts)
-                        if (item.part!=other.part && !separate(item,other)) return false;
-                }
-                if (view->link && (view->link->destination!=(pane==Pane::entries ? Pane::groups : Pane::entries) ||
-                                  !inside(*view->link,width,height))) return false;
-            }
-        }
+        for (int width=300;width<=1100;++width)
+            if (!verifyProductWidth(width,pane)) return false;
     }
     return true;
 }

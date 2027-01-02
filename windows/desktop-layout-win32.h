@@ -54,6 +54,22 @@ inline bool resize(HWND dialog)
     }
     return EndDeferWindowPos(batch) != FALSE;
 }
+template<class Position>
+bool presentPaneLink(HWND navigation, const ordinary::Workspace& target,
+                     ordinary::Pane pane, bool unlocked, Position position) {
+    if (!target.link) {
+        ShowWindow(navigation,SW_HIDE);
+        return true;
+    }
+    if (!position(navigation,*target.link,false)) return false;
+    const wchar_t* caption=L"&Entries";
+    if (pane==ordinary::Pane::entries) caption=L"&Groups";
+    else if (pane==ordinary::Pane::detail) caption=L"&Back to entries";
+    SetWindowTextW(navigation,caption);
+    EnableWindow(navigation,unlocked);
+    ShowWindow(navigation,SW_SHOWNA);
+    return true;
+}
 // Change only presentation; enabled states and the native control instances are owned
 // by the protected workspace. The form must never be uncovered during a resize.
 inline std::optional<ordinary::Mode> presentOrdinary(HWND dialog,ordinary::Pane pane,bool editing,bool unlocked)
@@ -80,7 +96,9 @@ inline std::optional<ordinary::Mode> presentOrdinary(HWND dialog,ordinary::Pane 
     };
     std::array<bool,controlIds.size()> visible{};
     for (const auto& part : target->parts) {
-        const auto index=static_cast<size_t>(part.part);
+        const auto found=std::ranges::find(base,part.part,&Placement::part);
+        if (found==base.end()) return std::nullopt;
+        const auto index=static_cast<size_t>(std::distance(base.begin(),found));
         if (index>=controlIds.size() || visible.at(index)) return std::nullopt;
         visible.at(index)=true;
         if (!position(GetDlgItem(dialog,controlIds.at(index)),part,
@@ -88,17 +106,7 @@ inline std::optional<ordinary::Mode> presentOrdinary(HWND dialog,ordinary::Pane 
     }
     for (size_t index=0;index<controlIds.size();++index)
         ShowWindow(GetDlgItem(dialog,controlIds.at(index)),visible.at(index) ? SW_SHOWNA : SW_HIDE);
-    if (target->link) {
-        if (!position(navigation,*target->link,false)) return std::nullopt;
-        const wchar_t* caption=L"&Entries";
-        if (pane==ordinary::Pane::entries) caption=L"&Groups";
-        else if (pane==ordinary::Pane::detail) caption=L"&Back to entries";
-        SetWindowTextW(navigation,caption);
-        EnableWindow(navigation,unlocked);
-        ShowWindow(navigation,SW_SHOWNA);
-    } else {
-        ShowWindow(navigation,SW_HIDE);
-    }
+    if (!presentPaneLink(navigation,*target,pane,unlocked,position)) return std::nullopt;
     return target->mode;
 }
 
