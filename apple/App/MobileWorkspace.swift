@@ -11,6 +11,8 @@ struct MobileWorkspace<Details: View>: View {
     @State private var lastRead: UUID?
     @State private var position: MobileListPosition?
     @State private var panel: Panel?
+    @State private var pendingPanel: Panel?
+    @State private var keyboardPresented = false
     @FocusState private var searching: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
@@ -50,8 +52,19 @@ struct MobileWorkspace<Details: View>: View {
         }
         .onChange(of: results.selectedID) { _, selected in
             if let selected {
+                pendingPanel = nil
                 searching = false
                 lastRead = selected
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardPresented = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            keyboardPresented = false
+            if let requested = pendingPanel {
+                pendingPanel = nil
+                if details == nil { panel = requested }
             }
         }
     }
@@ -125,8 +138,16 @@ struct MobileWorkspace<Details: View>: View {
     }
 
     private func show(_ panel: Panel) {
-        searching = false
-        self.panel = panel
+        // Keep the native text field mounted until its software keyboard finishes
+        // resigning. Replacing the view during the keyboard transition can leave
+        // UIKit accessibility and animation state waiting on a detached responder.
+        if keyboardPresented {
+            pendingPanel = panel
+            searching = false
+        } else {
+            searching = false
+            self.panel = panel
+        }
     }
 
     private func overlay(_ active: Panel, groups: [String: [EntrySummary]]?) -> some View {

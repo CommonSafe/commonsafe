@@ -74,9 +74,12 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         app.buttons["Groups"].tap()
         let group = app.buttons["Compatibility / Équipe / 深い"]
         XCTAssertTrue(group.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
         XCTAssertFalse(search.exists)
         XCTAssertFalse(add.exists)
         group.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "Search must return after selecting the group.")
+        XCTAssertFalse(group.exists)
         XCTAssertEqual(search.value as? String, "Caf")
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
