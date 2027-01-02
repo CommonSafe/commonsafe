@@ -1,7 +1,9 @@
 //! Password-only KDBX 4 sessions. Imported writes are limited to audited fixtures.
+mod creation;
 #[cfg(any(test, all(target_os = "macos", feature = "synthetic-editor")))]
 mod sync;
 mod totp;
+pub use creation::{commonsafe_create_empty, CreationError};
 
 use keepass::{
     config::DatabaseVersion,

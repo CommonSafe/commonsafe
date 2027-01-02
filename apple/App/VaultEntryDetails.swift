@@ -8,6 +8,44 @@ struct EntrySelection {
     var oneTimeCode: OneTimeCode?
 }
 
+// Native browse presentation; the parent owns the selection, activity, and request identity.
+struct VaultBrowser: View {
+    @Binding var query: String
+    let group: String?
+    let selectedID: UUID?
+    let matchesRequest: Bool
+    let groups: [String: [EntrySummary]]?
+    let select: (EntrySummary) -> Void
+    let activity: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            #if os(iOS)
+            TextField("Search titles", text: $query)
+                .accessibilityIdentifier("titleSearch")
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onChange(of: query) { _, _ in activity() }
+                .modifier(MobileSearchFieldChrome())
+            #endif
+            if matchesRequest, let groups {
+                if groups.isEmpty {
+                    Text(query.isEmpty ? "No entries" : "No matching titles")
+                        .modifier(EmptyEntryListStyle())
+                } else {
+                    VaultEntryList(groups: groups, group: group, selectedID: selectedID, select: select)
+                        .frame(minHeight: 80)
+                }
+            } else if matchesRequest {
+                Text("Search exceeded the supported limit. Try a narrower search.").foregroundStyle(.red)
+            } else {
+                ProgressView()
+            }
+        }
+    }
+}
+
 struct VaultEntryList: View {
     let groups: [String: [EntrySummary]]
     let group: String?

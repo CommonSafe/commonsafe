@@ -4,7 +4,7 @@
 
 use crate::{valid_edit_value, with_session, EntryField, Vault};
 use keepass::{
-    config::{DatabaseConfig, DatabaseVersion, KdfConfig},
+    config::DatabaseConfig,
     db::{fields, EntryId, Value},
     Database, DatabaseKey,
 };
@@ -65,18 +65,8 @@ impl Drop for TestSession {
 pub(crate) const MAX_CREATED_ENTRIES: usize = 256;
 
 fn created_config() -> io::Result<DatabaseConfig> {
-    let mut config = DatabaseConfig::default();
-    let KdfConfig::Argon2 { version, .. } = config.kdf_config else {
-        return Err(io::Error::other("unsupported default Argon2 version"));
-    };
-    config.version = DatabaseVersion::KDB4(1);
-    config.kdf_config = KdfConfig::Argon2id {
-        iterations: 3,
-        memory: 64 * 1024 * 1024,
-        parallelism: 2,
-        version,
-    };
-    Ok(config)
+    crate::creation::creation_config()
+        .map_err(|cause| io::Error::other(format!("creation configuration failed: {cause:?}")))
 }
 
 pub(crate) fn create(password: &str) -> io::Result<Vault> {

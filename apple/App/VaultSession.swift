@@ -100,6 +100,31 @@ final class VaultSession: Sendable {
         return { database in VaultSession(database: database, key: key) }
     }
 
+    // The prepared operation owns a bounded, wipe-on-release key, never an unlocked session.
+    static func prepareCreation(password: String) -> (@Sendable () -> Data?)? {
+        guard let key = VaultUnlockKey(password), key.count > 0 else { return nil }
+        return {
+            guard !Task.isCancelled else { return nil }
+            var snapshot = ValidatedOutput<Data?>(nil)
+            let status = key.withBytes { bytes in
+                withUnsafeMutablePointer(to: &snapshot) { output in
+                    commonsafe_create_empty(bytes, key.count, nil, { _ in Task.isCancelled ? 1 : 0 },
+                                            output, { context, data, count in
+                        guard let context else { return }
+                        let target = context.assumingMemoryBound(to: ValidatedOutput<Data?>.self)
+                        guard let data, count > 0, count <= commonsafe_max_database_bytes(),
+                              target.pointee.value == nil else {
+                            target.pointee.reject()
+                            return
+                        }
+                        target.pointee.value = Data(bytes: data, count: count)
+                    })
+                }
+            }
+            return status == 0 && !Task.isCancelled ? snapshot.result ?? nil : nil
+        }
+    }
+
     private init?(database: Data, key: VaultUnlockKey) {
         guard !Task.isCancelled else { return nil }
         var result: UInt64 = 0

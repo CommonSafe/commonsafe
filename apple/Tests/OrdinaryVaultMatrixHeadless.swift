@@ -1,0 +1,163 @@
+import Foundation
+
+// Native ordinary wrapper over the fixed, benign compatibility fixtures only.
+@main
+struct OrdinaryVaultMatrixHeadless {
+    // Public compatibility-v1 fixture key from generate.py, required by the checked-in ciphertext.
+    private static let publicCorpusKey = "commonsafe-corpus"
+    // The checked-in interop sample has a documented public test key.
+    private static let publicInteropKey = "commonsafe-test"
+
+    static func main() throws {
+        let directory = URL(fileURLWithPath: "fixtures/compatibility-v1", isDirectory: true)
+        let profiles = ["4.0-aes-aes"] + ["aes", "chacha20", "twofish"].flatMap { cipher in
+            ["aes", "argon2d", "argon2id"].map { "4.1-\(cipher)-\($0)" }
+        }
+        try checkCreation()
+        try checkCreationPublication()
+        try checkNamedSelection(in: directory)
+        try checkInteropRegistration()
+        for profile in profiles { try check(profile, in: directory) }
+        print("PASS native ordinary file-selection reader for ten benign KDBX profiles; all originals unchanged")
+    }
+
+    private static func checkCreation() throws {
+        precondition(VaultSession.prepareCreation(password: "") == nil)
+        guard let create = VaultSession.prepareCreation(password: publicCorpusKey),
+              let bytes = create(), let second = create(), bytes != second,
+              let reader = VaultSession.prepareUnlock(password: publicCorpusKey)?(bytes),
+              let groups = reader.entriesByGroup(matching: "") else { throw CocoaError(.fileWriteUnknown) }
+        precondition(groups.isEmpty && commonsafe_can_edit(reader.handle) == 0)
+        precondition(VaultSession.prepareUnlock(password: UUID().uuidString)?(bytes) == nil)
+        commonsafe_lock(reader.handle)
+        precondition(reader.entriesByGroup(matching: "") == nil)
+        print("PASS ordinary native creation bridge, independent empty snapshots, read-only reopen and lock")
+    }
+
+    private static func checkCreationPublication() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("commonsafe-create-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        guard let create = VaultSession.prepareCreation(password: publicCorpusKey),
+              let initial = create(), let different = create() else { throw CocoaError(.fileWriteUnknown) }
+        let file = try VaultFileCreation.publish(initial, named: "Garden", in: directory)
+        precondition(file.lastPathComponent == "Garden.kdbx")
+        let saved = try Data(contentsOf: file)
+        precondition(saved == initial)
+        do {
+            _ = try VaultFileCreation.publish(different, named: "Garden", in: directory)
+            preconditionFailure("Existing file was replaced")
+        } catch VaultFileCreation.Failure.collision {
+            let savedAfterCollision = try Data(contentsOf: file)
+            precondition(savedAfterCollision == initial)
+        }
+        do {
+            _ = try VaultFileCreation.publish(different, named: "Other", in: directory, cancelled: { true })
+            preconditionFailure("Cancelled publication succeeded")
+        } catch VaultFileCreation.Failure.cancelled {
+            precondition(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("Other.kdbx").path))
+        }
+        let contents = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        precondition(contents == ["Garden.kdbx"])
+        let reopened = try readVaultFile(file)
+        guard let reader = VaultSession.prepareUnlock(password: publicCorpusKey)?(reopened),
+              let groups = reader.entriesByGroup(matching: "") else { throw CocoaError(.fileReadCorruptFile) }
+        precondition(groups.isEmpty && commonsafe_can_edit(reader.handle) == 0)
+        print("PASS new local file publication, no replacement, cancellation, clean directory and reopen")
+    }
+
+    private static func checkInteropRegistration() throws {
+        let url = URL(fileURLWithPath: "fixtures/interop.kdbx")
+        let original = try Data(contentsOf: url)
+        var flow = VaultRegistrationSelection()
+        flow.begin(.register("CS82-fictional-interop"))
+        guard let request = flow.takePickerRequest() else { throw CocoaError(.fileReadUnknown) }
+        let source = VaultSourcePresentation(displayName: url.lastPathComponent, origin: .selectedFile)
+        flow.didRead(try readVaultFile(url), source: source, request: request)
+        guard let bytes = flow.database,
+              let reader = VaultSession.prepareUnlock(password: publicInteropKey)?(bytes),
+              let groups = reader.entriesByGroup(matching: "") else { throw CocoaError(.fileReadCorruptFile) }
+        // The authored interop sample has a write-capable core session. Named ordinary
+        // registration must reject it rather than silently changing the read-only contract.
+        precondition(commonsafe_can_edit(reader.handle) != 0)
+        precondition(!groups.isEmpty)
+        do {
+            _ = try flow.verifiedSnapshot(Data(), readOnly: false)
+            preconditionFailure("Write-capable sample was incorrectly registered")
+        } catch VaultRegistrationCatalog.Failure.registrationUnavailable {
+            // Expected: no metadata commit.
+        }
+        commonsafe_lock(reader.handle)
+        flow.lock()
+        precondition(flow.database == nil && flow.source == nil)
+        let after = try Data(contentsOf: url)
+        precondition(after == original)
+        print("PASS write-capable authored interop fixture rejected by ordinary registration")
+    }
+
+    private static func checkNamedSelection(in directory: URL) throws {
+        let url = directory.appendingPathComponent("4.1-aes-argon2id.kdbx")
+        let original = try Data(contentsOf: url)
+        let source = VaultSourcePresentation(displayName: url.lastPathComponent, origin: .selectedFile)
+        var flow = VaultRegistrationSelection()
+        flow.begin(.register("Garden"))
+        guard let request = flow.takePickerRequest() else { throw CocoaError(.fileReadUnknown) }
+        flow.didRead(try readVaultFile(url), source: source, request: request)
+        guard let selected = flow.database else { throw CocoaError(.fileReadUnknown) }
+        let rejected = VaultSession.prepareUnlock(password: UUID().uuidString)
+        precondition(rejected != nil && rejected?(selected) == nil)
+        guard let session = VaultSession.prepareUnlock(password: publicCorpusKey)?(selected),
+              let snapshot = try flow.verifiedSnapshot(Data(), readOnly: commonsafe_can_edit(session.handle) == 0)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        commonsafe_lock(session.handle)
+        flow.lock()
+        precondition(flow.database == nil && session.entriesByGroup(matching: "") == nil)
+        var catalog = try VaultRegistrationCatalog(encoded: snapshot)
+        guard let entry = catalog.entries.first else { throw CocoaError(.fileReadCorruptFile) }
+        flow.begin(.reopen(entry.id))
+        _ = flow.takePickerRequest()
+        let missing = directory.appendingPathComponent("missing-fictional-sample.kdbx")
+        precondition((try? readVaultFile(missing)) == nil && flow.database == nil)
+        flow.begin(.reopen(entry.id))
+        guard let reopen = flow.takePickerRequest() else { throw CocoaError(.fileReadUnknown) }
+        flow.didRead(try readVaultFile(url), source: source, request: reopen)
+        guard let reselected = flow.database,
+              let reader = VaultSession.prepareUnlock(password: publicCorpusKey)?(reselected)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let change = try flow.verifiedSnapshot(snapshot, readOnly: commonsafe_can_edit(reader.handle) == 0)
+        precondition(change == nil && reader.entriesByGroup(matching: "") != nil)
+        commonsafe_lock(reader.handle)
+        flow.lock()
+        precondition(catalog.forget(entry.id) && catalog.entries.isEmpty)
+        let after = try Data(contentsOf: url)
+        precondition(after == original)
+        print("PASS named read-only unlock, lock, missing file, explicit reopen and metadata-only Forget")
+    }
+
+    private static func check(_ profile: String, in directory: URL) throws {
+        let url = directory.appendingPathComponent(profile + ".kdbx")
+        let original = try Data(contentsOf: url)
+        let selected = try readVaultFile(url)
+        precondition(selected == original, profile)
+        guard let session = VaultSession(database: selected, password: Self.publicCorpusKey),
+              let groups = session.entriesByGroup(matching: "cAFÉ & 雪") else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        precondition(commonsafe_can_edit(session.handle) == 0, profile)
+        let matches = groups.values.flatMap { $0 }
+        let first = UUID(uuidString: "00000000-0000-0000-0000-00000000000b")!
+        let second = UUID(uuidString: "00000000-0000-0000-0000-00000000000c")!
+        precondition(matches.count == 2 && Set(matches.map(\.id)) == [first, second], profile)
+        precondition(matches.allSatisfy { $0.title == "Café & 雪" }, profile)
+        let firstDetails = session.details(for: first)
+        let secondDetails = session.details(for: second)
+        precondition(firstDetails?.username == " first <user> " &&
+                     firstDetails?.url == "https://fixture.example/?a=1&b=2", profile)
+        precondition(secondDetails?.username == "" && secondDetails?.url == "", profile)
+        let unchanged = try Data(contentsOf: url)
+        precondition(unchanged == original, profile)
+        print("PASS \(profile): native read-only browse, stable entry selection and unchanged file")
+    }
+}
