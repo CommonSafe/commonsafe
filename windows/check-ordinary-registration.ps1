@@ -567,3 +567,147 @@ try {
     $app.Dispose()
 }
 Assert-Unchanged
+
+# Add the first entry to the actual newly-created ordinary vault, not a synthetic writer.
+function Invoke-AddDraft($Title,$Name,$Folder,$FixtureKey,$Username = 'fictional-user') {
+    $root = Get-AppRoot
+    Invoke-ControlButton -Parent $root -Id 1135
+    Invoke-Edit -Element (Wait-Control -Parent $root -Id 1125 -Class 'Edit') -Value $Title
+    Invoke-Edit -Element (Wait-Control -Parent $root -Id 1137 -Class 'Edit') -Value $Username
+    Invoke-Edit -Element (Wait-Control -Parent $root -Id 1139 -Class 'Edit') -Value 'https://example.invalid'
+    Invoke-Edit -Element (Wait-Control -Parent $root -Id 1141 -Class 'Edit') -Value ([guid]::NewGuid().ToString())
+    Invoke-Edit -Element (Wait-Control -Parent $root -Id 1127 -Class 'Edit') -Value $Folder
+    Invoke-Edit -Element (Wait-Control -Parent $root -Id 1129 -Class 'Edit') -Value $Name
+    Invoke-Edit -Element (Wait-Control -Parent $root -Id 1131 -Class 'Edit') -Value $FixtureKey
+}
+function Open-EmptyOrdinaryVault {
+    $manager = Open-Manager
+    Invoke-ControlButton -Parent $manager -Id 1
+    Invoke-Picker -Path $createdFile -ExpectedEntries $false
+}
+$label = 'CS83-populated-' + [guid]::NewGuid().ToString('N').Substring(0,8)
+$populated = Join-Path $creationDirectory ($label + '.kdbx')
+$app = Start-Process -FilePath $executable -WindowStyle Normal -PassThru
+try {
+    Open-EmptyOrdinaryVault
+    Invoke-AddDraft -Title 'Discarded' -Name $label -Folder $creationDirectory -FixtureKey $publicCorpusKey
+    Invoke-ControlButton -Parent (Get-AppRoot) -Id 1133
+    Wait-Status -Text 'Add cancelled. Original unchanged.'
+    Invoke-AddDraft -Title 'Oversized entry field' -Name $label -Folder $creationDirectory -FixtureKey $publicCorpusKey
+    $root = Get-AppRoot
+    $field = Wait-Control -Parent $root -Id 1141 -Class 'Edit'
+    Invoke-Edit -Element $field -Value ('a' * 1025)
+    Invoke-ControlButton -Parent $root -Id 1132
+    Wait-Status -Text 'One of the new entry fields exceeds the supported size.'
+    Invoke-ControlButton -Parent $root -Id 1133
+    Wait-Status -Text 'Add cancelled. Original unchanged.'
+    if (Test-Path -LiteralPath $populated) { throw 'Oversized entry field published a truncated copy' }
+    Invoke-AddDraft -Title 'Locked' -Name $label -Folder $creationDirectory -FixtureKey $publicCorpusKey
+    Invoke-Lock
+    $root = Get-AppRoot
+    foreach ($id in 1125,1131,1137,1139,1141) {
+        $control = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,$id)
+        if ([OrdinaryNamesTest]::IsWindowVisible($control) -or [OrdinaryNamesTest]::Text($control)) {
+            throw 'Lock did not clear and hide add fields'
+        }
+    }
+    Open-EmptyOrdinaryVault
+    Invoke-AddDraft -Title 'Wrong key' -Name $label -Folder $creationDirectory -FixtureKey ([guid]::NewGuid().ToString())
+    Invoke-ControlButton -Parent (Get-AppRoot) -Id 1132
+    Wait-Status -Text 'Could not save copy. Original unchanged.'
+    if ((Test-Path -LiteralPath $populated) -or (Get-ChildItem -LiteralPath $creationDirectory -Force).Count -ne 1) {
+        throw 'Cancelled, locked, or wrong-key add left a file'
+    }
+    # Queue Close directly behind Save. The locked window must report the outcome
+    # even if publication wins before cancellation reaches the worker.
+    $closeFolder = Join-Path $env:RUNNER_TEMP ('commonsafe-close-' + [guid]::NewGuid().ToString('N'))
+    [void](New-Item -ItemType Directory -Path $closeFolder -ErrorAction Stop)
+    Open-EmptyOrdinaryVault
+    Invoke-AddDraft -Title 'Close during save' -Name $label -Folder $closeFolder -FixtureKey $publicCorpusKey
+    $root = Get-AppRoot
+    $window = $root.Current.NativeWindowHandle
+    Invoke-ControlButton -Parent $root -Id 1132
+    if (-not [OrdinaryNamesTest]::PostMessage($window,0x0010,0,0)) { throw 'Could not request close' }
+    $savedMessage = 'Encrypted copy saved. Add its existing file when ready.'
+    $outcome = Wait-Condition -Description 'locked Add Entry result after Close' -Check {
+        $status = Find-ControlId -Parent (Get-AppRoot) -Id 1001
+        if ($status -and $status.Current.Name -cin @('Copy cancelled. Original unchanged.', $savedMessage)) {
+            $status.Current.Name
+        }
+    }
+    $published = Test-Path -LiteralPath (Join-Path $closeFolder ($label + '.kdbx')) -PathType Leaf
+    if ($published -ne ($outcome -ceq $savedMessage) -or
+        @(Get-ChildItem -LiteralPath $closeFolder -Force).Count -ne [int]$published -or
+        (Get-FileHash -LiteralPath $createdFile -Algorithm SHA256).Hash -ne $createdHash) {
+        throw 'Close result disagreed with publication or left unexpected files'
+    }
+    Invoke-Close
+    $app.Dispose()
+    $app = Start-Process -FilePath $executable -WindowStyle Normal -PassThru
+    Open-EmptyOrdinaryVault
+    Invoke-AddDraft -Title 'First fictional entry' -Name $label -Folder $creationDirectory -FixtureKey $publicCorpusKey
+    Invoke-ControlButton -Parent (Get-AppRoot) -Id 1132
+    Wait-Status -Text 'Encrypted copy saved. Reopen its name to verify.'
+    $populatedHash = (Get-FileHash -LiteralPath $populated -Algorithm SHA256).Hash
+    Open-EmptyOrdinaryVault
+    Invoke-AddDraft -Title 'Must not replace' -Name $label -Folder $creationDirectory -FixtureKey $publicCorpusKey
+    Invoke-ControlButton -Parent (Get-AppRoot) -Id 1132
+    Wait-Status -Text 'A copy with that name exists. No files changed.'
+    $manager = Open-Manager
+    Select-Name -Manager $manager
+    Invoke-ControlButton -Parent $manager -Id 1115
+    Invoke-Picker -Path $populated
+    $root = Get-AppRoot
+    Invoke-Edit -Element (Wait-Control -Parent $root -Id 1005 -Class 'Edit') -Value 'First fictional entry'
+    $tree = Wait-Control -Parent $root -Id 1006 -Class 'SysTreeView32'
+    $handle = $tree.Current.NativeWindowHandle
+    [void](Wait-Condition -Description 'first ordinary entry persisted' -Check {
+        [OrdinaryNamesTest]::Query($handle,0x1105,0,0).ToInt32() -eq 2
+    })
+    $group = [OrdinaryNamesTest]::Query($handle,0x110A,0,0)
+    $row = [OrdinaryNamesTest]::Query($handle,0x110A,4,$group)
+    [void][OrdinaryNamesTest]::Query($handle,0x110B,9,$row)
+    $user = Wait-Control -Parent $root -Id 1007 -Class 'Edit'
+    if ([OrdinaryNamesTest]::Text($user.Current.NativeWindowHandle) -cne 'fictional-user') {
+        throw 'First ordinary entry fields did not persist'
+    }
+    $extendedLabel = 'CS83-extended-' + [guid]::NewGuid().ToString('N').Substring(0,8)
+    $extended = Join-Path $creationDirectory ($extendedLabel + '.kdbx')
+    Invoke-AddDraft -Title 'Second fictional entry' -Name $extendedLabel -Folder $creationDirectory `
+        -FixtureKey $publicCorpusKey -Username 'second-fictional-user'
+    Invoke-ControlButton -Parent (Get-AppRoot) -Id 1132
+    Wait-Status -Text 'Encrypted copy saved. Reopen its name to verify.'
+    $manager = Open-Manager
+    Invoke-ControlButton -Parent $manager -Id 1
+    Invoke-Picker -Path $extended
+    $root = Get-AppRoot
+    foreach ($title in 'First fictional entry','Second fictional entry') {
+        Invoke-Edit -Element (Wait-Control -Parent $root -Id 1005 -Class 'Edit') -Value $title
+        $tree = Wait-Control -Parent $root -Id 1006 -Class 'SysTreeView32'
+        $handle = $tree.Current.NativeWindowHandle
+        [void](Wait-Condition -Description 'both entries survive extending populated source' -Check {
+            [OrdinaryNamesTest]::Query($handle,0x1105,0,0).ToInt32() -eq 2
+        })
+        $group = [OrdinaryNamesTest]::Query($handle,0x110A,0,0)
+        $row = [OrdinaryNamesTest]::Query($handle,0x110A,4,$group)
+        [void][OrdinaryNamesTest]::Query($handle,0x110B,9,$row)
+        $user = Wait-Control -Parent $root -Id 1007 -Class 'Edit'
+        $expectedUser = if ($title -ceq 'First fictional entry') { 'fictional-user' } else { 'second-fictional-user' }
+        if ([OrdinaryNamesTest]::Text($user.Current.NativeWindowHandle) -cne $expectedUser) {
+            throw 'Existing or newly added entry fields were lost'
+        }
+    }
+    Invoke-Lock
+    if ((Get-FileHash -LiteralPath $createdFile -Algorithm SHA256).Hash -ne $createdHash -or
+        (Get-FileHash -LiteralPath $populated -Algorithm SHA256).Hash -ne $populatedHash -or
+        (Get-ChildItem -LiteralPath $creationDirectory -Force).Count -ne 3) {
+        throw 'Add changed original or replaced copy or left staging'
+    }
+    Write-Output 'PASS actual ordinary populated copy accepts a second entry while preserving first entry and original'
+    Invoke-Close
+    Write-Output 'PASS actual ordinary first entry add, cancel, lock, wrong key, collision, separate-copy reopen and original unchanged'
+} finally {
+    if (-not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
+    $app.Dispose()
+}
+Assert-Unchanged

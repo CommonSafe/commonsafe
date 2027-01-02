@@ -165,9 +165,13 @@ def main() -> None:
         output_folder = candidates[0].parent / "CS82-creation-destination"
         if output_folder.is_symlink():
             raise ValueError("Refusing a linked dedicated output folder")
-        if output_folder.is_dir() and any(output_folder.glob("CS82-rejected-*")):
+        if output_folder.is_dir() and any(
+            path
+            for pattern in ("CS82-rejected-*", "CS83-rejected-*")
+            for path in output_folder.glob(pattern)
+        ):
             raise ValueError(
-                "Rejected ordinary creation unexpectedly published an output"
+                "Rejected ordinary operation unexpectedly published an output"
             )
     existing = [path for path in candidates if path.exists() or path.is_symlink()]
     if len(existing) > 1:

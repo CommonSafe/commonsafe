@@ -29,6 +29,7 @@ struct OrdinaryVaultMatrixHeadless {
         try checkCreation()
         try checkCreationPublication()
         try checkEditCopy()
+        try checkAddEntryCopy()
         try checkNamedSelection(in: directory)
         try checkInteropRegistration()
         for profile in profiles { try check(profile, in: directory) }
@@ -151,6 +152,26 @@ struct OrdinaryVaultMatrixHeadless {
         commonsafe_lock(reader.handle)
         precondition(prepare() == nil)
         print("PASS ordinary exact-source native edit-copy bridge and lock refusal")
+    }
+
+    private static func checkAddEntryCopy() throws {
+        let draft = OrdinaryEntryInput(title: "First fictional entry", username: "fictional-user",
+                                       url: "", password: UUID().uuidString)
+        guard let empty = VaultSession.prepareCreation(password: publicCorpusKey)?(),
+              let reader = VaultSession.prepareUnlock(password: publicCorpusKey)?(empty),
+              let operation = reader.prepareAddEntryCopy(source: empty, entry: draft, password: publicCorpusKey),
+              let copy = operation(),
+              let reopened = VaultSession.prepareUnlock(password: publicCorpusKey)?(copy),
+              let groups = reopened.entriesByGroup(matching: draft.title),
+              let entry = groups.values.flatMap({ $0 }).first else { throw CocoaError(.fileWriteUnknown) }
+        precondition(reader.entriesByGroup(matching: "")?.isEmpty == true)
+        precondition(entry.title == draft.title && reopened.details(for: entry.id)?.username == draft.username)
+        precondition(commonsafe_can_edit(reader.handle) == 0 && commonsafe_can_edit(reopened.handle) == 0)
+        let wrong = reader.prepareAddEntryCopy(source: empty, entry: draft, password: UUID().uuidString)
+        precondition(wrong?() == nil)
+        commonsafe_lock(reader.handle)
+        precondition(operation() == nil)
+        print("PASS native ordinary Add Entry bridge, new empty source, read-only reopen, lock refusal")
     }
 
     private static func checkInteropRegistration() throws {

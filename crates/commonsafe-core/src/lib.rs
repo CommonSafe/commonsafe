@@ -1,7 +1,10 @@
 //! Password-only KDBX 4 sessions. Imported writes are limited to audited fixtures.
 mod copy_edit;
 mod creation;
-pub use copy_edit::{commonsafe_edit_copy, CopyEditError};
+pub use copy_edit::{
+    commonsafe_add_entry_copy, commonsafe_edit_copy, CopyEditError, OrdinaryEntryDraft,
+    OrdinaryEntryDraftInput, OrdinaryUtf8Input,
+};
 #[cfg(any(test, all(target_os = "macos", feature = "synthetic-editor")))]
 mod sync;
 mod totp;

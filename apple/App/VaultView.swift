@@ -14,14 +14,7 @@ struct VaultView: View {
     @State private var password = ""
     @State private var session: VaultSession?
     @State private var query = ""
-    private struct BrowseRequest: Equatable {
-        let session: UInt64
-        let query: String
-    }
-    private struct BrowseResult {
-        let request: BrowseRequest
-        let groups: [String: [EntrySummary]]?
-    }
+    @State private var addingEntry = false
     @State private var browseResult: BrowseResult?
     @State private var selection: EntrySelection?
     @State private var error: String?
@@ -35,14 +28,12 @@ struct VaultView: View {
     #endif
     @State private var idleDeadline: ContinuousClock.Instant?
     @State private var pendingWork: Task<Void, Never>?
-
     private var idleTimeout: Duration {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--short-idle-timeout") { return .seconds(8) }
         #endif
         return .seconds(120)
     }
-
     private var canShowVault: Bool {
         #if os(iOS)
         phase == .active && !isSceneCaptured
@@ -50,11 +41,10 @@ struct VaultView: View {
         phase == .active
         #endif
     }
-
-    private func publicationScope(selectionID: UUID? = nil) -> OrdinaryPublicationScope {
+    private func publicationScope(selectionID: UUID? = nil, adding: Bool = false) -> OrdinaryPublicationScope {
         OrdinaryPublicationScope(stillCurrent: { [generation = lockGeneration] in
             canShowVault && lockGeneration == generation &&
-                (selectionID == nil || selection?.entry.id == selectionID)
+                (selectionID == nil || selection?.entry.id == selectionID) && (!adding || addingEntry)
         }, recordLate: { latePublicationNotice = $0 })
     }
     private var browseRequest: BrowseRequest? {
@@ -109,6 +99,12 @@ struct VaultView: View {
         VStack(alignment: .leading, spacing: 16) {
             if session == nil {
                 chooserContent
+            } else if addingEntry, let context = OrdinaryCopyContext(file: file, session: session) {
+                Button("Lock vault", action: lockAllVaults)
+                VaultAddEntryFlow(context: context, folder: $creationFolder, snapshot: $registrationData,
+                                  available: canShowVault, publication: publicationScope(adding: true),
+                                  chooseFolder: { creationFolder = .pending; importing = true },
+                                  activity: { _ = recordActivity() }, done: { addingEntry = false })
             } else {
                 #if os(macOS)
                 DesktopWorkspace(filename: file.source?.displayName ?? "", query: $query, lockVault: lockAllVaults,
@@ -193,14 +189,17 @@ extension VaultView {
     private func browser(group: String?) -> some View {
         VaultBrowser(query: $query, group: group, selectedID: selection?.entry.id,
                      matchesRequest: browseResult?.request == browseRequest, groups: browseResult?.groups,
-                     select: select, activity: { _ = recordActivity() })
+                     select: select, activity: { _ = recordActivity() },
+                     canAdd: OrdinaryCopyContext(file: file, session: session) != nil,
+                     add: { if recordActivity() { clearDetails(); addingEntry = true } })
     }
     private func entryDetails(_ selection: EntrySelection) -> some View {
         VaultEntryDetails(selection: selection, copyStatus: copyStatus,
                           editContext: OrdinaryCopyContext(file: file, session: session),
                           folder: $creationFolder, snapshot: $registrationData, available: canShowVault,
                           publication: publicationScope(selectionID: selection.entry.id),
-                          lockGeneration: lockGeneration, chooseFolder: { creationFolder = .pending; importing = true },
+                          lockGeneration: lockGeneration,
+                          chooseFolder: { creationFolder = .pending; importing = true },
                           activity: { _ = recordActivity() }, act: { action in
             switch action {
             case .back:
@@ -372,6 +371,7 @@ extension VaultView {
 
     private func lock() {
         pendingWork?.cancel()
+        addingEntry = false
         lockGeneration = UUID()
         if creationFolder != .pending { creationFolder = nil }
         file.lock()

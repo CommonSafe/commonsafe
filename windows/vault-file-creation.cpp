@@ -218,19 +218,17 @@ Result createNew(const std::filesystem::path& directory, std::wstring_view name,
         return Result::unavailable;
     }
 }
-Result editCopy(const std::filesystem::path& directory, std::wstring_view name,
-                const CopyEditRequest& request, std::atomic_bool* cancelled) {
-    if (!validName(name) || !request.source.ciphertext || !request.password ||
-        request.passwordLength == 0 || request.passwordLength > 4096)
+namespace {
+template<typename Mutation>
+Result verifiedCopy(const std::filesystem::path& directory, std::wstring_view name,
+                    const VaultCopySource& source, const uint8_t* password, size_t length,
+                    std::atomic_bool* cancelled, Mutation mutate) {
+    if (!validName(name) || !source.ciphertext || !password || length == 0 || length > 4096)
         return Result::invalid;
     if (stopped(cancelled)) return Result::cancelled;
     try {
         Snapshot snapshot;
-        const auto& original = *request.source.ciphertext;
-        const auto status = commonsafe_edit_copy(request.source.session,original.data(),original.size(),
-            request.password,request.passwordLength,request.id.data(),request.field,request.value,request.valueLength,cancelled,
-            [](auto* context) { return stopped(static_cast<std::atomic_bool*>(context)) ? 1 : 0; },
-            &snapshot,collect);
+        const auto status = mutate(*source.ciphertext,snapshot);
         if (stopped(cancelled)) return Result::cancelled;
         if (status != 0 || snapshot.failed || snapshot.data.empty()) return Result::unavailable;
         return publish(directory,std::wstring(name)+L".kdbx",snapshot.data,cancelled);
@@ -241,5 +239,24 @@ Result editCopy(const std::filesystem::path& directory, std::wstring_view name,
     } catch (const std::length_error&) {
         return Result::unavailable;
     }
+}
+int32_t cancellationCheck(void* context) { return stopped(static_cast<std::atomic_bool*>(context)) ? 1 : 0; }
+}
+Result editCopy(const std::filesystem::path& directory, std::wstring_view name,
+                const CopyEditRequest& request, std::atomic_bool* cancelled) {
+    return verifiedCopy(directory,name,request.source,request.password,request.passwordLength,cancelled,
+        [&](const auto& original,Snapshot& snapshot) {
+            return commonsafe_edit_copy(request.source.session,original.data(),original.size(),request.password,
+                request.passwordLength,request.id.data(),request.field,request.value,request.valueLength,
+                cancelled,cancellationCheck,&snapshot,collect);
+        });
+}
+Result addEntryCopy(const std::filesystem::path& directory, std::wstring_view name,
+                    const AddEntryRequest& request,std::atomic_bool* cancelled) {
+    return verifiedCopy(directory,name,request.source,request.password,request.passwordLength,cancelled,
+        [&](const auto& original,Snapshot& snapshot) {
+            return commonsafe_add_entry_copy(request.source.session,original.data(),original.size(),
+                request.password,request.passwordLength,&request.draft,cancelled,cancellationCheck,&snapshot,collect);
+        });
 }
 }

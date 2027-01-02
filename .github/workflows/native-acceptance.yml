@@ -107,7 +107,7 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/commonsafe-ordinary-registration.xcresult" test
           xcrun xcresulttool get test-results summary \
             --path "$RUNNER_TEMP/commonsafe-ordinary-registration.xcresult" --format json | \
-            python3 ci/native-runner-study/check_test_results.py 4
+            python3 ci/native-runner-study/check_test_results.py 6
   windows-ordinary-registration:
     if: inputs.ordinary_vaults
     runs-on: windows-2022
@@ -124,8 +124,8 @@ jobs:
         run: ./ci/check-windows-qualification.ps1 -Stage Build
       - name: Verify ordinary CTest regression
         run: ./ci/check-windows-qualification.ps1 -Stage Test
-      - name: Exercise actual ordinary registration, creation and copy edit against fictional files
-        timeout-minutes: 5
+      - name: Exercise actual ordinary registration, creation, copy editing and Add Entry against fictional files
+        timeout-minutes: 7
         env:
           PICKER_RUNNER: ${{ runner.environment }}
         run: ./windows/check-ordinary-registration.ps1
@@ -192,4 +192,4 @@ jobs:
           test "$verification_status" -eq 0
           xcrun xcresulttool get test-results summary \
             --path "$RUNNER_TEMP/commonsafe-mobile-ordinary.xcresult" --format json | \
-            python3 ci/native-runner-study/check_test_results.py 5
+            python3 ci/native-runner-study/check_test_results.py 8

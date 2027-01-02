@@ -79,13 +79,8 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
             .firstMatch
         XCTAssertTrue(registration.waitForExistence(timeout: 10))
         registration.tap()
-        try OrdinaryMobilePicker.navigateFolder(app, destination: "CS82-edit-destination")
-        let copyFilename = label + ".kdbx"
-        let copy = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH %@", copyFilename)).firstMatch
-        XCTAssertTrue(copy.waitForExistence(timeout: 10) && copy.isHittable)
-        copy.tap()
-        try OrdinaryMobilePicker.finishFileSelection(app, filename: copyFilename)
+        try OrdinaryMobilePicker.selectFileFromFolder(app, filename: label + ".kdbx",
+                                                       destination: "CS82-edit-destination")
         try unlockEntry(app, title: "Café & 雪 updated")
         app.buttons["Lock vault"].tap()
         let forget = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + label)).firstMatch

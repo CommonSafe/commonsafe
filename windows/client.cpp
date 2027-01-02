@@ -66,6 +66,12 @@ struct UnlockWork {
     bool copyEditRequested = false;
     std::array<uint8_t,4096> copyValue{};
     size_t copyLength = 0;
+    std::array<std::array<uint8_t,4096>,3> newFields{};
+    std::array<size_t,3> newLengths{};
+    void clearCopyFields() noexcept {
+        SecureZeroMemory(copyValue.data(),copyValue.size());
+        for (auto& field : newFields) SecureZeroMemory(field.data(),field.size());
+    }
     creation::Result creationResult = creation::Result::unavailable;
 #endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
@@ -85,7 +91,7 @@ struct UnlockWork {
     ~UnlockWork() {
         SecureZeroMemory(key.data(), key.size());
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
-        SecureZeroMemory(copyValue.data(),copyValue.size());
+        clearCopyFields();
 #endif
     }
 };
@@ -107,6 +113,7 @@ struct DialogState {
     bool protectionReady = false;
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
     bool copyEditing = false;
+    bool addingEntry = false;
 #endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
@@ -400,9 +407,12 @@ constexpr std::array copyControls{
     IDC_COPY_FOLDER_LABEL,IDC_COPY_FOLDER,IDC_COPY_NAME_LABEL,IDC_COPY_NAME,
     IDC_COPY_MASTER_LABEL,IDC_COPY_MASTER,IDC_COPY_SAVE,IDC_COPY_CANCEL
 };
+constexpr std::array addControls{
+    IDC_ADD_USERNAME_LABEL,IDC_ADD_USERNAME,IDC_ADD_URL_LABEL,IDC_ADD_URL,IDC_ADD_PASSWORD_LABEL,IDC_ADD_PASSWORD
+};
 constexpr std::array browseControls{
     IDC_GROUPS_HEADING,IDC_GROUP_NAV,IDC_GO_TO_GROUP,IDC_ENTRIES_HEADING,IDC_ENTRIES,
-    IDC_DETAILS_HEADING,IDC_COPY_EDIT,IDC_WORKSPACE_USER_LABEL,IDC_USERNAME,
+    IDC_DETAILS_HEADING,IDC_COPY_EDIT,IDC_ADD_ENTRY,IDC_WORKSPACE_USER_LABEL,IDC_USERNAME,
     IDC_WORKSPACE_URL_LABEL,IDC_URL,IDC_REVEAL,IDC_WORKSPACE_PASSWORD_LABEL,
     IDC_ENTRY_PASSWORD,IDC_WORKSPACE_FIELD_SEPARATOR,IDC_SHOW_CODE,IDC_CODE,
     IDC_WORKSPACE_GROUP_SEPARATOR,IDC_WORKSPACE_DETAIL_SEPARATOR
@@ -416,20 +426,23 @@ static void ClearCopyField(HWND dialog, int id)
 
 static void ClearCopyInputs(HWND dialog)
 {
-    for (int id : {IDC_COPY_VALUE,IDC_COPY_MASTER,IDC_COPY_FOLDER,IDC_COPY_NAME}) ClearCopyField(dialog,id);
+    for (int id : {IDC_COPY_VALUE,IDC_COPY_MASTER,IDC_COPY_FOLDER,IDC_COPY_NAME,
+                   IDC_ADD_USERNAME,IDC_ADD_URL,IDC_ADD_PASSWORD}) ClearCopyField(dialog,id);
 }
 
 static void EndCopyEdit(HWND dialog, DialogState& state)
 {
     if (!state.copyEditing) return;
     state.copyEditing = false;
+    state.addingEntry = false;
     ClearCopyInputs(dialog);
     for (int id : copyControls) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
+    for (int id : addControls) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
     for (int id : browseControls) ShowWindow(GetDlgItem(dialog,id),SW_SHOW);
     EnableWindow(GetDlgItem(dialog,IDC_SEARCH),state.vault->unlocked() && !state.pending);
 }
 
-static bool PlaceCopyControls(HWND dialog)
+static bool PlaceCopyControls(HWND dialog,bool adding)
 {
     RECT client{};
     RECT unit{0,0,4,8};
@@ -451,6 +464,24 @@ static bool PlaceCopyControls(HWND dialog)
     const int left = 86;
     const int editWidth = right-left;
     if (editWidth < 150) return false;
+    if (adding) {
+        // Compact single-column form with all controls inside the protected main window.
+        auto move=[&](int id,int x,int top,int end,int bottom) {
+            RECT r{x,y+top,end,y+bottom};
+            return MapDialogRect(dialog,&r) &&
+                MoveWindow(GetDlgItem(dialog,id),r.left,r.top,r.right-r.left,r.bottom-r.top,TRUE);
+        };
+        if (!move(IDC_COPY_NOTICE,12,0,right,12)) return false;
+        constexpr std::array labels{IDC_COPY_VALUE_LABEL,IDC_ADD_USERNAME_LABEL,IDC_ADD_URL_LABEL,
+            IDC_ADD_PASSWORD_LABEL,IDC_COPY_FOLDER_LABEL,IDC_COPY_NAME_LABEL,IDC_COPY_MASTER_LABEL};
+        constexpr std::array fields{IDC_COPY_VALUE,IDC_ADD_USERNAME,IDC_ADD_URL,IDC_ADD_PASSWORD,
+            IDC_COPY_FOLDER,IDC_COPY_NAME,IDC_COPY_MASTER};
+        for (size_t i=0;i<labels.size();++i) {
+            const int row=13+static_cast<int>(i)*14;
+            if (!move(labels.at(i),12,row+1,82,row+13) || !move(fields.at(i),left,row,right,row+13)) return false;
+        }
+        return move(IDC_COPY_SAVE,left,112,left+96,129) && move(IDC_COPY_CANCEL,left+106,112,left+202,129);
+    }
     const std::array<RECT,13> geometry{{
         {12,y,right,y+12},
         {12,y+14,82,y+28},{left,y+12,right,y+88},
@@ -469,21 +500,29 @@ static bool PlaceCopyControls(HWND dialog)
     return true;
 }
 
-static void BeginCopyEdit(HWND dialog, DialogState& state)
+static void BeginCopyEdit(HWND dialog, DialogState& state,bool adding=false)
 {
-    if (!state.protectionReady || state.pending || state.copyEditing || !state.selected ||
-        !state.vault->copySource() || GetActiveWindow()!=dialog || !PlaceCopyControls(dialog)) return;
+    if (!state.protectionReady || state.pending || state.copyEditing || (!adding && !state.selected) ||
+        !state.vault->copySource() || GetActiveWindow()!=dialog || !PlaceCopyControls(dialog,adding)) return;
     ClearCode(dialog,state);
     ConcealPassword(dialog,state);
     ClearCopyInputs(dialog);
     state.copyEditing=true;
+    state.addingEntry=adding;
     for (int id : browseControls) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
     EnableWindow(GetDlgItem(dialog,IDC_SEARCH),FALSE);
     for (int id : copyControls) ShowWindow(GetDlgItem(dialog,id),SW_SHOW);
     SendDlgItemMessageW(dialog,IDC_COPY_FIELD,CB_SETCURSEL,0,0);
     SendDlgItemMessageW(dialog,IDC_COPY_VALUE,EM_SETPASSWORDCHAR,0,0);
-    SetDlgItemTextW(dialog,IDC_STATUS,L"Editing a separate copy. Enter an absolute local folder.");
-    SetFocus(GetDlgItem(dialog,IDC_COPY_FIELD));
+    SetDlgItemTextW(dialog,IDC_COPY_VALUE_LABEL,adding ? L"&Title" : L"&New value");
+    SetDlgItemTextW(dialog,IDC_COPY_CANCEL,adding ? L"&Cancel add" : L"&Cancel edit");
+    if (adding) {
+        for (int id : {IDC_COPY_FIELD_LABEL,IDC_COPY_FIELD}) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
+        for (int id : addControls) ShowWindow(GetDlgItem(dialog,id),SW_SHOW);
+    }
+    SetDlgItemTextW(dialog,IDC_STATUS,adding ? L"Adding an entry to a separate copy. Enter an absolute local folder." :
+        L"Editing a separate copy. Enter an absolute local folder.");
+    SetFocus(GetDlgItem(dialog,adding ? IDC_COPY_VALUE : IDC_COPY_FIELD));
 }
 
 // Bounded temporary UTF-16 and byte buffers are erased even on conversion failure.
@@ -517,7 +556,8 @@ static bool ReadCopyLocation(HWND dialog,int id,std::array<wchar_t,N>& output)
 
 static void SaveCopyEdit(HWND dialog,DialogState& state)
 {
-    if (!state.copyEditing || state.pending || !state.selected || GetActiveWindow()!=dialog) return;
+    const bool adding=state.addingEntry;
+    if (!state.copyEditing || state.pending || (!adding && !state.selected) || GetActiveWindow()!=dialog) return;
     const auto source=state.vault->copySource();
     if (!source) return;
     auto work=std::make_shared<UnlockWork>();
@@ -530,30 +570,51 @@ static void SaveCopyEdit(HWND dialog,DialogState& state)
         return;
     }
     const std::filesystem::path destination(folder.data());
-    if (choice<0 || choice>3 || !destination.is_absolute() || !creation::validName(name.data()) ||
+    if ((!adding && (choice<0 || choice>3)) || !destination.is_absolute() || !creation::validName(name.data()) ||
         !ReadCopySecret(dialog,IDC_COPY_VALUE,work->copyValue,work->copyLength) ||
         !ReadCopySecret(dialog,IDC_COPY_MASTER,work->key,work->keyLength) || work->keyLength==0 ||
-        ((choice==0 || choice==3) && work->copyLength==0)) {
+        ((adding || choice==0 || choice==3) && work->copyLength==0)) {
         ClearCopyField(dialog,IDC_COPY_MASTER);
         SetDlgItemTextW(dialog,IDC_STATUS,L"Enter a local folder, valid name, field value and master password.");
         return;
     }
+    if (adding) {
+        constexpr std::array fields{IDC_ADD_USERNAME,IDC_ADD_URL,IDC_ADD_PASSWORD};
+        for (size_t i=0;i<fields.size();++i) {
+            if (!ReadCopySecret(dialog,fields.at(i),work->newFields.at(i),work->newLengths.at(i))) {
+                ClearCopyField(dialog,IDC_COPY_MASTER);
+                SetDlgItemTextW(dialog,IDC_STATUS,L"One of the new entry fields exceeds the supported size.");
+                return;
+            }
+        }
+    }
     work->copyEditRequested=true;
     work->named=registration::Intent{registration::Kind::add,name.data()};
-    const auto id=*state.selected;
+    const auto id=state.selected;
     const auto field=static_cast<uint32_t>(choice+1);
     state.pending=work;
     EndCopyEdit(dialog,state);
     EnableWindow(GetDlgItem(dialog,IDC_COPY_EDIT),FALSE);
+    EnableWindow(GetDlgItem(dialog,IDC_ADD_ENTRY),FALSE);
     EnableWindow(GetDlgItem(dialog,IDC_ENTRIES),FALSE);
     EnableWindow(GetDlgItem(dialog,IDC_GROUP_NAV),FALSE);
     EnableWindow(GetDlgItem(dialog,IDC_GO_TO_GROUP),FALSE);
     SetDlgItemTextW(dialog,IDC_STATUS,L"Authenticating and saving separate encrypted copy...");
     try {
-        state.ordinaryWorker = std::jthread([work,source,id,field,destination] {
-            work->creationResult=creation::editCopy(destination,work->named->value,{*source,id,field,
-                work->copyValue.data(),work->copyLength,work->key.data(),work->keyLength},&work->cancelled);
-            SecureZeroMemory(work->copyValue.data(),work->copyValue.size());
+        state.ordinaryWorker = std::jthread([work,source,id,field,destination,adding] {
+            if (adding) {
+                const auto input=[&](size_t index) -> commonsafe_utf8_input {
+                    return {work->newFields.at(index).data(),work->newLengths.at(index)};
+                };
+                const commonsafe_ordinary_entry_draft draft{
+                    {work->copyValue.data(),work->copyLength},input(0),input(1),input(2)};
+                work->creationResult=creation::addEntryCopy(destination,work->named->value,{*source,draft,
+                    work->key.data(),work->keyLength},&work->cancelled);
+            } else if (id) {
+                work->creationResult=creation::editCopy(destination,work->named->value,{*source,*id,field,
+                    work->copyValue.data(),work->copyLength,work->key.data(),work->keyLength},&work->cancelled);
+            }
+            work->clearCopyFields();
             SecureZeroMemory(work->key.data(),work->key.size());
             work->finished.store(true,std::memory_order_release);
         });
@@ -624,6 +685,7 @@ static void ShowEntry(HWND dialog, DialogState& state, LPARAM row)
     EnableWindow(GetDlgItem(dialog, IDC_SHOW_CODE), allowReveal);
     EnableWindow(GetDlgItem(dialog,IDC_COPY_EDIT),state.selected.has_value() &&
         !state.pending && state.vault->copySource().has_value());
+    EnableWindow(GetDlgItem(dialog,IDC_ADD_ENTRY),!state.pending && state.vault->copySource().has_value());
 #endif
 }
 
@@ -2426,7 +2488,7 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         UpdateDraftControls(dialog, state);
 #else
         StyleWorkspace(dialog, state);
-        for (int id : {IDC_COPY_VALUE,IDC_COPY_MASTER}) {
+        for (int id : {IDC_COPY_VALUE,IDC_COPY_MASTER,IDC_ADD_USERNAME,IDC_ADD_URL,IDC_ADD_PASSWORD}) {
             if (!SetWindowSubclass(GetDlgItem(dialog,id),ProtectPasswordControl,2,0)) state.protectionReady=false;
             SendDlgItemMessageW(dialog,id,EM_SETLIMITTEXT,1024,0);
         }
@@ -2465,7 +2527,7 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
     if (message == WM_SIZE && (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED)) {
         if (!desktop_layout::resize(dialog)) return FALSE;
-        if (state->copyEditing && !PlaceCopyControls(dialog)) LockVault(dialog,*state);
+        if (state->copyEditing && !PlaceCopyControls(dialog,state->addingEntry)) LockVault(dialog,*state);
         return TRUE;
     }
 #endif
@@ -2625,7 +2687,8 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         // A rejected native paste/keystroke must not leave a savable truncated prefix.
         if (state->copyEditing && HIWORD(wParam)==EN_MAXTEXT &&
             (LOWORD(wParam)==IDC_COPY_VALUE || LOWORD(wParam)==IDC_COPY_MASTER ||
-             LOWORD(wParam)==IDC_COPY_FOLDER || LOWORD(wParam)==IDC_COPY_NAME)) {
+             LOWORD(wParam)==IDC_COPY_FOLDER || LOWORD(wParam)==IDC_COPY_NAME ||
+             LOWORD(wParam)==IDC_ADD_USERNAME || LOWORD(wParam)==IDC_ADD_URL || LOWORD(wParam)==IDC_ADD_PASSWORD)) {
             EndCopyEdit(dialog,*state);
             SetDlgItemTextW(dialog,IDC_STATUS,L"Copy input exceeds the supported limit. No copy saved.");
             return TRUE;
@@ -2636,8 +2699,11 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         case IDC_COPY_EDIT:
             if (HIWORD(wParam)==BN_CLICKED) BeginCopyEdit(dialog,*state);
             return TRUE;
+        case IDC_ADD_ENTRY:
+            if (HIWORD(wParam)==BN_CLICKED) BeginCopyEdit(dialog,*state,true);
+            return TRUE;
         case IDC_COPY_FIELD:
-            if (HIWORD(wParam)==CBN_SELCHANGE && state->copyEditing) {
+            if (HIWORD(wParam)==CBN_SELCHANGE && state->copyEditing && !state->addingEntry) {
                 ClearCopyField(dialog,IDC_COPY_VALUE);
                 const auto choice=SendDlgItemMessageW(dialog,IDC_COPY_FIELD,CB_GETCURSEL,0,0);
                 SendDlgItemMessageW(dialog,IDC_COPY_VALUE,EM_SETPASSWORDCHAR,choice==3 ? L'*' : 0,0);
@@ -2646,9 +2712,11 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
             return TRUE;
         case IDC_COPY_CANCEL:
             if (HIWORD(wParam)==BN_CLICKED && state->copyEditing) {
+                const bool adding=state->addingEntry;
                 EndCopyEdit(dialog,*state);
-                SetDlgItemTextW(dialog,IDC_STATUS,L"Edit cancelled. Original unchanged.");
-                SetFocus(GetDlgItem(dialog,IDC_COPY_EDIT));
+                SetDlgItemTextW(dialog,IDC_STATUS,adding ? L"Add cancelled. Original unchanged." :
+                    L"Edit cancelled. Original unchanged.");
+                SetFocus(GetDlgItem(dialog,adding ? IDC_ADD_ENTRY : IDC_COPY_EDIT));
             }
             return TRUE;
         case IDC_COPY_SAVE:

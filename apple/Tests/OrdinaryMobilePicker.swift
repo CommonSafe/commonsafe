@@ -119,25 +119,56 @@ enum OrdinaryMobilePicker {
         visible(local, timeout: 5)?.tap()
     }
 
+    private static func fileRows(_ app: XCUIApplication, filename: String) -> XCUIElementQuery {
+        let stem = (filename as NSString).deletingPathExtension
+        let predicate = NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label == %@",
+                                    filename, filename + ",", stem)
+        return app.descendants(matching: .any).matching(predicate)
+    }
+
+    private static func availableFile(_ files: XCUIElementQuery, timeout: TimeInterval) -> XCUIElement? {
+        guard files.firstMatch.waitForExistence(timeout: timeout) else { return nil }
+        // XCTest scrolls the exact native cell into view on tap. An offscreen file is not missing.
+        return files.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? files.firstMatch
+    }
+
+    static func selectFileFromFolder(_ app: XCUIApplication, filename: String, destination: String) throws {
+        let files = fileRows(app, filename: filename)
+        if availableFile(files, timeout: 3) == nil { try navigateFolder(app, destination: destination) }
+        if availableFile(files, timeout: 5) == nil {
+            // Files can virtualize a crowded grid or retain an old provider listing.
+            // Search for the unique fictional filename through the actual native picker.
+            let search = app.searchFields["Search"].firstMatch
+            guard search.waitForExistence(timeout: 5), search.isHittable else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            search.tap()
+            search.typeText((filename as NSString).deletingPathExtension)
+        }
+        guard let file = availableFile(files, timeout: 10) else {
+            XCTFail("Expected fictional ciphertext row was not visible in the requested folder.")
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        file.tap()
+        try finishFileSelection(app, filename: filename)
+    }
+
     static func chooseFile(_ app: XCUIApplication, choose: XCUIElement,
                            filename: String) throws {
         guard choose.waitForExistence(timeout: 5), choose.isHittable else { throw CocoaError(.fileReadUnknown) }
         choose.tap()
-        let stem = (filename as NSString).deletingPathExtension
-        let predicate = NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label == %@",
-                                    filename, filename + ",", stem)
-        let files = app.descendants(matching: .cell).matching(predicate)
-        if let file = visible(files, timeout: 5) {
+        let files = fileRows(app, filename: filename)
+        if let file = availableFile(files, timeout: 5) {
             file.tap()
             try finishFileSelection(app, filename: filename)
             return
         }
         browseLocal(app)
-        if visible(files, timeout: 5) == nil {
+        if availableFile(files, timeout: 5) == nil {
             let downloads = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Downloads"))
             visible(downloads, timeout: 5)?.tap()
         }
-        guard let file = visible(files, timeout: 10) else {
+        guard let file = availableFile(files, timeout: 10) else {
             let chooserAvailable = choose.exists && choose.isEnabled
             let cancel = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Cancel"))
             let pickerVisible = cancel.firstMatch.exists
