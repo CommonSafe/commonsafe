@@ -806,6 +806,29 @@ try {
     })
     if ([OrdinaryNamesTest]::Text($search) -cne $originalCorpusTitle -or
         [OrdinaryNamesTest]::Query($tree,0x110A,9,0) -ne $selected) { throw 'Resize lost search or selection' }
+    $resizeFolder = Join-Path $env:RUNNER_TEMP ('commonsafe-resize-' + [guid]::NewGuid().ToString('N'))
+    [void](New-Item -ItemType Directory -Path $resizeFolder)
+    Invoke-CopyDraft -Title 'Preserve fictional draft' -Name 'Resize-copy' -Folder $resizeFolder -FixtureKey $publicCorpusKey
+    foreach ($width in 600,340) {
+        Invoke-OwnedResize -Root $root -Width $width -Height 340
+        [void](Wait-Condition -Description 'resized protected edit form and lock retained' -Check {
+            Test-PaneControlVisibility -Root $root -Visible @(1002,2,1125,1132,1133) -Hidden @(1006,1102,1142)
+        })
+        $draft = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,1125)
+        $lock = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,1002)
+        if ([OrdinaryNamesTest]::Text($draft) -cne 'Preserve fictional draft' -or
+            [OrdinaryNamesTest]::IsWindowEnabled($search) -or -not [OrdinaryNamesTest]::IsWindowEnabled($lock)) {
+            throw 'Resize lost unsaved edit or exposed competing navigation'
+        }
+    }
+    Invoke-ControlButton -Parent $root -Id 1133
+    Wait-Status -Text 'Edit cancelled. Original unchanged.'
+    [void](Wait-Condition -Description 'cancel restored narrow details' -Check {
+        Test-PaneControlVisibility -Root $root -Visible @(1002,2,1007,1121,1142) -Hidden @(1006,1102,1125,1132,1133)
+    })
+    if ((Get-ChildItem -LiteralPath $resizeFolder -Force).Count -ne 0 -or
+        [OrdinaryNamesTest]::Query($tree,0x110A,9,0) -ne $selected) { throw 'Draft cancel changed selection or published a file' }
+    Write-Output 'PASS actual native draft survives two resizes; explicit cancel returns to original details'
     Invoke-Lock
     Invoke-Close
     Write-Output 'PASS actual ordinary narrow pane navigation, selection, search, concealment, Enter reads, resize and lock'
