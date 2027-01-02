@@ -109,18 +109,7 @@ struct OrdinaryVaultMatrixHeadless {
         guard let reader = VaultSession.prepareUnlock(password: publicCorpusKey)?(reopened),
               let groups = reader.entriesByGroup(matching: "") else { throw CocoaError(.fileReadCorruptFile) }
         precondition(groups.isEmpty && commonsafe_can_edit(reader.handle) == 0)
-        var generation = UUID()
-        let originalGeneration = generation
-        var lateNotice: OrdinaryLatePublicationNotice?
-        let scope = OrdinaryPublicationScope(stillCurrent: { generation == originalGeneration },
-                                             recordLate: { lateNotice = $0 })
-        let lateFile = try VaultFileCreation.publish(different, named: "Late", in: directory)
-        generation = UUID() // Model lock after exclusive publication but before completion is delivered.
-        precondition(scope.disposition(cancelled: true) == .late)
-        scope.recordLate(.saved)
-        let lateBytes = try Data(contentsOf: lateFile)
-        precondition(lateBytes == different && lateNotice == .saved)
-        print("PASS encrypted publication surviving late lock is acknowledged without a registration grant")
+        try checkLateCreationPublication(in: directory, ciphertext: different)
         print("PASS new local file publication, no replacement, cancellation, clean directory and reopen")
     }
 
@@ -270,4 +259,19 @@ struct OrdinaryVaultMatrixHeadless {
         precondition(unchanged == original, profile)
         print("PASS \(profile): native read-only browse, stable entry selection and unchanged file")
     }
+}
+
+private func checkLateCreationPublication(in directory: URL, ciphertext: Data) throws {
+    var generation = UUID()
+    let originalGeneration = generation
+    var lateNotice: OrdinaryLatePublicationNotice?
+    let scope = OrdinaryPublicationScope(stillCurrent: { generation == originalGeneration },
+                                         recordLate: { lateNotice = $0 })
+    let lateFile = try VaultFileCreation.publish(ciphertext, named: "Late", in: directory)
+    generation = UUID() // Model lock after exclusive publication but before completion is delivered.
+    precondition(scope.disposition(cancelled: true) == .late)
+    scope.recordLate(.saved)
+    let lateBytes = try Data(contentsOf: lateFile)
+    precondition(lateBytes == ciphertext && lateNotice == .saved)
+    print("PASS encrypted publication surviving late lock is acknowledged without a registration grant")
 }

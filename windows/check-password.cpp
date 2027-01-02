@@ -39,7 +39,7 @@ static int check(HWND window, const char* action) {
         HRESULT result = pattern->get_CurrentValue(&value);
         bool exposed = SysStringLen(value) != 0;
         SysFreeString(value);
-        if (exposed || (FAILED(result) && result != E_ACCESSDENIED && result != UIA_E_NOTSUPPORTED)) return 1;
+        if (exposed || (FAILED(result) && result != E_ACCESSDENIED && result != static_cast<HRESULT>(UIA_E_NOTSUPPORTED))) return 1;
     }
     return 0;
 }

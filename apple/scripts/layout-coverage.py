@@ -12,24 +12,28 @@ APPLE = Path(__file__).resolve().parents[1]
 SYNTHETIC = ("-D", "COMMONSAFE_SYNTHETIC_EDITOR")
 # Keep the inputs explicit even if check-layout.sh grows more suites.
 SUITES = (
-    ("MobileEntryRow", "MobileEntryRowHeadless", ()),
-    ("MobileSearchFieldChrome", "MobileSearchFieldChromeHeadless", ()),
-    ("MobileWorkspaceWidth", "MobileWorkspaceWidthHeadless", ()),
-    ("DesktopWorkspaceLayout", "DesktopWorkspaceLayoutHeadless", ()),
-    ("ImportPresentation", "ImportLayoutHeadless", SYNTHETIC),
-    ("CheckupPresentation", "CheckupPresentationHeadless", SYNTHETIC),
+    (("MobileEntryRow",), "MobileEntryRowHeadless", ()),
+    (("MobileSearchFieldChrome",), "MobileSearchFieldChromeHeadless", ()),
+    (("MobileWorkspaceWidth",), "MobileWorkspaceWidthHeadless", ()),
+    (
+        ("DesktopWorkspaceLayout", "DesktopPalette"),
+        "DesktopWorkspaceLayoutHeadless",
+        (),
+    ),
+    (("ImportPresentation",), "ImportLayoutHeadless", SYNTHETIC),
+    (("CheckupPresentation",), "CheckupPresentationHeadless", SYNTHETIC),
 )
 
 
 def measure(build):
     objects, profiles, components, harnesses = [], [], set(), set()
-    for view, test, flags in SUITES:
-        component = APPLE / "App" / f"{view}.swift"
+    for views, test, flags in SUITES:
+        sources = tuple(APPLE / "App" / f"{view}.swift" for view in views)
         harness = APPLE / "Tests" / f"{test}.swift"
-        for source in (component, harness):
+        for source in (*sources, harness):
             if source.resolve(strict=True) != source:
                 raise SystemExit(f"Unexpected layout source link: {source}")
-        components.add(component)
+        components.update(sources)
         harnesses.add(harness)
         binary = build / test
         profile = build / f"{test}.profraw"
@@ -49,7 +53,7 @@ def measure(build):
                 "-profile-generate",
                 "-profile-coverage-mapping",
                 *flags,
-                component,
+                *sources,
                 harness,
                 "-o",
                 binary,
@@ -96,14 +100,14 @@ def valid_counts(row):
 def summarize(files, components, harnesses):
     summaries = {Path(row["filename"]): row["summary"] for row in files}
     if (
-        len(components) != 6
+        len(components) != 7
         or len(harnesses) != 6
-        or len(files) != 12
-        or len(summaries) != 12
+        or len(files) != 13
+        or len(summaries) != 13
         or summaries.keys() != components | harnesses
     ):
         raise SystemExit(
-            "Expected exactly six distinct layout components and six harnesses"
+            "Expected exactly seven distinct layout source files and six harnesses"
         )
     counts = []
     for metric in ("regions", "functions", "lines"):
@@ -132,4 +136,4 @@ if __name__ == "__main__":
         except subprocess.CalledProcessError as error:
             print(error, file=sys.stderr)
             raise SystemExit(error.returncode if error.returncode > 0 else 1) from None
-    print("macOS SwiftUI · six fictional layout components only · LLVM mapped", summary)
+    print("macOS SwiftUI · six fictional layout suites only · LLVM mapped", summary)

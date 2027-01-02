@@ -1,8 +1,9 @@
 """Independent readback of the fictional native comparison candidate."""
-from importlib.metadata import version
+
 import hashlib
 import io
 import sys
+from importlib.metadata import version
 
 from pykeepass import PyKeePass
 
@@ -46,4 +47,6 @@ assert files["evidence.txt"] == b"Fictional comparison attachment <literal>.\n"
 assert files["evidence.txt (2)"] == b"Different fictional comparison attachment.\n"
 assert files["inactive.html"] == b"<p>Fictional inactive attachment.</p>\n"
 assert len(files) == 3
-print("PASS PyKeePass confirmed the kept identity, intact credential bundle, multiline notes and distinct attachments")
+print(
+    "PASS PyKeePass confirmed the kept identity, intact credential bundle, multiline notes and distinct attachments"
+)

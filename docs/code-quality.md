@@ -185,10 +185,9 @@ The Linux fast-feedback workflow provisions these pinned tools from verified
 release SHA-256 digests and runs the same command before existing quick
 checks. No existing verification is removed.
 
-## Python CI helper lint
+## Python source lint
 
-The Linux fast-feedback job checks Python CI helpers and the Apple layout
-coverage helper using Ruff 0.17.8
+The Linux fast-feedback job checks first-party Python sources using Ruff 0.17.8
 from the version- and hash-pinned Linux wheel in
 `ci/requirements-linux-lint.txt`. From the repository root, with the same
 Ruff version installed, run:
@@ -197,14 +196,14 @@ Ruff version installed, run:
 sh ci/check-python-style.sh
 ```
 
-This entry point requires lint and formatting to pass for the complete
-`ci/` Python helper scope and `apple/scripts/layout-coverage.py`. Its McCabe
-complexity limit is 10; cognitive
-complexity remains separately checked by Sonar. Python fixture and crate
-test scripts are not covered by this initial helper gate; their qualification
-remains outstanding. Existing tests and required workflows are unchanged.
+This entry point requires lint and formatting to pass for every tracked or
+new, non-ignored first-party Python source, including Apple tooling, CI helpers,
+crate tests and fixture generators. Git scope excludes only vendored upstream
+code and ignored build output. Its McCabe complexity limit is 10; cognitive
+complexity remains separately checked by Sonar. Existing tests and required
+workflows are unchanged.
 
-## PowerShell CI helper lint
+## PowerShell source lint
 
 From the repository root on Windows in PowerShell 7 with Git and PSResourceGet, save
 Microsoft's PSScriptAnalyzer once to a private directory outside the checkout.
@@ -218,26 +217,22 @@ if ((Get-AuthenticodeSignature -LiteralPath $manifest).Status -ne 'Valid') {
 }
 ```
 
-For the initial local gate, prepend that directory in the current session
-and run the CI helper check. Run the checker tests separately.
+For the full local gate, prepend that directory in the current session
+and run the source check and checker tests.
 
 ```powershell
 $env:PSModulePath = (Resolve-Path ../modules).Path + [IO.Path]::PathSeparator + $env:PSModulePath
-pwsh -NoProfile -File ci/check-powershell.ps1 -CiOnly
+pwsh -NoProfile -File ci/check-powershell.ps1
 pwsh -NoProfile -File ci/test-powershell.ps1
 ```
 
-The gate covers all PowerShell files under `ci/`, including the checker and
-its tests. The separate full audit includes the Windows scripts and still
-fails on outstanding findings. Run it without the scope switch.
-
-```powershell
-pwsh -NoProfile -File ci/check-powershell.ps1
-```
-
-Both commands statically analyze working copies of tracked and nonignored
-new `.ps1`, `.psm1` and `.psd1` files recursively. Stage deletions first.
-Neither checks inline workflow commands. Both require version 1.25.0 and
+The Windows client workflow runs this full check before its existing build and
+tests. The same pinned analyzer and signature check are used on the runner.
+The checker statically analyzes working copies of tracked and nonignored new
+`.ps1`, `.psm1` and `.psd1` files recursively. Stage deletions first.
+The optional `-CiOnly` switch is available for focused troubleshooting but is
+not used by the required CI gate.
+The static source check does not check inline workflow commands. It requires version 1.25.0 and
 use the same built-in rules with default settings. All diagnostics count,
 including information and suppressed results. Exit 0 indicates clean input,
 1 indicates findings and 2 indicates a setup or inventory failure.

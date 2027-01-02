@@ -1,13 +1,13 @@
 """Independent readback of CommonSafe's disposable spreadsheet staging fixture."""
+
 import hashlib
 import json
+import sys
 from importlib.metadata import version
 from pathlib import Path
-import sys
 
 from lxml import etree
 from pykeepass import PyKeePass
-
 
 PASSWORD = "CommonSafe fictional staging test only"
 FIELDS = (
@@ -45,14 +45,20 @@ def main():
             group.findtext("Name"): group.findtext("UUID")
             for group in tree.xpath("Root/Group/Group")
         }
+
     assert group_ids(before) == group_ids(after)
     new_entries = after.xpath("Root/Group/Group/Entry")
     assert len(new_entries) == len(rows)
-    assert len({entry.findtext("UUID") for entry in [retained, *new_entries]}) == len(rows) + 1
+    assert (
+        len({entry.findtext("UUID") for entry in [retained, *new_entries]})
+        == len(rows) + 1
+    )
     for row in rows:
         [entry] = [
-            entry for entry in new_entries
-            if value(entry, "UserName")[0] == row[2] and value(entry, "Password")[0] == row[3]
+            entry
+            for entry in new_entries
+            if value(entry, "UserName")[0] == row[2]
+            and value(entry, "Password")[0] == row[3]
         ]
         assert entry.getparent().findtext("Name") == row[5]
         for key, column, protected in FIELDS:

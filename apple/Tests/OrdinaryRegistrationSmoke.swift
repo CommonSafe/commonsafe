@@ -5,12 +5,6 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
     // Documented public key for the fixed ordinary compatibility corpus.
     private let publicCorpusKey = "commonsafe-corpus"
 
-    private func fictionalURL(scheme: String = "https", host: String = "example.invalid") throws -> String {
-        var components = URLComponents()
-        components.scheme = scheme
-        components.host = host
-        return try XCTUnwrap(components.string)
-    }
     func testNamedRegistrationRequiresExplicitReselectionAfterRelaunch() throws {
         continueAfterFailure = false
         let original = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "4.1-aes-argon2id", withExtension: "kdbx"))
@@ -161,41 +155,6 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         }
     }
 
-    private struct EmptyAddFixture {
-        let directory: URL
-        let originalName: String
-        let copyName: String
-        let original: URL
-        let copy: URL
-        let source: Data
-    }
-
-    private func withEmptyOrdinaryVault(_ exercise: (XCUIApplication, EmptyAddFixture) throws -> Void) throws {
-        continueAfterFailure = false
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("CS83-add-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let originalName = "CS83-empty-" + String(UUID().uuidString.prefix(8))
-        let copyName = "CS83-populated-" + String(UUID().uuidString.prefix(8))
-        let original = directory.appendingPathComponent(originalName + ".kdbx")
-        let copy = directory.appendingPathComponent(copyName + ".kdbx")
-        let app = XCUIApplication()
-        app.launch()
-        defer { app.terminate() }
-        try createVault(app, folder: directory, label: originalName)
-        XCTAssertTrue(app.staticTexts["New local vault created. Choose its file by name to unlock."]
-            .waitForExistence(timeout: 15))
-        let source = try Data(contentsOf: original)
-        app.buttons["Back to vault chooser"].click()
-        try openOrdinary(app, label: originalName, file: original)
-        XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
-        let fixture = EmptyAddFixture(directory: directory, originalName: originalName, copyName: copyName,
-                                      original: original, copy: copy, source: source)
-        try exercise(app, fixture)
-    }
-
     func testExistingOrdinaryVaultAddsEntryWithoutLosingExistingEntries() throws {
         continueAfterFailure = false
         let corpus = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "4.1-aes-argon2id", withExtension: "kdbx"))
@@ -245,6 +204,51 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), before)
         XCTAssertEqual(try Data(contentsOf: corpus), before)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 2)
+    }
+}
+
+// Shared workflow operations used by the test cases above.
+extension OrdinaryRegistrationSmoke {
+    private func fictionalURL(scheme: String = "https", host: String = "example.invalid") throws -> String {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = host
+        return try XCTUnwrap(components.string)
+    }
+
+    private struct EmptyAddFixture {
+        let directory: URL
+        let originalName: String
+        let copyName: String
+        let original: URL
+        let copy: URL
+        let source: Data
+    }
+
+    private func withEmptyOrdinaryVault(_ exercise: (XCUIApplication, EmptyAddFixture) throws -> Void) throws {
+        continueAfterFailure = false
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CS83-add-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let originalName = "CS83-empty-" + String(UUID().uuidString.prefix(8))
+        let copyName = "CS83-populated-" + String(UUID().uuidString.prefix(8))
+        let original = directory.appendingPathComponent(originalName + ".kdbx")
+        let copy = directory.appendingPathComponent(copyName + ".kdbx")
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        try createVault(app, folder: directory, label: originalName)
+        XCTAssertTrue(app.staticTexts["New local vault created. Choose its file by name to unlock."]
+            .waitForExistence(timeout: 15))
+        let source = try Data(contentsOf: original)
+        app.buttons["Back to vault chooser"].click()
+        try openOrdinary(app, label: originalName, file: original)
+        XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
+        let fixture = EmptyAddFixture(directory: directory, originalName: originalName, copyName: copyName,
+                                      original: original, copy: copy, source: source)
+        try exercise(app, fixture)
     }
 
     private func selectOnlyOrdinaryEntry(_ app: XCUIApplication, title: String) throws {
@@ -381,6 +385,5 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         XCTAssertTrue(choose.waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["masterPassword"].firstMatch.exists)
     }
-
 }
 #endif

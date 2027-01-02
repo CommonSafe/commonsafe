@@ -1,4 +1,5 @@
 """Build only fictional OOXML test archives, with deterministic ZIP metadata."""
+
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
@@ -30,15 +31,19 @@ def parts():
         "</sheets></workbook>"
     )
     root = f'<Relationships xmlns="{RELS}"><Relationship Id="main" Type="{OFFICE}/officeDocument" Target="doc/ledger.xml"/></Relationships>'
-    relationships = f'<Relationships xmlns="{RELS}">' + "".join(
-        f'<Relationship Id="{key}" Type="{OFFICE}/{kind}" Target="{target}"/>'
-        for key, kind, target in [
-            ("other", "worksheet", "tabs/alpha.xml"),
-            ("strings", "sharedStrings", "text.xml"),
-            ("family", "worksheet", "tabs/zeta.xml"),
-            ("styles", "styles", "style.xml"),
-        ]
-    ) + "</Relationships>"
+    relationships = (
+        f'<Relationships xmlns="{RELS}">'
+        + "".join(
+            f'<Relationship Id="{key}" Type="{OFFICE}/{kind}" Target="{target}"/>'
+            for key, kind, target in [
+                ("other", "worksheet", "tabs/alpha.xml"),
+                ("strings", "sharedStrings", "text.xml"),
+                ("family", "worksheet", "tabs/zeta.xml"),
+                ("styles", "styles", "style.xml"),
+            ]
+        )
+        + "</Relationships>"
+    )
     return {
         "[Content_Types].xml": (
             f'<Types xmlns="{TYPES}">'
@@ -72,15 +77,60 @@ write("path", {**base, "../fixture.xml": b"fictional"})
 write("collision", {**base, "doc/TABS/alpha.xml": b"fixture"})
 write("oversized", {**base, "doc/tabs/alpha.xml": b" " * (512 * 1024 + 1)})
 book_rels = "doc/_rels/ledger.xml.rels"
-write("external", {**base, book_rels: base[book_rels].replace('Target="tabs/zeta.xml"', 'TargetMode="External" Target="https://fixture.invalid/sheet.xml"')})
-write("target-path", {**base, book_rels: base[book_rels].replace('Target="tabs/zeta.xml"', 'Target="../tabs/zeta.xml"')})
-write("macro", {**base, "[Content_Types].xml": base["[Content_Types].xml"].replace(f"{MIME}sheet.main+xml", "application/vnd.ms-excel.sheet.macroEnabled.main+xml")})
+write(
+    "external",
+    {
+        **base,
+        book_rels: base[book_rels].replace(
+            'Target="tabs/zeta.xml"',
+            'TargetMode="External" Target="https://fixture.invalid/sheet.xml"',
+        ),
+    },
+)
+write(
+    "target-path",
+    {
+        **base,
+        book_rels: base[book_rels].replace(
+            'Target="tabs/zeta.xml"', 'Target="../tabs/zeta.xml"'
+        ),
+    },
+)
+write(
+    "macro",
+    {
+        **base,
+        "[Content_Types].xml": base["[Content_Types].xml"].replace(
+            f"{MIME}sheet.main+xml",
+            "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+        ),
+    },
+)
 write("active", {**base, "doc/unreconciled.xml": b"fictional"})
 original = base["doc/tabs/zeta.xml"]
-write("formula", {**base, "doc/tabs/zeta.xml": original.replace(b"1+0", b'WEBSERVICE("https://fixture.invalid")')})
+write(
+    "formula",
+    {
+        **base,
+        "doc/tabs/zeta.xml": original.replace(
+            b"1+0", b'WEBSERVICE("https://fixture.invalid")'
+        ),
+    },
+)
 write("xml", {**base, "doc/tabs/alpha.xml": b"<!DOCTYPE worksheet><worksheet/>"})
-write("wrong-namespace", {**base, "doc/ledger.xml": base["doc/ledger.xml"].replace(OFFICE, "urn:fixture:incorrect")})
-write("oversized-total", {
-    key: b" " * (512 * 1024) if index < 5 else value
-    for index, (key, value) in enumerate(base.items())
-})
+write(
+    "wrong-namespace",
+    {
+        **base,
+        "doc/ledger.xml": base["doc/ledger.xml"].replace(
+            OFFICE, "urn:fixture:incorrect"
+        ),
+    },
+)
+write(
+    "oversized-total",
+    {
+        key: b" " * (512 * 1024) if index < 5 else value
+        for index, (key, value) in enumerate(base.items())
+    },
+)

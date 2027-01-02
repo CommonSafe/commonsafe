@@ -1,4 +1,5 @@
 """Generate a fresh synthetic corpus. Run from any directory with PyKeePass installed."""
+
 import argparse
 import os
 import subprocess
@@ -35,12 +36,17 @@ def generate_namespaced_fixture(seed, output):
     entry = group.xpath("Entry[String[Key='UserName']/Value=' first <user> ']")[0]
     namespace = "urn:commonsafe:synthetic-extension"
     for label, parent in (
-        ("file", meta.getparent()), ("meta", meta), ("root", root),
-        ("group-times", group.find("Times")), ("entry", entry),
+        ("file", meta.getparent()),
+        ("meta", meta),
+        ("root", root),
+        ("group-times", group.find("Times")),
+        ("entry", entry),
         ("history", entry.find("History/Entry")),
         ("custom-data", meta.find("CustomData/Item")),
     ):
-        extension = etree.SubElement(parent, f"{{{namespace}}}Extension", nsmap={"ext": namespace})
+        extension = etree.SubElement(
+            parent, f"{{{namespace}}}Extension", nsmap={"ext": namespace}
+        )
         extension.text = f"unknown-{label}"
     for label, value in (
         ("protected-field", entry.find("String[Key='Protected extra']/Value")),
@@ -62,7 +68,9 @@ def generate_unknown_group_fixture(seed, output):
 def generate(output):
     subprocess.run(
         ["cargo", "run", "--locked", "--example", "generate_corpus", "--", output],
-        cwd=ROOT, check=True, timeout=180,
+        cwd=ROOT,
+        check=True,
+        timeout=180,
     )
     legacy = output / "3.1-aes-aes.kdbx"
     xc("db-create", "-q", "-p", "-t", "100", legacy, prompts=2)
@@ -80,7 +88,9 @@ def generate(output):
     assert PyKeePass(v40, password=MASTER).version == (4, 0)
 
     db = PyKeePass(seed, password=MASTER)
-    etree.SubElement(db.tree.find("Meta"), "CommonsafeFixtureExtension").text = "unknown-meta"
+    etree.SubElement(
+        db.tree.find("Meta"), "CommonsafeFixtureExtension"
+    ).text = "unknown-meta"
     entry = db.tree.xpath("//Entry[String[Key='UserName']/Value=' first <user> ']")[0]
     etree.SubElement(entry, "CommonsafeFixtureExtension").text = "unknown-entry"
     save(db, output / "4.1-unknown-xml.kdbx")
@@ -97,5 +107,7 @@ def generate(output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path, help="a new directory for synthetic fixtures")
+    parser.add_argument(
+        "output", type=Path, help="a new directory for synthetic fixtures"
+    )
     generate(parser.parse_args().output.resolve())

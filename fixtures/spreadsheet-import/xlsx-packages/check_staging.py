@@ -1,4 +1,5 @@
 """Independently reopen only the encrypted fictional workbook candidates."""
+
 import io
 import sys
 from importlib.metadata import version
@@ -28,7 +29,10 @@ assert not sys.stdin.buffer.read(1)
 [old] = original.xpath("Root/Group/Entry")
 [retained] = candidate.xpath("Root/Group/Entry")
 assert etree.tostring(old, method="c14n") == etree.tostring(retained, method="c14n")
-entries = {field(entry, "Title")[0]: entry for entry in candidate.xpath("Root/Group/Group/Entry")}
+entries = {
+    field(entry, "Title")[0]: entry
+    for entry in candidate.xpath("Root/Group/Group/Entry")
+}
 if sys.argv[1] == "family":
     assert set(entries) == {"Fixture Mail", "Fixture Bank"}
     mail, bank = entries["Fixture Mail"], entries["Fixture Bank"]
@@ -46,4 +50,6 @@ else:
     assert router.getparent().findtext("Name") == "Infrastructure"
     assert field(router, "Password") == ("=literal-password-000", True)
     assert field(router, "Recovery Code") == ("", True)
-print("PASS PyKeePass verified reviewed workbook text, protection, and original entry identity")
+print(
+    "PASS PyKeePass verified reviewed workbook text, protection, and original entry identity"
+)

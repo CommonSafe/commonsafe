@@ -202,7 +202,7 @@ extension SyntheticSyncHeadless {
             fileURLWithPath: "/private/tmp/commonsafe-library-test." + library.testID()!.uuidString.lowercased()
         )
         defer { try? FileManager.default.removeItem(at: directory) }
-        let password = "Fictional portable backup fixture only"
+        let password = UUID().uuidString
         let model = CreatedVaultModel(library: library)
         model.vaultLabel = "Fictional secure backup"
         model.password = password
@@ -243,7 +243,8 @@ extension SyntheticSyncHeadless {
         print("PASS native committed ciphertext and existing recovery draft stayed byte-identical")
 
         try checkIndependentPortableBackup(
-            [original, copy, draft] + (restoredBytes.map { [$0] } ?? []), restore: restore
+            [original, copy, draft] + (restoredBytes.map { [$0] } ?? []),
+            password: password, restore: restore
         )
     }
 
@@ -341,7 +342,9 @@ extension SyntheticSyncHeadless {
         return bytes
     }
 
-    private static func checkIndependentPortableBackup(_ snapshots: [Data], restore: Bool) throws {
+    private static func checkIndependentPortableBackup(
+        _ snapshots: [Data], password: String, restore: Bool
+    ) throws {
         if let executable = ProcessInfo.processInfo.environment["COMMONSAFE_PORTABLE_BACKUP_PYTHON"] {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: executable)
@@ -351,7 +354,8 @@ extension SyntheticSyncHeadless {
             process.terminationHandler = { _ in finished.signal() }
             process.standardInput = pipe
             try process.run()
-            for bytes in snapshots {
+            // The per-test fictional key is sent only through this private pipe.
+            for bytes in [Data(password.utf8)] + snapshots {
                 var size = UInt32(bytes.count).littleEndian
                 try pipe.fileHandleForWriting.write(contentsOf: withUnsafeBytes(of: &size) { Data($0) })
                 try pipe.fileHandleForWriting.write(contentsOf: bytes)

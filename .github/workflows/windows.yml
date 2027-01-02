@@ -13,6 +13,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check first-party PowerShell style
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $modules = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'commonsafe-psa')).FullName
+          Save-PSResource -Name PSScriptAnalyzer -Version '[1.25.0]' -Repository PSGallery -TrustRepository -Path $modules
+          $manifest = Join-Path $modules 'PSScriptAnalyzer/1.25.0/PSScriptAnalyzer.psd1'
+          if ((Get-AuthenticodeSignature -LiteralPath $manifest).Status -ne 'Valid') {
+              throw 'PSScriptAnalyzer manifest signature is not valid.'
+          }
+          $env:PSModulePath = $modules + [IO.Path]::PathSeparator + $env:PSModulePath
+          pwsh -NoProfile -File ci/check-powershell.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File ci/test-powershell.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prepare pinned Rust toolchain
         run: rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
       - name: Audit locked Rust dependencies
