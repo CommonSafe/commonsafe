@@ -188,6 +188,8 @@ jobs:
             --check-only --verify-created || verification_status=$?
           "$fixture_python" apple/scripts/prepare-ordinary-registration-fixture.py "$device" \
             --check-only --verify-edited || verification_status=$?
+          "$fixture_python" apple/scripts/prepare-ordinary-registration-fixture.py "$device" \
+            --check-only --verify-added || verification_status=$?
           test "$test_status" -eq 0
           test "$verification_status" -eq 0
           xcrun xcresulttool get test-results summary \

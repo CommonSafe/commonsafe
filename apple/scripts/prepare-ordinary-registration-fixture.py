@@ -138,11 +138,79 @@ def verify_edited_output(parent: Path, source: Path) -> None:
     )
 
 
+def single_added_fixture(folder: Path, prefix: str) -> Path:
+    files = list(folder.glob(prefix + "*.kdbx"))
+    if len(files) != 1:
+        raise ValueError(f"Expected exactly one fictional {prefix} output")
+    output = files[0]
+    if output.is_symlink() or not output.is_file() or output.stat().st_size > 1048576:
+        raise ValueError("Fictional Add Entry output is not a bounded local file")
+    return output
+
+
+def xml_model(element):
+    """Compare all existing XML content without depending on child serialization order."""
+    children = sorted((xml_model(child) for child in element), key=repr)
+    return element.tag, sorted(element.attrib.items()), element.text or "", children
+
+
+def verify_add_pair(
+    before_path: Path, after_path: Path, title: str, *, empty: bool
+) -> None:
+    from pykeepass import PyKeePass
+
+    public_corpus_key = "commonsafe-corpus"
+    before = PyKeePass(str(before_path), password=public_corpus_key)
+    after = PyKeePass(str(after_path), password=public_corpus_key)
+    if bool(before.entries) == empty:
+        raise ValueError("Unexpected initial fictional entry count")
+    identities = {entry.uuid for entry in before.entries}
+    added = [entry for entry in after.entries if entry.uuid not in identities]
+    if len(added) != 1 or len(after.entries) != len(identities) + 1:
+        raise ValueError("Add Entry did not preserve the entry count and identity")
+    entry = added[0]
+    if (entry.title, entry.username, entry.url) != (
+        title,
+        "fictional-user",
+        "https://example.invalid",
+    ):
+        raise ValueError("Add Entry did not preserve the intended fictional fields")
+    try:
+        uuid.UUID(entry.password)
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError(
+            "Generated fictional entry password was not preserved"
+        ) from None
+    if entry.group != after.root_group:
+        raise ValueError("New fictional entry was not placed in the root group")
+    entry._element.getparent().remove(entry._element)
+    if before.binaries != after.binaries or xml_model(
+        before.tree.getroot()
+    ) != xml_model(after.tree.getroot()):
+        raise ValueError("Add Entry altered preexisting fictional content")
+    print(
+        "PASS independent reader verified the added identity, fields and all original fictional content"
+    )
+
+
+def verify_added_outputs(parent: Path, source: Path) -> None:
+    folder = parent / "CS82-creation-destination"
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("Dedicated Add Entry folder unavailable")
+    original = single_added_fixture(folder, "CS83-empty-")
+    populated = single_added_fixture(folder, "CS83-populated-")
+    extended = single_added_fixture(folder, "CS83-extended-")
+    verify_add_pair(original, populated, "First fictional entry", empty=True)
+    verify_add_pair(source, extended, "New fictional corpus entry", empty=False)
+
+
 def verify_outputs(args: argparse.Namespace, parent: Path, source: Path) -> None:
     if args.verify_created:
         verify_created_output(parent)
     if args.verify_edited:
         verify_edited_output(parent, source)
+    if args.verify_added:
+        verify_added_outputs(parent, source)
 
 
 def main() -> None:
@@ -151,6 +219,7 @@ def main() -> None:
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--verify-created", action="store_true")
     parser.add_argument("--verify-edited", action="store_true")
+    parser.add_argument("--verify-added", action="store_true")
     parser.add_argument("--prepare-creation-folder", action="store_true")
     parser.add_argument("--prepare-edit-folder", action="store_true")
     args = parser.parse_args()
