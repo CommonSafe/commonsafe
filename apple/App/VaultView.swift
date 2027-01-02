@@ -28,12 +28,6 @@ struct VaultView: View {
     #endif
     @State private var idleDeadline: ContinuousClock.Instant?
     @State private var pendingWork: Task<Void, Never>?
-    private var idleTimeout: Duration {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--short-idle-timeout") { return .seconds(8) }
-        #endif
-        return .seconds(120)
-    }
     private var canShowVault: Bool {
         #if os(iOS)
         phase == .active && !isSceneCaptured
@@ -398,7 +392,7 @@ extension VaultView {
             lock()
             return false
         }
-        idleDeadline = now + idleTimeout
+        idleDeadline = now + ordinaryVaultIdleTimeout()
         return true
     }
 }
