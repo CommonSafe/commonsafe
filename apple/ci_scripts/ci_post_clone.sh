@@ -26,7 +26,8 @@ if ! command -v rustup >/dev/null 2>&1; then
     chmod 700 "$installer_dir/rustup-init"
     "$installer_dir/rustup-init" -y --no-modify-path --default-toolchain none
 fi
-rustup toolchain install 1.100.0 --profile minimal \
+# The host LLVM tools library is required by rust-objcopy during release stripping.
+rustup toolchain install 1.100.0 --profile minimal --component llvm-tools \
     --target aarch64-apple-ios --target aarch64-apple-ios-sim --target x86_64-apple-ios
 rustup run 1.100.0 cargo fetch --locked
 rustup run 1.100.0 rustc --version
