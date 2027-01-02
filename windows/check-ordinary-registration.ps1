@@ -14,6 +14,30 @@ Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public static class OrdinaryNamesTest {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32")]
+    private static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
+    [DllImport("user32")]
+    private static extern bool GetClientRect(IntPtr hwnd,out Rect rect);
+    [DllImport("user32")]
+    private static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int width,int height,uint flags);
+    public static bool ResizeClient(IntPtr hwnd,int width,int height) {
+        // The hosted MapDialogRect call across processes failed. Estimate
+        // its dialog-unit scale from the fixed 76 x 17 Close button, then use
+        // actual window/client extents. The pane assertions prove the result.
+        var close = GetDlgItem(hwnd,2);
+        if (close == IntPtr.Zero || !GetWindowRect(close,out Rect button) ||
+            !GetWindowRect(hwnd,out Rect frame) || !GetClientRect(hwnd,out Rect client)) return false;
+        int buttonWidth = button.Right-button.Left;
+        int buttonHeight = button.Bottom-button.Top;
+        if (buttonWidth <= 0 || buttonHeight <= 0) return false;
+        int clientWidth = (int)Math.Round(width*buttonWidth/76.0);
+        int clientHeight = (int)Math.Round(height*buttonHeight/17.0);
+        int frameWidth = frame.Right-frame.Left-client.Right+client.Left;
+        int frameHeight = frame.Bottom-frame.Top-client.Bottom+client.Top;
+        return SetWindowPos(hwnd,IntPtr.Zero,0,0,clientWidth+frameWidth,clientHeight+frameHeight,0x16);
+    }
     [DllImport("user32", CharSet=CharSet.Unicode)]
     public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr w, string text);
     [DllImport("user32",EntryPoint="SendMessageW")]
@@ -396,7 +420,7 @@ try {
 Assert-Unchanged
 
 # Ordinary read-first copy editing, using the actual main dialog and its existing lock boundary.
-function Select-OrdinaryEntry($Title) {
+function Select-OrdinaryEntry($Title,$SkipEditTabContract = $false) {
     $root = Get-AppRoot
     Invoke-Edit -Element (Wait-Control -Parent $root -Id 1005 -Class 'Edit') -Value $Title
     $tree = Wait-Control -Parent $root -Id 1006 -Class 'SysTreeView32'
@@ -419,8 +443,15 @@ function Select-OrdinaryEntry($Title) {
         $row = [OrdinaryNamesTest]::Query($handle,0x110A,1,$row)
     }
     if (-not $found) { throw 'Expected fictional entry identity not found among duplicate titles' }
+    $heading = Wait-Control -Parent $root -Id 1100 -Class 'Static'
+    # Native caption syntax doubles literal ampersands, while UI Automation must expose the original title.
+    if ([OrdinaryNamesTest]::Text($heading.Current.NativeWindowHandle) -cne $Title.Replace('&','&&')) {
+        throw 'Native entry title caption does not match the selected entry'
+    }
+    if ($heading.Current.Name -cne $Title) { throw 'Read-only entry title was not presented accessibly' }
     $edit = Wait-Control -Parent $root -Id 1121 -Class 'Button'
-    if ([OrdinaryNamesTest]::GetNextDlgTabItem($root.Current.NativeWindowHandle,$handle,$false) -ne
+    if (-not $SkipEditTabContract -and
+        [OrdinaryNamesTest]::GetNextDlgTabItem($root.Current.NativeWindowHandle,$handle,$false) -ne
         $edit.Current.NativeWindowHandle) { throw 'Edit copy action missing from native tab order' }
 }
 function Invoke-CopyDraft($Title,$Name,$Folder,$FixtureKey) {
@@ -711,3 +742,115 @@ try {
     $app.Dispose()
 }
 Assert-Unchanged
+
+# Real narrow workspace navigation; only the test-owned native ordinary window is resized.
+function Test-PaneControlVisibility($Root,$Visible,$Hidden) {
+    foreach ($id in $Visible) {
+        $control = [OrdinaryNamesTest]::GetDlgItem($Root.Current.NativeWindowHandle,$id)
+        if (-not $control -or -not [OrdinaryNamesTest]::IsWindowVisible($control)) {
+            return $false
+        }
+    }
+    foreach ($id in $Hidden) {
+        $control = [OrdinaryNamesTest]::GetDlgItem($Root.Current.NativeWindowHandle,$id)
+        if (-not $control -or [OrdinaryNamesTest]::IsWindowVisible($control)) {
+            return $false
+        }
+    }
+    return $true
+}
+function Invoke-OwnedResize($Root,$Width,$Height) {
+    if ($Root.Current.ProcessId -ne $app.Id -or
+        -not [OrdinaryNamesTest]::ResizeClient($Root.Current.NativeWindowHandle,$Width,$Height)) {
+        throw 'Could not resize the test-owned native window'
+    }
+}
+$app = Start-Process -FilePath $executable -WindowStyle Normal -PassThru
+try {
+    $manager = Open-Manager
+    Invoke-ControlButton -Parent $manager -Id 1
+    Invoke-Picker
+    $root = Get-AppRoot
+    Invoke-OwnedResize -Root $root -Width 340 -Height 340
+    [void](Wait-Condition -Description 'narrow entries pane, lock and close visible' -Check {
+        Test-PaneControlVisibility -Root $root -Visible @(1002,2,1005,1006,1135,1142) -Hidden @(1102,1007,1010,1121)
+    })
+    Select-OrdinaryEntry -Title $originalCorpusTitle -SkipEditTabContract $true
+    [void](Wait-Condition -Description 'actual narrow read-first detail' -Check {
+        Test-PaneControlVisibility -Root $root -Visible @(1002,2,1007,1008,1009,1010,1011,1121,1142) -Hidden @(1006,1135,1102)
+    })
+    $tree = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,1006)
+    $selected = [OrdinaryNamesTest]::Query($tree,0x110A,9,0)
+    if (-not $selected.ToInt64()) { throw 'Selected entry identity unavailable' }
+    Invoke-ControlButton -Parent $root -Id 1010
+    $concealed = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,1009)
+    [void](Wait-Condition -Description 'explicit fictional password reveal' -Check {
+        [OrdinaryNamesTest]::Query($concealed,0x000E,0,0).ToInt32() -gt 0
+    })
+    Invoke-ControlButton -Parent $root -Id 1142
+    [void](Wait-Condition -Description 'back to entries concealed details' -Check {
+        Test-PaneControlVisibility -Root $root -Visible @(1002,2,1006,1135,1142) -Hidden @(1009,1010,1121)
+    })
+    if ([OrdinaryNamesTest]::Query($concealed,0x000E,0,0).ToInt32() -ne 0) { throw 'Hidden password not concealed' }
+    if ([OrdinaryNamesTest]::Query($tree,0x110A,9,0) -ne $selected) { throw 'Back lost the selected row' }
+    Invoke-ControlButton -Parent $root -Id 1142
+    [void](Wait-Condition -Description 'groups pane with lock and close' -Check {
+        Test-PaneControlVisibility -Root $root -Visible @(1002,2,1102,1142) -Hidden @(1006,1007,1010)
+    })
+    Invoke-ControlButton -Parent $root -Id 1142
+    [void](Wait-Condition -Description 'entries restored' -Check {
+        Test-PaneControlVisibility -Root $root -Visible @(1002,2,1006,1142) -Hidden @(1102,1007)
+    })
+    $search = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,1005)
+    if ([OrdinaryNamesTest]::Text($search) -cne $originalCorpusTitle -or
+        [OrdinaryNamesTest]::Query($tree,0x110A,9,0) -ne $selected) { throw 'Group navigation lost search or selection' }
+    if (-not [OrdinaryNamesTest]::PostMessage($tree,0x0100,0x0D,1) -or
+        -not [OrdinaryNamesTest]::PostMessage($tree,0x0101,0x0D,0xC0000001)) { throw 'Native Enter failed' }
+    [void](Wait-Condition -Description 'Enter reads selected entry' -Check {
+        Test-PaneControlVisibility -Root $root -Visible @(1007,1121,1142) -Hidden @(1006,1102,1135)
+    })
+    Invoke-OwnedResize -Root $root -Width 600 -Height 340
+    [void](Wait-Condition -Description 'wide native groups, list and detail' -Check {
+        Test-PaneControlVisibility -Root $root -Visible @(1002,2,1102,1006,1007,1010,1121,1135) -Hidden @(1142)
+    })
+    Invoke-OwnedResize -Root $root -Width 340 -Height 340
+    [void](Wait-Condition -Description 'detail survives a second collapse' -Check {
+        Test-PaneControlVisibility -Root $root -Visible @(1002,2,1007,1010,1142) -Hidden @(1006,1102)
+    })
+    if ([OrdinaryNamesTest]::Text($search) -cne $originalCorpusTitle -or
+        [OrdinaryNamesTest]::Query($tree,0x110A,9,0) -ne $selected) { throw 'Resize lost search or selection' }
+    $resizeFolder = Join-Path $env:RUNNER_TEMP ('commonsafe-resize-' + [guid]::NewGuid().ToString('N'))
+    [void](New-Item -ItemType Directory -Path $resizeFolder)
+    Invoke-CopyDraft -Title 'Preserve fictional draft' -Name 'Resize-copy' -Folder $resizeFolder -FixtureKey $publicCorpusKey
+    foreach ($width in 600,340) {
+        Invoke-OwnedResize -Root $root -Width $width -Height 340
+        [void](Wait-Condition -Description 'resized protected edit form and lock retained' -Check {
+            Test-PaneControlVisibility -Root $root -Visible @(1002,2,1125,1132,1133) -Hidden @(1006,1102,1142)
+        })
+        $draft = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,1125)
+        $lock = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,1002)
+        if ([OrdinaryNamesTest]::Text($draft) -cne 'Preserve fictional draft' -or
+            [OrdinaryNamesTest]::IsWindowEnabled($search) -or -not [OrdinaryNamesTest]::IsWindowEnabled($lock)) {
+            throw 'Resize lost unsaved edit or exposed competing navigation'
+        }
+    }
+    Invoke-ControlButton -Parent $root -Id 1133
+    Wait-Status -Text 'Edit cancelled. Original unchanged.'
+    [void](Wait-Condition -Description 'cancel restored narrow details' -Check {
+        Test-PaneControlVisibility -Root $root -Visible @(1002,2,1007,1121,1142) -Hidden @(1006,1102,1125,1132,1133)
+    })
+    if ((Get-ChildItem -LiteralPath $resizeFolder -Force).Count -ne 0 -or
+        [OrdinaryNamesTest]::Query($tree,0x110A,9,0) -ne $selected) { throw 'Draft cancel changed selection or published a file' }
+    Write-Output 'PASS actual native draft survives two resizes; explicit cancel returns to original details'
+    Invoke-Lock
+    $lockedHeading = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,1100)
+    if ([OrdinaryNamesTest]::Text($lockedHeading) -cne 'Entry details') {
+        throw 'Locked workspace retained selected title'
+    }
+    Invoke-Close
+    Write-Output 'PASS actual ordinary narrow pane navigation, selection, search, concealment, Enter reads, resize and lock'
+} finally {
+    if (-not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
+    $app.Dispose()
+    Assert-Unchanged
+}

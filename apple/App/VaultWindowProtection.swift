@@ -1,5 +1,12 @@
 import SwiftUI
 
+func ordinaryVaultIdleTimeout() -> Duration {
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("--short-idle-timeout") { return .seconds(8) }
+    #endif
+    return .seconds(120)
+}
+
 #if os(macOS)
 import AppKit
 import Combine

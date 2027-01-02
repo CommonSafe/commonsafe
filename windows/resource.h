@@ -149,6 +149,7 @@
 #define IDC_ADD_URL 1139
 #define IDC_ADD_PASSWORD_LABEL 1140
 #define IDC_ADD_PASSWORD 1141
+#define IDC_PANE_NAV 1142
 #else
 inline constexpr int IDD_MAIN = 101;
 inline constexpr int IDC_STATUS = 1001;
@@ -295,6 +296,7 @@ inline constexpr int IDC_ADD_URL_LABEL = 1138;
 inline constexpr int IDC_ADD_URL = 1139;
 inline constexpr int IDC_ADD_PASSWORD_LABEL = 1140;
 inline constexpr int IDC_ADD_PASSWORD = 1141;
+inline constexpr int IDC_PANE_NAV = 1142;
 #endif
 
 #endif

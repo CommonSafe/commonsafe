@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <commctrl.h>
+#include <windowsx.h>
 #include <commdlg.h>
 #include <wtsapi32.h>
 #include <algorithm>
@@ -114,6 +115,8 @@ struct DialogState {
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
     bool copyEditing = false;
     bool addingEntry = false;
+    desktop_layout::ordinary::Pane ordinaryPane = desktop_layout::ordinary::Pane::entries;
+    desktop_layout::ordinary::Mode ordinaryMode = desktop_layout::ordinary::Mode::wide;
 #endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
@@ -418,6 +421,39 @@ constexpr std::array browseControls{
     IDC_WORKSPACE_GROUP_SEPARATOR,IDC_WORKSPACE_DETAIL_SEPARATOR
 };
 
+// Responsive pane navigation changes visibility only. Selection/credentials remain
+// owned by the existing vault state, and leaving details promptly conceals secrets.
+static bool LayoutOrdinaryPane(HWND dialog,DialogState& state,bool focus=false)
+{
+    using desktop_layout::ordinary::Mode;
+    using desktop_layout::ordinary::Pane;
+    if (!state.vault->unlocked()) state.ordinaryPane=Pane::entries;
+    const auto mode=desktop_layout::presentOrdinary(dialog,state.ordinaryPane,state.copyEditing,
+                                                     state.vault->unlocked() && !state.pending);
+    if (!mode) return false;
+    if (state.copyEditing) return true;
+    state.ordinaryMode=*mode;
+    if (*mode==Mode::single && state.ordinaryPane!=Pane::detail) {
+        ClearCode(dialog,state);
+        ConcealPassword(dialog,state);
+    }
+    if (focus && *mode==Mode::single && state.vault->unlocked()) {
+        int target=IDC_PANE_NAV;
+        if (state.ordinaryPane==Pane::groups && IsWindowEnabled(GetDlgItem(dialog,IDC_GROUP_NAV)))
+            target=IDC_GROUP_NAV;
+        else if (state.ordinaryPane==Pane::entries) target=IDC_ENTRIES;
+        SetFocus(GetDlgItem(dialog,target));
+    }
+    return true;
+}
+
+static void NavigateOrdinaryPane(HWND dialog,DialogState& state,desktop_layout::ordinary::Pane pane)
+{
+    if (!state.vault->unlocked() || state.copyEditing || state.pending) return;
+    state.ordinaryPane=pane;
+    if (!LayoutOrdinaryPane(dialog,state,true)) LockVault(dialog,state);
+}
+
 static void ClearCopyField(HWND dialog, int id)
 {
     SetDlgItemTextW(dialog,id,L"");
@@ -438,8 +474,9 @@ static void EndCopyEdit(HWND dialog, DialogState& state)
     ClearCopyInputs(dialog);
     for (int id : copyControls) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
     for (int id : addControls) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
-    for (int id : browseControls) ShowWindow(GetDlgItem(dialog,id),SW_SHOW);
     EnableWindow(GetDlgItem(dialog,IDC_SEARCH),state.vault->unlocked() && !state.pending);
+    // Restore the previously selected product pane rather than exposing every control.
+    if (!LayoutOrdinaryPane(dialog,state)) LockVault(dialog,state);
 }
 
 static bool PlaceCopyControls(HWND dialog,bool adding)
@@ -509,6 +546,7 @@ static void BeginCopyEdit(HWND dialog, DialogState& state,bool adding=false)
     ClearCopyInputs(dialog);
     state.copyEditing=true;
     state.addingEntry=adding;
+    ShowWindow(GetDlgItem(dialog,IDC_PANE_NAV),SW_HIDE);
     for (int id : browseControls) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
     EnableWindow(GetDlgItem(dialog,IDC_SEARCH),FALSE);
     for (int id : copyControls) ShowWindow(GetDlgItem(dialog,id),SW_SHOW);
@@ -626,12 +664,31 @@ static void SaveCopyEdit(HWND dialog,DialogState& state)
 }
 #endif
 
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+static std::wstring EntryHeading(const std::string& title)
+{
+    const auto text = title.empty() ? L"(Untitled)" : DisplayText(title);
+    std::wstring caption;
+    caption.reserve(text.size());
+    // Windows static labels and their accessibility proxy interpret a single
+    // ampersand as a mnemonic. Escape it for literal display and spoken name.
+    for (wchar_t character : text) {
+        caption.push_back(character);
+        if (character == L'&') caption.push_back(character);
+    }
+    return caption;
+}
+#endif
+
 static void ShowEntry(HWND dialog, DialogState& state, LPARAM row)
 {
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
     EndCopyEdit(dialog,state);
 #endif
     state.selected.reset();
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    SetDlgItemTextW(dialog, IDC_DETAILS_HEADING, L"Entry details");
+#endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
     state.draftFieldsReady = false;
     ClearOrganization(dialog, state);
@@ -650,9 +707,12 @@ static void ShowEntry(HWND dialog, DialogState& state, LPARAM row)
 
     EntryDetails details;
     if (row > 0 && static_cast<size_t>(row) <= state.entries.size()) {
-        const auto& id = state.entries[static_cast<size_t>(row) - 1].id;
-        if (state.vault->details(id, details)) {
-            state.selected = id;
+        const auto& entry = state.entries[static_cast<size_t>(row) - 1];
+        if (state.vault->details(entry.id, details)) {
+            state.selected = entry.id;
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            SetDlgItemTextW(dialog, IDC_DETAILS_HEADING, EntryHeading(entry.title).c_str());
+#endif
             SetDlgItemTextW(dialog, IDC_STATUS, L"Vault unlocked");
         } else {
             SetDlgItemTextW(dialog, IDC_STATUS, L"Could not load entry details.");
@@ -795,6 +855,10 @@ static void NavigateToGroup(HWND dialog)
 static void RefreshEntries(HWND dialog, DialogState& state)
 {
     HWND tree = GetDlgItem(dialog, IDC_ENTRIES);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    state.ordinaryPane=desktop_layout::ordinary::Pane::entries;
+    if (!LayoutOrdinaryPane(dialog,state)) { LockVault(dialog,state); return; }
+#endif
     ShowEntry(dialog, state, 0);
     state.entries.clear();
     TreeView_DeleteAllItems(tree);
@@ -894,6 +958,9 @@ static void LockVault(HWND dialog, DialogState& state)
     }
     // Clearing Win32 controls can synchronously reenter DialogProc.
     state.vault->lock();
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    state.ordinaryPane=desktop_layout::ordinary::Pane::entries;
+#endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
     state.draftLabel.clear();
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
@@ -918,6 +985,15 @@ static void LockVault(HWND dialog, DialogState& state)
     SetDlgItemTextW(dialog, IDC_STATUS, L"Vault locked");
     SetDlgItemTextW(dialog, IDC_OPEN, L"&Open vault...");
     EnableWindow(GetDlgItem(dialog, IDC_OPEN), state.protectionReady && !state.pending);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    // If a host constrains the window below the supported client size, retain the
+    // original safe layout rather than leaving the locked dialog's Open action hidden.
+    if (!LayoutOrdinaryPane(dialog,state)) {
+        ShowWindow(GetDlgItem(dialog,IDC_PANE_NAV),SW_HIDE);
+        ShowWindow(GetDlgItem(dialog,IDC_OPEN),SW_SHOWNA);
+        ShowWindow(GetDlgItem(dialog,IDCANCEL),SW_SHOWNA);
+    }
+#endif
 }
 
 static void RequestWindowClose(HWND dialog, DialogState& state)
@@ -2488,6 +2564,9 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         UpdateDraftControls(dialog, state);
 #else
         StyleWorkspace(dialog, state);
+        if (!desktop_layout::installEntryReadKeys(GetDlgItem(dialog,IDC_ENTRIES)))
+            SetDlgItemTextW(dialog,IDC_STATUS,L"Entry keyboard navigation unavailable.");
+        if (!LayoutOrdinaryPane(dialog,state)) state.protectionReady=false;
         for (int id : {IDC_COPY_VALUE,IDC_COPY_MASTER,IDC_ADD_USERNAME,IDC_ADD_URL,IDC_ADD_PASSWORD}) {
             if (!SetWindowSubclass(GetDlgItem(dialog,id),ProtectPasswordControl,2,0)) state.protectionReady=false;
             SendDlgItemMessageW(dialog,id,EM_SETLIMITTEXT,1024,0);
@@ -2526,7 +2605,7 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
     }
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
     if (message == WM_SIZE && (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED)) {
-        if (!desktop_layout::resize(dialog)) return FALSE;
+        if (!LayoutOrdinaryPane(dialog,*state)) { LockVault(dialog,*state); return TRUE; }
         if (state->copyEditing && !PlaceCopyControls(dialog,state->addingEntry)) LockVault(dialog,*state);
         return TRUE;
     }
@@ -2675,8 +2754,33 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
                 return TRUE;
             }
             ShowEntry(dialog, *state, event->itemNew.lParam);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            if (state->selected && event->itemNew.lParam>0)
+                NavigateOrdinaryPane(dialog,*state,desktop_layout::ordinary::Pane::detail);
+#endif
             return TRUE;
         }
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+        // Enter on the selected row is the keyboard equivalent of opening its details.
+        if (event->hdr.code==NM_RETURN && state->selected &&
+            state->ordinaryMode==desktop_layout::ordinary::Mode::single) {
+            NavigateOrdinaryPane(dialog,*state,desktop_layout::ordinary::Pane::detail);
+            return TRUE;
+        }
+        // A second click on the already-selected row reads it again; it never edits.
+        if (event->hdr.code==NM_CLICK && state->selected &&
+            state->ordinaryMode==desktop_layout::ordinary::Mode::single &&
+            state->ordinaryPane==desktop_layout::ordinary::Pane::entries) {
+            const HWND tree=GetDlgItem(dialog,IDC_ENTRIES);
+            const auto point=GetMessagePos();
+            TVHITTESTINFO hit{{GET_X_LPARAM(point),GET_Y_LPARAM(point)},0,nullptr};
+            if (ScreenToClient(tree,&hit.pt)) {
+                const auto item=TreeView_HitTest(tree,&hit);
+                if (item && item==TreeView_GetSelection(tree) && (hit.flags&TVHT_ONITEM))
+                    NavigateOrdinaryPane(dialog,*state,desktop_layout::ordinary::Pane::detail);
+            }
+        }
+#endif
     }
     if (message == WM_COMMAND) {
         if (state->vault->unlocked() && GetTickCount64() >= state->idleDeadline) {
@@ -2722,14 +2826,27 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         case IDC_COPY_SAVE:
             if (HIWORD(wParam)==BN_CLICKED) SaveCopyEdit(dialog,*state);
             return TRUE;
+        case IDC_PANE_NAV:
+            if (HIWORD(wParam)==BN_CLICKED) {
+                using enum desktop_layout::ordinary::Pane;
+                NavigateOrdinaryPane(dialog,*state,state->ordinaryPane==entries ? groups : entries);
+            }
+            return TRUE;
         case IDC_GO_TO_GROUP:
             if (HIWORD(wParam) == BN_CLICKED && IsWindowEnabled(GetDlgItem(dialog, IDC_GROUP_NAV))) {
-                SendMessageW(dialog, WM_NEXTDLGCTL,
-                    reinterpret_cast<WPARAM>(GetDlgItem(dialog, IDC_GROUP_NAV)), TRUE);
+                if (state->ordinaryMode==desktop_layout::ordinary::Mode::single) {
+                    NavigateToGroup(dialog);
+                    NavigateOrdinaryPane(dialog,*state,desktop_layout::ordinary::Pane::entries);
+                } else {
+                    SendMessageW(dialog, WM_NEXTDLGCTL,
+                        reinterpret_cast<WPARAM>(GetDlgItem(dialog, IDC_GROUP_NAV)), TRUE);
+                }
             }
             return TRUE;
         case IDC_GROUP_NAV:
             if (HIWORD(wParam) == LBN_SELCHANGE) NavigateToGroup(dialog);
+            if (HIWORD(wParam) == LBN_DBLCLK && state->ordinaryMode==desktop_layout::ordinary::Mode::single)
+                NavigateOrdinaryPane(dialog,*state,desktop_layout::ordinary::Pane::entries);
             return TRUE;
 #endif
         case IDC_SEARCH:

@@ -69,6 +69,12 @@ struct DesktopListPresentation {
         return hasSelectedGroup ? (selectedSize ?? 0) : groupSizes.reduce(0, +)
     }
 
+    // A nil group means All entries. A real empty group has no selected entry.
+    static func retainsSelection(_ selection: UUID?, in visibleIDs: [UUID]?) -> Bool {
+        guard let selection, let visibleIDs else { return true }
+        return visibleIDs.contains(selection)
+    }
+
     static func countLabel(for count: Int?) -> String? {
         count.map { $0 == 1 ? "1 entry" : "\($0) entries" }
     }
@@ -193,6 +199,41 @@ struct DesktopVaultIdentity: View {
         }
         .padding(.leading, 4)
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+    }
+}
+
+// Switching is deliberately the existing lock operation followed by the chooser.
+// It never opens another vault directly or carries its authentication state forward.
+struct DesktopVaultSelector: View {
+    let filename: String
+    let compact: Bool
+    let switchVault: () -> Void
+    @Environment(\.desktopPalette) private var palette
+
+    var body: some View {
+        Button(action: switchVault) {
+            if compact {
+                Label("Switch vault", systemImage: "folder")
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 34, minHeight: 34)
+                    .contentShape(Rectangle())
+            } else {
+                HStack(spacing: 6) {
+                    DesktopVaultIdentity(filename: filename)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .foregroundStyle(palette.supporting)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .controlSize(.large)
+        .accessibilityIdentifier("desktopVaultSelector")
+        .accessibilityLabel("Switch vault")
+        .accessibilityValue(filename)
+        .accessibilityHint("Locks the current vault and opens the vault chooser.")
+        .help("Switch vault (locks the current vault)")
     }
 }
 
@@ -334,6 +375,33 @@ struct DesktopDetailBar<Actions: View>: View {
         .padding(.horizontal, 16)
         .frame(minHeight: 64)
         .overlay(alignment: .bottom) { Rectangle().fill(palette.border).frame(height: 1) }
+    }
+}
+
+struct DesktopDetailCommands: View {
+    let back: () -> Void
+    let edit: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button("Back to entries", systemImage: "chevron.left", action: back)
+                .controlSize(.large)
+            if let edit {
+                Button(action: edit) {
+                    Label("Edit a copy", systemImage: "square.and.pencil")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 34, minHeight: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .controlSize(.large)
+                .accessibilityLabel("Edit a copy")
+                .help("Edit a separate copy; the original stays read-only")
+            } else {
+                Color.clear.frame(width: 34, height: 34)
+                    .accessibilityHidden(true).allowsHitTesting(false)
+            }
+        }
     }
 }
 

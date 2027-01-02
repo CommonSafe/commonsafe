@@ -28,12 +28,6 @@ struct VaultView: View {
     #endif
     @State private var idleDeadline: ContinuousClock.Instant?
     @State private var pendingWork: Task<Void, Never>?
-    private var idleTimeout: Duration {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--short-idle-timeout") { return .seconds(8) }
-        #endif
-        return .seconds(120)
-    }
     private var canShowVault: Bool {
         #if os(iOS)
         phase == .active && !isSceneCaptured
@@ -108,8 +102,10 @@ struct VaultView: View {
             } else {
                 #if os(macOS)
                 DesktopWorkspace(filename: file.source?.displayName ?? "", query: $query, lockVault: lockAllVaults,
+                                 navigationEnabled: selection?.editing != true,
                                  groups: browseResult?.request == browseRequest ? browseResult?.groups : nil,
-                                 browser: browser, details: selection.map(entryDetails))
+                                 browser: browser, details: selection.map(entryDetails),
+                                 selectedID: selection?.entry.id, clearSelection: clearDetails)
                     .onChange(of: query) { _, _ in recordActivity() }
                 #else
                 Text("Commonsafe").font(.largeTitle)
@@ -191,10 +187,12 @@ extension VaultView {
                      matchesRequest: browseResult?.request == browseRequest, groups: browseResult?.groups,
                      select: select, activity: { _ = recordActivity() },
                      canAdd: OrdinaryCopyContext(file: file, session: session) != nil,
-                     add: { if recordActivity() { clearDetails(); addingEntry = true } })
+                     add: { if selection?.editing != true && recordActivity() { clearDetails(); addingEntry = true } })
     }
     private func entryDetails(_ selection: EntrySelection) -> some View {
         VaultEntryDetails(selection: selection, copyStatus: copyStatus,
+                          editing: Binding(get: { self.selection?.editing == true },
+                                           set: { self.selection?.editing = $0 }),
                           editContext: OrdinaryCopyContext(file: file, session: session),
                           folder: $creationFolder, snapshot: $registrationData, available: canShowVault,
                           publication: publicationScope(selectionID: selection.entry.id),
@@ -217,7 +215,8 @@ extension VaultView {
             case .copyPassword:
                 copyPassword(for: selection.entry.id)
             case .beginCopyEdit:
-                recordActivity(); self.selection?.revealedPassword = nil; self.selection?.oneTimeCode = nil
+                let active = recordActivity()
+                self.selection?.beginEditing(ifActive: active, expectedID: selection.entry.id)
             }
         })
         .id(selection.entry.id)
@@ -231,6 +230,7 @@ extension VaultView {
         }
     }
     private func select(_ entry: EntrySummary) {
+        guard selection?.editing != true else { return }
         clearDetails()
         guard recordActivity() else { return }
         guard let details = session?.details(for: entry.id) else {
@@ -362,13 +362,12 @@ extension VaultView {
         } onCancel: { worker.cancel() }
         guard !Task.isCancelled, canShowVault, browseRequest == request else { return }
         browseResult = BrowseResult(request: request, groups: result)
+        if let selection, !selection.editing, browseResult?.excludes(selection.entry.id) == true { clearDetails() }
     }
-
     private func lockAllVaults() {
         lock()
         NotificationCenter.default.post(name: vaultLockAllNotification, object: nil)
     }
-
     private func lock() {
         pendingWork?.cancel()
         addingEntry = false
@@ -393,7 +392,7 @@ extension VaultView {
             lock()
             return false
         }
-        idleDeadline = now + idleTimeout
+        idleDeadline = now + ordinaryVaultIdleTimeout()
         return true
     }
 }

@@ -87,7 +87,10 @@ bool actual(HWND dialog) {
         }
         measured.at(i) = got;
         if (!EqualRect(&want,&got)) { std::cerr << "Unexpected rectangle for control " << id << '\n'; return false; }
-        if (!(GetWindowLongPtrW(child,GWL_STYLE) & WS_VISIBLE)) return false;
+        if (!(GetWindowLongPtrW(child,GWL_STYLE) & WS_VISIBLE)) {
+            std::cerr << "Hidden legacy study control " << id << '\n';
+            return false;
+        }
     }
     return noOverlap(measured);
 }
@@ -225,11 +228,86 @@ bool hostedSizes(HWND dialog, TreeItems items) {
     return true;
 }
 
+bool verifyPaneControl(HWND dialog, RECT client, const desktop_layout::ordinary::Workspace& expected,
+                       size_t index) {
+    const auto part=desktop_layout::base.at(index).part;
+    const auto child=GetDlgItem(dialog,desktop_layout::controlIds.at(index));
+    const bool visible=(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE)!=0;
+    if (const auto found=std::ranges::find_if(expected.parts,[part](const auto& p){return p.part==part;});
+        visible!=(found!=expected.parts.end())) return false;
+    if (!visible) return true;
+    RECT bounds{};
+    if (!GetWindowRect(child,&bounds)) return false;
+    std::array<POINT,2> corners{{{bounds.left,bounds.top},{bounds.right,bounds.bottom}}};
+    MapWindowPoints(nullptr,dialog,corners.data(),static_cast<UINT>(corners.size()));
+    return corners[0].x>=0 && corners[0].y>=0 && corners[1].x<=client.right && corners[1].y<=client.bottom;
+}
+
+bool verifyPaneNavigation(HWND dialog, TreeItems items, const desktop_layout::ordinary::Workspace& expected) {
+    const auto nav=GetDlgItem(dialog,IDC_PANE_NAV);
+    if (!nav) return false;
+    if (const bool navVisible=(GetWindowLongPtrW(nav,GWL_STYLE)&WS_VISIBLE)!=0;
+        navVisible!=expected.link.has_value() || (navVisible && !captionFits(dialog,IDC_PANE_NAV))) return false;
+    if (!(GetWindowLongPtrW(GetDlgItem(dialog,IDC_OPEN),GWL_STYLE)&WS_VISIBLE) ||
+        !(GetWindowLongPtrW(GetDlgItem(dialog,IDCANCEL),GWL_STYLE)&WS_VISIBLE)) return false;
+    const auto search=GetDlgItem(dialog,IDC_SEARCH);
+    const auto tree=GetDlgItem(dialog,IDC_ENTRIES);
+    std::array<wchar_t,64> query{};
+    return GetWindowTextW(search,query.data(),static_cast<int>(query.size())) &&
+        !lstrcmpW(query.data(),queryText) && TreeView_GetSelection(tree)==items.child;
+}
+
+bool verifyPaneAtWidth(HWND dialog, TreeItems items, desktop_layout::ordinary::Pane pane, int width) {
+    if (!sized(dialog,width,270)) return false;
+    RECT client{};
+    RECT units{0,0,4,8};
+    if (!GetClientRect(dialog,&client) || !MapDialogRect(dialog,&units)) return false;
+    const int w=MulDiv(client.right,4,units.right);
+    const int h=MulDiv(client.bottom,8,units.bottom);
+    const auto expected=desktop_layout::ordinary::liveCompose(w,h,pane);
+    if (const auto actualMode=desktop_layout::presentOrdinary(dialog,pane,false,true);
+        !expected || !actualMode || *actualMode!=expected->mode) return false;
+    for (size_t i=0;i<desktop_layout::controlIds.size();++i)
+        if (!verifyPaneControl(dialog,client,*expected,i)) return false;
+    return verifyPaneNavigation(dialog,items,*expected);
+}
+
+bool verifyPaneAdapter(HWND dialog,TreeItems items) {
+    using enum desktop_layout::ordinary::Pane;
+    if (!GetDlgItem(dialog,IDC_PANE_NAV)) return false;
+    for (auto pane : {groups,entries,detail}) {
+        for (int width : {554,462,461,360,300,554,300})
+            if (!verifyPaneAtWidth(dialog,items,pane,width)) return false;
+    }
+    // The remaining checks measure the original all-control grid in this
+    // invisible fixture. A hosted screen may cap 554 requested dialog units
+    // below the split-pane threshold; the ordinary adapter must then stay narrow.
+    // Restore the fixture's original visibility, not the live app's pane policy.
+    if (!sized(dialog,554,270)) return false;
+    for (int id : desktop_layout::controlIds) ShowWindow(GetDlgItem(dialog,id),SW_SHOWNA);
+    ShowWindow(GetDlgItem(dialog,IDC_PANE_NAV),SW_HIDE);
+    return actual(dialog);
+}
+
+bool verifyReadKeyRouting(HWND tree) {
+    const auto initialEnter=SendMessageW(tree,WM_GETDLGCODE,VK_RETURN,0);
+    const auto initialTab=SendMessageW(tree,WM_GETDLGCODE,VK_TAB,0);
+    const auto initialEscape=SendMessageW(tree,WM_GETDLGCODE,VK_ESCAPE,0);
+    if (!desktop_layout::installEntryReadKeys(tree)) return false;
+    const auto enter=SendMessageW(tree,WM_GETDLGCODE,VK_RETURN,0);
+    const bool unchanged=SendMessageW(tree,WM_GETDLGCODE,VK_TAB,0)==initialTab &&
+        SendMessageW(tree,WM_GETDLGCODE,VK_ESCAPE,0)==initialEscape;
+    RemoveWindowSubclass(tree,desktop_layout::entryReadKeys,3);
+    std::cout << "Native Enter routing flags " << initialEnter << " -> " << enter << '\n';
+    return enter==(initialEnter | DLGC_WANTMESSAGE) && unchanged;
+}
+
 bool probe(HWND dialog, HFONT heading) {
     const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
-    if (!populateList(dialog,heading)) return false;
+    if (!verifyReadKeyRouting(tree) || !populateList(dialog,heading)) return false;
     const auto items = populateTree(tree);
     if (!items.root || !items.child) return false;
+    if (!verifyPaneAdapter(dialog,items)) { std::cerr << "FAIL actual native pane adapter\n"; return false; }
     bool passed = true;
     for (int width : requestedWidths) {
         if (!sized(dialog,width,270) || !checkPopulated(dialog,items)) passed = false;

@@ -6,6 +6,14 @@ struct EntrySelection {
     let details: EntryDetails
     var revealedPassword: String?
     var oneTimeCode: OneTimeCode?
+    var editing = false
+
+    mutating func beginEditing(ifActive: Bool, expectedID: UUID) {
+        guard ifActive, entry.id == expectedID else { return }
+        revealedPassword = nil
+        oneTimeCode = nil
+        editing = true
+    }
 }
 
 struct BrowseRequest: Equatable {
@@ -15,6 +23,11 @@ struct BrowseRequest: Equatable {
 struct BrowseResult {
     let request: BrowseRequest
     let groups: [String: [EntrySummary]]?
+
+    func excludes(_ selection: UUID) -> Bool {
+        guard let groups else { return false }
+        return !groups.values.joined().contains { $0.id == selection }
+    }
 }
 
 // Native browse presentation; the parent owns the selection, activity, and request identity.
@@ -132,6 +145,7 @@ struct VaultEntryDetails: View {
 
     let selection: EntrySelection
     let copyStatus: String?
+    @Binding var editing: Bool
     let editContext: OrdinaryCopyContext?
     @Binding var folder: VaultCreationFolderSelection?
     @Binding var snapshot: Data
@@ -141,7 +155,6 @@ struct VaultEntryDetails: View {
     let chooseFolder: () -> Void
     let activity: () -> Void
     let act: (Action) -> Void
-    @State private var editing = false
 
     var body: some View {
         if editing, let editContext {
@@ -158,12 +171,8 @@ struct VaultEntryDetails: View {
         VStack(alignment: .leading, spacing: 12) {
             #if os(macOS)
             DesktopDetailBar {
-                Button("Back to entries", systemImage: "chevron.left") { act(.back) }
-                    .controlSize(.large)
-            }
-            if editContext != nil {
-                Button("Edit a copy") { act(.beginCopyEdit); editing = true }
-                    .padding(.horizontal, 24)
+                DesktopDetailCommands(back: { act(.back) },
+                                      edit: editContext != nil ? { act(.beginCopyEdit) } : nil)
             }
             #else
             Button("Back to entries") { act(.back) }
@@ -184,7 +193,7 @@ struct VaultEntryDetails: View {
                     passwordControls
                     #if os(iOS)
                     if editContext != nil {
-                        Button("Edit a copy") { act(.beginCopyEdit); editing = true }
+                        Button("Edit a copy") { act(.beginCopyEdit) }
                     }
                     #endif
                     if let copyStatus {

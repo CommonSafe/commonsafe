@@ -238,6 +238,59 @@ bool verifyResponsive() {
     }
     return true;
 }
+// The actual narrow workspace must never hide lock/close or a required action
+// when a contiguous group, entry or detail pane is active.
+bool verifyProductPartVisibility(const desktop_layout::ordinary::Workspace& view,
+                                 int width, Pane pane) {
+    using enum Part;
+    const auto has=[&view](Part part) {
+        return std::ranges::any_of(view.parts,[part](const Placement& p){return p.part==part;});
+    };
+    for (auto part : {title,searchLabel,search,headerRule,footerRule,statusLabel,open,close})
+        if (!has(part)) return false;
+    const bool single=width<462;
+    if (single!=(view.mode==Mode::single) || single!=view.link.has_value()) return false;
+    const bool groupVisible=!single || pane==Pane::groups;
+    const bool entriesVisible=!single || pane==Pane::entries;
+    const bool detailVisible=!single || pane==Pane::detail;
+    for (auto part : {groupsHeading,groupList,groupAction}) if (has(part)!=groupVisible) return false;
+    for (auto part : {entriesHeading,entries,addEntry}) if (has(part)!=entriesVisible) return false;
+    constexpr std::array details{detailHeading,userLabel,userField,urlLabel,urlField,editCopy,reveal,
+                                 passwordLabel,passwordField,showCode,code};
+    return std::ranges::all_of(details,[has,detailVisible](Part part){return has(part)==detailVisible;});
+}
+
+bool verifyProductPartGeometry(const desktop_layout::ordinary::Workspace& view,
+                               int width, int height, Pane pane) {
+    using enum Pane;
+    for (const auto& item : view.parts) {
+        if (!inside(item,width,height) || (view.link && !separate(item,*view.link))) return false;
+        for (const auto& other : view.parts)
+            if (item.part!=other.part && !separate(item,other)) return false;
+    }
+    return !view.link || (view.link->destination==(pane==entries ? groups : entries) &&
+                          inside(*view.link,width,height));
+}
+
+bool verifyProductPane(int width, int height, Pane pane) {
+    const auto view=desktop_layout::ordinary::liveCompose(width,height,pane);
+    return view && verifyProductPartVisibility(*view,width,pane) &&
+        verifyProductPartGeometry(*view,width,height,pane);
+}
+
+bool verifyProductWidth(int width, Pane pane) {
+    constexpr std::array heights{270,340,490,650};
+    return std::ranges::all_of(heights,[width,pane](int height){return verifyProductPane(width,height,pane);});
+}
+
+bool verifyProductPanes() {
+    using enum Pane;
+    for (const auto pane : {groups,entries,detail}) {
+        for (int width=300;width<=1100;++width)
+            if (!verifyProductWidth(width,pane)) return false;
+    }
+    return true;
+}
 bool verifyShortGrid(int w, int h) {
     using enum Part;
     const auto grid = desktop_layout::placements(w,h);
@@ -296,6 +349,8 @@ bool verifyLiveSizes() {
 }
 }
 int main() {
+    if (!verifyProductPanes()) { std::cerr << "FAIL live protected pane geometry\n"; return 1; }
+    std::cout << "PASS live protected pane geometry: full actions and navigation\n";
     if (!verifyLiveSizes()) return 1;
     if (!verifyShortFrames()) return 1;
     if (!verifyHeader()) {

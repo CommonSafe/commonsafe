@@ -18,6 +18,13 @@ struct DesktopWorkspaceLayoutHeadless {
         check(520, .narrow, rail: nil, bothPanes: false)
         checkLabels()
         checkCounts()
+        let selected = UUID()
+        let other = UUID()
+        precondition(DesktopListPresentation.retainsSelection(selected, in: nil))
+        precondition(DesktopListPresentation.retainsSelection(selected, in: [other, selected]))
+        precondition(!DesktopListPresentation.retainsSelection(selected, in: [other]))
+        precondition(!DesktopListPresentation.retainsSelection(selected, in: []))
+        precondition(DesktopListPresentation.retainsSelection(nil, in: []))
         checkHeader()
         checkWorkspace()
         checkLongLabels()
@@ -26,12 +33,19 @@ struct DesktopWorkspaceLayoutHeadless {
         print("PASS responsive desktop layout: 10 width boundaries, rail widths and content-pane policy")
     }
 
+    private static func layoutOnlyAction() {
+        // The isolated render measures size, not user interaction.
+    }
+
     @MainActor
     private static func checkLongLabels() {
         let long = "Community / Garden committee / Annual volunteer scheduling and shared equipment reservations"
         for scheme: ColorScheme in [.light, .dark] {
             for width: CGFloat in [165, 195, 230] {
                 checkGrowth(DesktopVaultIdentity(filename: long + ".kdbx"), width, scheme)
+                let selector = DesktopVaultSelector(filename: long + ".kdbx", compact: false,
+                                                    switchVault: layoutOnlyAction)
+                checkGrowth(selector, width, scheme)
                 for selected in [false, true] {
                     let label = DesktopNavigationLabel(title: long, symbol: "folder", count: 123456, selected: selected)
                     checkGrowth(label, width, scheme)
@@ -95,6 +109,10 @@ struct DesktopWorkspaceLayoutHeadless {
             precondition(image.width > 0 && image.width <= Int(proposedWidth) && image.height > 0)
             return CGSize(width: image.width, height: image.height)
         }
+        let selector = DesktopVaultSelector(filename: "Fictional.kdbx", compact: true,
+                                            switchVault: layoutOnlyAction)
+        let compactSelector = size(selector, at: 36)
+        precondition(compactSelector.width >= 34 && compactSelector.height >= 34)
         let title = "Community garden membership and weekend volunteer schedules"
         let search = size(Text("Search titles").modifier(DesktopSearchChrome()), at: width)
         precondition(search.width == width && search.height >= 42)
@@ -103,6 +121,16 @@ struct DesktopWorkspaceLayoutHeadless {
         precondition(size(DesktopEntryLabel(title: title, selected: true), at: width) == row)
         let bar = size(DesktopDetailBar { EmptyView() }, at: width)
         precondition(bar.height == 64 && bar.width == width)
+        let readActions = size(DesktopDetailCommands(back: layoutOnlyAction, edit: nil), at: width)
+        let editActions = size(DesktopDetailCommands(back: layoutOnlyAction, edit: layoutOnlyAction), at: width)
+        precondition(readActions == editActions)
+        for editable in [false, true] {
+            let editAction: (() -> Void)? = editable ? { layoutOnlyAction() } : nil
+            let actions = DesktopDetailBar {
+                DesktopDetailCommands(back: layoutOnlyAction, edit: editAction)
+            }
+            precondition(size(actions, at: width) == bar)
+        }
         let short = size(DesktopDetailTitle(title: "Garden"), at: width - 48)
         precondition(size(DesktopDetailTitle(title: title + title), at: width - 48).height > short.height)
         for rail: CGFloat in [185, 215, 250] {

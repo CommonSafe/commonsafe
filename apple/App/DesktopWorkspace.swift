@@ -5,9 +5,12 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
     let filename: String
     @Binding var query: String
     let lockVault: () -> Void
+    let navigationEnabled: Bool
     let groups: [String: [EntrySummary]]?
     let browser: (String?) -> Browser
     let details: Details?
+    let selectedID: UUID?
+    let clearSelection: () -> Void
     @State private var group: String?
 
     @Environment(\.colorScheme) private var scheme
@@ -28,14 +31,16 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
             .padding(.leading, 16)
             .frame(width: layout.navigationWidth ?? 44, alignment: .leading)
             if layout == .narrow && details == nil {
-                groupMenu
+                groupMenu.disabled(!navigationEnabled)
             }
             TextField("Search titles", text: $query, prompt: Text("Search titles").foregroundColor(palette.supporting))
                 .accessibilityIdentifier("titleSearch")
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .modifier(DesktopSearchChrome())
+                .disabled(!navigationEnabled)
             if layout == .narrow {
+                DesktopVaultSelector(filename: filename, compact: true, switchVault: lockVault)
                 Button("Lock vault", systemImage: "lock") { lockVault() }
                     .labelStyle(.iconOnly)
                     .accessibilityLabel("Lock vault")
@@ -55,7 +60,7 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
     private func sidebar(width: CGFloat, navigationEnabled: Bool) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                DesktopVaultIdentity(filename: filename)
+                DesktopVaultSelector(filename: filename, compact: false, switchVault: lockVault)
                 separator
                 DesktopSectionTitle(title: "Views")
                 groupButton(nil).disabled(!navigationEnabled)
@@ -80,9 +85,9 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
 
     private var groupMenu: some View {
         Menu {
-            Button("All entries") { group = nil }
+            Button("All entries") { chooseGroup(nil) }
             ForEach(groups?.keys.sorted() ?? [], id: \.self) { path in
-                Button(path) { group = path }
+                Button(path) { chooseGroup(path) }
             }
         } label: {
             Label("Groups", systemImage: "sidebar.left").labelStyle(.iconOnly)
@@ -94,7 +99,7 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
     private func groupButton(_ path: String?) -> some View {
         let title = path ?? listPresentation.sidebarRootTitle
         return Button {
-            group = path
+            chooseGroup(path)
         } label: {
             DesktopNavigationLabel(title: title, symbol: path == nil ? "tray.full" : "folder",
                                    count: navigationCount(for: path), selected: group == path)
@@ -102,6 +107,13 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
         .buttonStyle(.plain)
         .help(title)
         .accessibilityAddTraits(group == path ? .isSelected : [])
+    }
+
+    private func chooseGroup(_ path: String?) {
+        guard navigationEnabled else { return }
+        let visibleIDs = path.map { groups?[$0]?.map(\.id) ?? [] }
+        if !DesktopListPresentation.retainsSelection(selectedID, in: visibleIDs) { clearSelection() }
+        group = path
     }
 
     private func navigationCount(for path: String?) -> Int? {
@@ -157,11 +169,13 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
                 HStack(spacing: 0) {
                     if let navigationWidth = layout.navigationWidth {
                         sidebar(width: navigationWidth,
-                                navigationEnabled: layout.showsBothContentPanes || details == nil)
+                                navigationEnabled: navigationEnabled &&
+                                    (layout.showsBothContentPanes || details == nil))
                         Rectangle().fill(palette.border).frame(width: 1).accessibilityHidden(true)
                     }
                     if panes != .detail {
                         entries.frame(width: layout.listWidth(in: geometry.size.width))
+                            .disabled(!navigationEnabled)
                     }
                     if panes == .split {
                         Rectangle().fill(palette.border).frame(width: 1).accessibilityHidden(true)

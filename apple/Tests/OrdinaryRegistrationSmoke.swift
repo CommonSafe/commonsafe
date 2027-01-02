@@ -42,7 +42,7 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 10))
         XCTAssertFalse(app.descendants(matching: .any)["masterPassword"].firstMatch.exists)
         try OrdinaryMacPicker.selectFile(app, choose: saved, fixture: fixture)
-        try unlockSelectedFixture(app)
+        try unlockSelectedFixture(app, switchVault: true)
         let forget = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + label)).firstMatch
         XCTAssertTrue(forget.waitForExistence(timeout: 5))
         forget.click()
@@ -338,7 +338,7 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         return app.buttons.matching(predicate).firstMatch
     }
 
-    private func unlockSelectedFixture(_ app: XCUIApplication) throws {
+    private func unlockSelectedFixture(_ app: XCUIApplication, switchVault: Bool = false) throws {
         let password = app.descendants(matching: .any)["masterPassword"].firstMatch
         guard password.waitForExistence(timeout: 10) else { throw CocoaError(.fileReadUnknown) }
         XCTAssertFalse(app.staticTexts["Sample password: commonsafe-test"].exists)
@@ -359,8 +359,16 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
                   "lock=\(app.buttons["Lock vault"].exists) chooser=\(app.textFields["vaultDisplayName"].exists)")
             XCTFail("Expected the named ordinary fixture to unlock and show its known entry")
         }
-        app.buttons["Lock vault"].click()
+        if switchVault {
+            let selector = app.buttons["desktopVaultSelector"]
+            XCTAssertTrue(selector.waitForExistence(timeout: 5) && selector.isHittable)
+            XCTAssertTrue(app.buttons["Lock vault"].exists)
+            selector.click()
+        } else {
+            app.buttons["Lock vault"].click()
+        }
         XCTAssertTrue(app.textFields["vaultDisplayName"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["entry-00000000-0000-0000-0000-00000000000B"].exists)
         XCTAssertFalse(password.exists)
     }
 
