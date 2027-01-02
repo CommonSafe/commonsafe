@@ -225,11 +225,55 @@ bool hostedSizes(HWND dialog, TreeItems items) {
     return true;
 }
 
+bool verifyPaneAdapter(HWND dialog,TreeItems items) {
+    using namespace desktop_layout::ordinary;
+    const auto tree=GetDlgItem(dialog,IDC_ENTRIES);
+    const auto search=GetDlgItem(dialog,IDC_SEARCH);
+    const auto nav=GetDlgItem(dialog,IDC_PANE_NAV);
+    if (!nav) return false;
+    for (auto pane : {Pane::groups,Pane::entries,Pane::detail}) {
+        for (int width : {554,462,461,360,300,554,300}) {
+            if (!sized(dialog,width,270)) return false;
+            RECT client{};
+            RECT units{0,0,4,8};
+            if (!GetClientRect(dialog,&client) || !MapDialogRect(dialog,&units)) return false;
+            const int w=MulDiv(client.right,4,units.right);
+            const int h=MulDiv(client.bottom,8,units.bottom);
+            const auto expected=liveCompose(w,h,pane);
+            const auto actualMode=desktop_layout::presentOrdinary(dialog,pane,false,true);
+            if (!expected || !actualMode || *actualMode!=expected->mode) return false;
+            for (size_t i=0;i<desktop_layout::controlIds.size();++i) {
+                const auto part=static_cast<desktop_layout::Part>(i);
+                const auto found=std::ranges::find_if(expected->parts,[&](const auto& p){return p.part==part;});
+                const auto child=GetDlgItem(dialog,desktop_layout::controlIds.at(i));
+                const bool visible=(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE)!=0;
+                if (visible!=(found!=expected->parts.end())) return false;
+                if (!visible) continue;
+                RECT bounds{};
+                if (!GetWindowRect(child,&bounds)) return false;
+                std::array<POINT,2> corners{{{bounds.left,bounds.top},{bounds.right,bounds.bottom}}};
+                MapWindowPoints(nullptr,dialog,corners.data(),static_cast<UINT>(corners.size()));
+                if (corners[0].x<0 || corners[0].y<0 || corners[1].x>client.right || corners[1].y>client.bottom)
+                    return false;
+            }
+            const bool navVisible=(GetWindowLongPtrW(nav,GWL_STYLE)&WS_VISIBLE)!=0;
+            if (navVisible!=expected->link.has_value() || (navVisible && !captionFits(dialog,IDC_PANE_NAV))) return false;
+            if (!(GetWindowLongPtrW(GetDlgItem(dialog,IDC_OPEN),GWL_STYLE)&WS_VISIBLE) ||
+                !(GetWindowLongPtrW(GetDlgItem(dialog,IDCANCEL),GWL_STYLE)&WS_VISIBLE)) return false;
+            if (std::array<wchar_t,64> query{}; !GetWindowTextW(search,query.data(),static_cast<int>(query.size())) ||
+                lstrcmpW(query.data(),queryText) || TreeView_GetSelection(tree)!=items.child) return false;
+        }
+    }
+    // Restore the ordinary wide workspace for legacy row and caption checks.
+    return sized(dialog,554,270) && desktop_layout::presentOrdinary(dialog,Pane::entries,false,true).has_value();
+}
+
 bool probe(HWND dialog, HFONT heading) {
     const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
     if (!populateList(dialog,heading)) return false;
     const auto items = populateTree(tree);
     if (!items.root || !items.child) return false;
+    if (!verifyPaneAdapter(dialog,items)) { std::cerr << "FAIL actual native pane adapter\n"; return false; }
     bool passed = true;
     for (int width : requestedWidths) {
         if (!sized(dialog,width,270) || !checkPopulated(dialog,items)) passed = false;

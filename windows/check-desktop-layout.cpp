@@ -238,6 +238,42 @@ bool verifyResponsive() {
     }
     return true;
 }
+// The actual narrow workspace must never hide lock/close or a required action
+// when a contiguous group, entry or detail pane is active.
+bool verifyProductPanes() {
+    using enum Part;
+    using desktop_layout::ordinary::liveCompose;
+    for (const auto pane : {Pane::groups,Pane::entries,Pane::detail}) {
+        for (int width=300;width<=1100;++width) {
+            for (int height : {270,340,490,650}) {
+                const auto view=liveCompose(width,height,pane);
+                if (!view) return false;
+                auto has=[&](Part part) {
+                    return std::ranges::any_of(view->parts,[=](const Placement& p){return p.part==part;});
+                };
+                for (auto part : {title,searchLabel,search,headerRule,footerRule,statusLabel,open,close})
+                    if (!has(part)) return false;
+                const bool single=width<462;
+                if (single!=(view->mode==Mode::single) || single!=view->link.has_value()) return false;
+                const bool groupVisible=!single || pane==Pane::groups;
+                const bool entriesVisible=!single || pane==Pane::entries;
+                const bool detailVisible=!single || pane==Pane::detail;
+                for (auto part : {groupsHeading,groupList,groupAction}) if (has(part)!=groupVisible) return false;
+                for (auto part : {entriesHeading,entries,addEntry}) if (has(part)!=entriesVisible) return false;
+                for (auto part : {detailHeading,userLabel,userField,urlLabel,urlField,editCopy,reveal,
+                                  passwordLabel,passwordField,showCode,code}) if (has(part)!=detailVisible) return false;
+                for (const auto& item : view->parts) {
+                    if (!inside(item,width,height) || (view->link && !separate(item,*view->link))) return false;
+                    for (const auto& other : view->parts)
+                        if (item.part!=other.part && !separate(item,other)) return false;
+                }
+                if (view->link && (view->link->destination!=(pane==Pane::entries ? Pane::groups : Pane::entries) ||
+                                  !inside(*view->link,width,height))) return false;
+            }
+        }
+    }
+    return true;
+}
 bool verifyShortGrid(int w, int h) {
     using enum Part;
     const auto grid = desktop_layout::placements(w,h);
@@ -296,6 +332,8 @@ bool verifyLiveSizes() {
 }
 }
 int main() {
+    if (!verifyProductPanes()) { std::cerr << "FAIL live protected pane geometry\n"; return 1; }
+    std::cout << "PASS live protected pane geometry: full actions and navigation\n";
     if (!verifyLiveSizes()) return 1;
     if (!verifyShortFrames()) return 1;
     if (!verifyHeader()) {

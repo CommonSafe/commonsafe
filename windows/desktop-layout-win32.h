@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include "resource.h"
 #include "desktop-layout.h"
+#include "ordinary-layout.h"
 
 namespace desktop_layout {
 inline constexpr std::array<int,28> controlIds{
@@ -53,4 +54,52 @@ inline bool resize(HWND dialog)
     }
     return EndDeferWindowPos(batch) != FALSE;
 }
+// Change only presentation; enabled states and the native control instances are owned
+// by the protected workspace. The form must never be uncovered during a resize.
+inline std::optional<ordinary::Mode> presentOrdinary(HWND dialog,ordinary::Pane pane,bool editing,bool unlocked)
+{
+    using ordinary::Mode;
+    RECT client{};
+    RECT units{0,0,4,8};
+    const auto navigation=GetDlgItem(dialog,IDC_PANE_NAV);
+    if (!navigation || !GetClientRect(dialog,&client) || !MapDialogRect(dialog,&units) ||
+        units.right<=0 || units.bottom<=0) return std::nullopt;
+    const int width=MulDiv(client.right,4,units.right);
+    const int height=MulDiv(client.bottom,8,units.bottom);
+    const auto target=ordinary::liveCompose(width,height,pane);
+    if (editing) {
+        ShowWindow(navigation,SW_HIDE);
+        return resize(dialog) ? std::optional{Mode::compact} : std::nullopt;
+    }
+    if (!target) return std::nullopt;
+    auto position=[&](HWND child,const auto& part,bool rule) {
+        RECT rect{part.x,part.y,part.x+part.w,part.y+part.h};
+        if (!child || !MapDialogRect(dialog,&rect)) return false;
+        if (rule) rect.right=client.right;
+        return MoveWindow(child,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,TRUE)!=FALSE;
+    };
+    std::array<bool,controlIds.size()> visible{};
+    for (const auto& part : target->parts) {
+        const auto index=static_cast<size_t>(part.part);
+        if (index>=controlIds.size() || visible.at(index)) return std::nullopt;
+        visible.at(index)=true;
+        if (!position(GetDlgItem(dialog,controlIds.at(index)),part,
+                      part.part==Part::headerRule || part.part==Part::footerRule)) return std::nullopt;
+    }
+    for (size_t index=0;index<controlIds.size();++index)
+        ShowWindow(GetDlgItem(dialog,controlIds.at(index)),visible.at(index) ? SW_SHOWNA : SW_HIDE);
+    if (target->link) {
+        if (!position(navigation,*target->link,false)) return std::nullopt;
+        const wchar_t* caption=L"&Entries";
+        if (pane==ordinary::Pane::entries) caption=L"&Groups";
+        else if (pane==ordinary::Pane::detail) caption=L"&Back to entries";
+        SetWindowTextW(navigation,caption);
+        EnableWindow(navigation,unlocked);
+        ShowWindow(navigation,SW_SHOWNA);
+    } else {
+        ShowWindow(navigation,SW_HIDE);
+    }
+    return target->mode;
+}
+
 }
