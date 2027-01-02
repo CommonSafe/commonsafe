@@ -1,12 +1,11 @@
 import XCTest
 
 final class StudyTests: XCTestCase {
-    func testDefaultKeyboardTraits() { exercise(explicit: false) }
-    func testExplicitKeyboardTraits() { exercise(explicit: true) }
+    func testIndividualFieldKeyEvents() { exercise(applicationEvents: false) }
+    func testIndividualApplicationKeyEvents() { exercise(applicationEvents: true) }
 
-    private func exercise(explicit: Bool) {
+    private func exercise(applicationEvents: Bool) {
         let app = XCUIApplication()
-        if explicit { app.launchArguments = ["--explicit-keyboard-traits"] }
         app.launch()
         defer { app.terminate() }
         let name = app.textFields["studyName"]
@@ -17,7 +16,13 @@ final class StudyTests: XCTestCase {
             let field = app.secureTextFields[identifier]
             XCTAssertTrue(field.waitForExistence(timeout: 10))
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
-            field.typeText("commonsafe-corpus")
+            for character in "commonsafe-corpus" {
+                if applicationEvents {
+                    app.typeText(String(character))
+                } else {
+                    field.typeText(String(character))
+                }
+            }
         }
         let submit = app.buttons["Check synthetic input"]
         XCTAssertTrue(submit.waitForExistence(timeout: 10))
