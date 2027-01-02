@@ -1,10 +1,23 @@
 #pragma once
 #include <Windows.h>
+#include <CommCtrl.h>
 #include "resource.h"
 #include "desktop-layout.h"
 #include "ordinary-layout.h"
 
 namespace desktop_layout {
+// Let the entry tree receive Enter instead of the dialog's default button.
+inline LRESULT CALLBACK entryReadKeys(HWND control, UINT message, WPARAM wParam, LPARAM lParam,
+                                     UINT_PTR id, DWORD_PTR) {
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(control,entryReadKeys,id);
+    const auto result=DefSubclassProc(control,message,wParam,lParam);
+    if (message==WM_GETDLGCODE && wParam==VK_RETURN) return result | DLGC_WANTMESSAGE;
+    return result;
+}
+inline bool installEntryReadKeys(HWND tree) {
+    return tree && SetWindowSubclass(tree,entryReadKeys,3,0)!=FALSE;
+}
+
 inline constexpr std::array<int,28> controlIds{
     IDC_WORKSPACE_TITLE, IDC_SEARCH_LABEL, IDC_SEARCH, IDC_WORKSPACE_HEADER_SEPARATOR,
     IDC_WORKSPACE_GROUP_SEPARATOR, IDC_ENTRIES_HEADING, IDC_ENTRIES, IDC_WORKSPACE_DETAIL_SEPARATOR,

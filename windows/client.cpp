@@ -2564,6 +2564,8 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         UpdateDraftControls(dialog, state);
 #else
         StyleWorkspace(dialog, state);
+        if (!desktop_layout::installEntryReadKeys(GetDlgItem(dialog,IDC_ENTRIES)))
+            SetDlgItemTextW(dialog,IDC_STATUS,L"Entry keyboard navigation unavailable.");
         if (!LayoutOrdinaryPane(dialog,state)) state.protectionReady=false;
         for (int id : {IDC_COPY_VALUE,IDC_COPY_MASTER,IDC_ADD_USERNAME,IDC_ADD_URL,IDC_ADD_PASSWORD}) {
             if (!SetWindowSubclass(GetDlgItem(dialog,id),ProtectPasswordControl,2,0)) state.protectionReady=false;
