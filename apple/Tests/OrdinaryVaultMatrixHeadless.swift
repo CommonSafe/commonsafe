@@ -13,6 +13,7 @@ struct OrdinaryVaultMatrixHeadless {
         let profiles = ["4.0-aes-aes"] + ["aes", "chacha20", "twofish"].flatMap { cipher in
             ["aes", "argon2d", "argon2id"].map { "4.1-\(cipher)-\($0)" }
         }
+        checkExactConfirmation()
         try checkCreation()
         try checkCreationPublication()
         try checkEditCopy()
@@ -20,6 +21,19 @@ struct OrdinaryVaultMatrixHeadless {
         try checkInteropRegistration()
         for profile in profiles { try check(profile, in: directory) }
         print("PASS native ordinary file-selection reader for ten benign KDBX profiles; all originals unchanged")
+    }
+
+    private static func checkExactConfirmation() {
+        let prefix = UUID().uuidString
+        let composed = prefix + "\u{00E9}"
+        let decomposed = prefix + "e\u{0301}"
+        precondition(composed == decomposed) // Swift's canonical equality is not key equality.
+        precondition(!VaultFileCreation.confirmationMatches(composed, decomposed))
+        precondition(VaultFileCreation.confirmationMatches(composed, composed))
+        precondition(!VaultFileCreation.confirmationMatches("", ""))
+        precondition(!VaultFileCreation.confirmationMatches(String(repeating: prefix, count: 128),
+                                                            String(repeating: prefix, count: 128)))
+        print("PASS vault creation confirmation compares bounded exact UTF-8 bytes")
     }
 
     private static func checkCreation() throws {

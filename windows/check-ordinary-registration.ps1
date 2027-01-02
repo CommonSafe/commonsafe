@@ -449,6 +449,29 @@ try {
     if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Cancelled edit left a file' }
     Assert-Unchanged
     Write-Output 'PASS ordinary native edit cancel leaves original and destination unchanged'
+    Invoke-CopyDraft -Title 'Oversized destination' -Name ('a' * 65) -Folder $editFolder -FixtureKey $publicCorpusKey
+    Invoke-ControlButton -Parent (Get-AppRoot) -Id 1132
+    Wait-Status -Text 'Copy input is missing or exceeds the supported limit. No copy saved.'
+    if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Oversized name published a truncated copy' }
+    Invoke-CopyDraft -Title 'Oversized replacement' -Name $label -Folder $editFolder -FixtureKey $publicCorpusKey
+    $root = Get-AppRoot
+    $value = Wait-Control -Parent $root -Id 1125 -Class 'Edit'
+    Invoke-Edit -Element $value -Value ('a' * 1025)
+    Invoke-ControlButton -Parent $root -Id 1132
+    Wait-Status -Text 'Enter a local folder, valid name, field value and master password.'
+    Invoke-ControlButton -Parent $root -Id 1133
+    Wait-Status -Text 'Edit cancelled. Original unchanged.'
+    if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Oversized value published a truncated copy' }
+    Invoke-CopyDraft -Title 'Native limit notification' -Name ('b' * 64) -Folder $editFolder -FixtureKey $publicCorpusKey
+    $root = Get-AppRoot
+    $nameControl = Wait-Control -Parent $root -Id 1129 -Class 'Edit'
+    $nameHandle = $nameControl.Current.NativeWindowHandle
+    [void][OrdinaryNamesTest]::Query($nameHandle,0x00B1,64,64) # EM_SETSEL, full native input
+    [void][OrdinaryNamesTest]::Query($nameHandle,0x0102,99,1) # WM_CHAR: explicit excess keystroke
+    Wait-Status -Text 'Copy input exceeds the supported limit. No copy saved.'
+    if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Native overflow published a copy' }
+    Assert-Unchanged
+    Write-Output 'PASS ordinary native overlength destination, replacement and native input limit refuse publication'
     Invoke-CopyDraft -Title 'Locked draft' -Name $label -Folder $editFolder -FixtureKey $publicCorpusKey
     Invoke-Lock
     if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Lock published a draft' }

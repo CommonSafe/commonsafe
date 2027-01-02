@@ -3,7 +3,7 @@ use crate::{
     source_digest, valid_edit_value, with_session_source_state, BytesVisitor, CancelCheck,
     EntryField, Vault, VaultParseFailure, MAX_EDIT_BYTES, OPEN_BUDGET,
 };
-use keepass::{db::EntryId, DatabaseKey};
+use keepass::{db::EntryId, Database, DatabaseKey};
 use std::{
     ffi::c_void,
     sync::{atomic::Ordering, TryLockError},
@@ -59,20 +59,12 @@ impl Vault {
         }
         let key = DatabaseKey::new().with_password(password);
         let db = Self::parse_bounded_with_cause(source, key.clone(), &mut cancelled, true)?;
-        if self.db != db {
+        // Immediately put every decrypted model under Vault's wiping Drop, including mismatch paths.
+        let mut draft = Self::copy_model(db, Some(key.clone()));
+        if self.db != draft.db {
             return Err(CopyEditError::SourceMismatch);
         }
         // Only this stack-owned model receives a write key; never register it as a session.
-        let mut draft = Self {
-            db,
-            save_key: Some(key.clone()),
-            #[cfg(any(
-                all(target_os = "macos", feature = "synthetic-editor"),
-                all(target_os = "ios", feature = "mobile-created-vault"),
-                feature = "windows-created-draft"
-            ))]
-            app_owned_revision: None,
-        };
         draft
             .edit_entry(id, field, value)
             .map_err(|cause| match cause {
@@ -106,13 +98,27 @@ impl Vault {
                 _ => CopyEditError::VerificationDecode,
             },
         )?;
+        let reopened = Self::copy_model(reopened, None);
         if cancelled() {
             return Err(CopyEditError::Cancelled);
         }
-        if reopened != draft.db {
+        if reopened.db != draft.db {
             return Err(CopyEditError::VerificationMismatch);
         }
         Ok(output)
+    }
+
+    fn copy_model(db: Database, save_key: Option<DatabaseKey>) -> Self {
+        Self {
+            db,
+            save_key,
+            #[cfg(any(
+                all(target_os = "macos", feature = "synthetic-editor"),
+                all(target_os = "ios", feature = "mobile-created-vault"),
+                feature = "windows-created-draft"
+            ))]
+            app_owned_revision: None,
+        }
     }
 }
 

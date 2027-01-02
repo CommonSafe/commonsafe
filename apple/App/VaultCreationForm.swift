@@ -12,8 +12,7 @@ struct VaultCreationForm: View {
     #endif
 
     private var valid: Bool {
-        VaultFileCreation.validName(name) && !password.isEmpty &&
-            password.utf8.count <= 4096 && password == confirmation
+        VaultFileCreation.validName(name) && VaultFileCreation.confirmationMatches(password, confirmation)
     }
 
     var body: some View {
@@ -37,7 +36,7 @@ struct VaultCreationForm: View {
                     .submitLabel(.done)
                     .onSubmit { confirmationFocused = false }
                     #endif
-                if !confirmation.isEmpty && password != confirmation {
+                if !confirmation.isEmpty && !VaultFileCreation.confirmationMatches(password, confirmation) {
                     Text("Passwords do not match.").font(.footnote)
                 }
                 Text("Keep your master password safe. CommonSafe cannot recover it.").font(.footnote)

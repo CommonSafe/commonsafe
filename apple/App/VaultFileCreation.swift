@@ -12,6 +12,11 @@ enum VaultFileCreation {
         VaultRegistrationCatalog.normalized(name) == name && !name.hasPrefix(".") && name.utf8.count <= 200
     }
 
+    // KDBX uses the exact UTF-8 key bytes, not Swift's canonical string equality.
+    static func confirmationMatches(_ password: String, _ confirmation: String) -> Bool {
+        (1...4096).contains(password.utf8.count) && password.utf8.elementsEqual(confirmation.utf8)
+    }
+
     static func publish(_ snapshot: Data, named name: String, in directory: URL,
                         cancelled: () -> Bool = { Task.isCancelled }) throws -> URL {
         guard validName(name) else { throw Failure.invalidName }

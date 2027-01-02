@@ -414,11 +414,16 @@ static void ClearCopyField(HWND dialog, int id)
     SendDlgItemMessageW(dialog,id,EM_EMPTYUNDOBUFFER,0,0);
 }
 
+static void ClearCopyInputs(HWND dialog)
+{
+    for (int id : {IDC_COPY_VALUE,IDC_COPY_MASTER,IDC_COPY_FOLDER,IDC_COPY_NAME}) ClearCopyField(dialog,id);
+}
+
 static void EndCopyEdit(HWND dialog, DialogState& state)
 {
     if (!state.copyEditing) return;
     state.copyEditing = false;
-    for (int id : {IDC_COPY_VALUE,IDC_COPY_MASTER,IDC_COPY_FOLDER,IDC_COPY_NAME}) ClearCopyField(dialog,id);
+    ClearCopyInputs(dialog);
     for (int id : copyControls) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
     for (int id : browseControls) ShowWindow(GetDlgItem(dialog,id),SW_SHOW);
     EnableWindow(GetDlgItem(dialog,IDC_SEARCH),state.vault->unlocked() && !state.pending);
@@ -470,6 +475,7 @@ static void BeginCopyEdit(HWND dialog, DialogState& state)
         !state.vault->copySource() || GetActiveWindow()!=dialog || !PlaceCopyControls(dialog)) return;
     ClearCode(dialog,state);
     ConcealPassword(dialog,state);
+    ClearCopyInputs(dialog);
     state.copyEditing=true;
     for (int id : browseControls) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
     EnableWindow(GetDlgItem(dialog,IDC_SEARCH),FALSE);
@@ -500,6 +506,15 @@ static bool ReadCopySecret(HWND dialog,int id,std::array<uint8_t,4096>& output,s
     return valid && (length==0 || converted>0);
 }
 
+template<size_t N>
+static bool ReadCopyLocation(HWND dialog,int id,std::array<wchar_t,N>& output)
+{
+    const HWND control=GetDlgItem(dialog,id);
+    const int length=GetWindowTextLengthW(control);
+    return length>0 && length<static_cast<int>(output.size()) &&
+        GetWindowTextW(control,output.data(),static_cast<int>(output.size()))==length;
+}
+
 static void SaveCopyEdit(HWND dialog,DialogState& state)
 {
     if (!state.copyEditing || state.pending || !state.selected || GetActiveWindow()!=dialog) return;
@@ -509,8 +524,11 @@ static void SaveCopyEdit(HWND dialog,DialogState& state)
     const auto choice=SendDlgItemMessageW(dialog,IDC_COPY_FIELD,CB_GETCURSEL,0,0);
     std::array<wchar_t,1025> folder{};
     std::array<wchar_t,65> name{};
-    GetDlgItemTextW(dialog,IDC_COPY_FOLDER,folder.data(),static_cast<int>(folder.size()));
-    GetDlgItemTextW(dialog,IDC_COPY_NAME,name.data(),static_cast<int>(name.size()));
+    if (!ReadCopyLocation(dialog,IDC_COPY_FOLDER,folder) || !ReadCopyLocation(dialog,IDC_COPY_NAME,name)) {
+        EndCopyEdit(dialog,state);
+        SetDlgItemTextW(dialog,IDC_STATUS,L"Copy input is missing or exceeds the supported limit. No copy saved.");
+        return;
+    }
     const std::filesystem::path destination(folder.data());
     if (choice<0 || choice>3 || !destination.is_absolute() || !creation::validName(name.data()) ||
         !ReadCopySecret(dialog,IDC_COPY_VALUE,work->copyValue,work->copyLength) ||
@@ -2595,6 +2613,16 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
             LockVault(dialog, *state);
             return TRUE;
         }
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+        // A rejected native paste/keystroke must not leave a savable truncated prefix.
+        if (state->copyEditing && HIWORD(wParam)==EN_MAXTEXT &&
+            (LOWORD(wParam)==IDC_COPY_VALUE || LOWORD(wParam)==IDC_COPY_MASTER ||
+             LOWORD(wParam)==IDC_COPY_FOLDER || LOWORD(wParam)==IDC_COPY_NAME)) {
+            EndCopyEdit(dialog,*state);
+            SetDlgItemTextW(dialog,IDC_STATUS,L"Copy input exceeds the supported limit. No copy saved.");
+            return TRUE;
+        }
+#endif
         switch (LOWORD(wParam)) {
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
         case IDC_COPY_EDIT:
