@@ -47,7 +47,8 @@ struct MobileSearchFieldChromeHeadless {
 
         var body: some View {
             MobileSearchPill(filename: "Garden.kdbx", query: .constant(query),
-                             searching: $searching, groups: {}, vault: {})
+                             searching: $searching, groups: { preconditionFailure("Layout probe opened groups") },
+                             vault: { preconditionFailure("Layout probe opened vault manager") })
         }
     }
 }
