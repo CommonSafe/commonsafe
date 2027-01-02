@@ -5,20 +5,21 @@
 
 namespace desktop_appearance {
 enum class Theme { system, light, dark };
-enum class Role { heading, title, label, input, detail, native };
+enum class Role { heading, title, label, input, detail, entries, native };
 using Rgb = std::uint32_t;
 struct Palette {
     Rgb frame;
     Rgb input;
     Rgb detail;
+    Rgb entries;
     Rgb text;
     Rgb secondary;
     Rgb emphasis;
 };
 
 // Desktop v10. The shared dialog surface uses the header/sidebar token.
-inline constexpr Palette light{0xF3F5F8,0xE9EDF4,0xFFFFFF,0x172536,0x536477,0x215BA1};
-inline constexpr Palette dark{0x1E2126,0x30343B,0x191C21,0xEDF0F5,0xA0A8B6,0xA6CEE9};
+inline constexpr Palette light{0xF3F5F8,0xE9EDF4,0xFFFFFF,0xFFFFFF,0x172536,0x536477,0x215BA1};
+inline constexpr Palette dark{0x1E2126,0x30343B,0x191C21,0x22252A,0xEDF0F5,0xA0A8B6,0xA6CEE9};
 
 // UISettings foreground is light for a dark app preference. Unknown or
 // custom colors leave the complete system palette in charge.
@@ -32,6 +33,8 @@ constexpr Theme resolve(std::optional<bool> highContrast, std::optional<Rgb> for
 constexpr Role role(int id) {
     switch (id) {
     case IDC_WORKSPACE_TITLE: return Role::title;
+    case IDC_ENTRIES: return Role::entries;
+    case IDC_GROUP_NAV:
     case IDC_ENTRIES_HEADING: case IDC_DETAILS_HEADING: case IDC_GROUPS_HEADING:
     case IDC_STATUS: case IDC_CODE: case IDC_COPY_NOTICE: return Role::heading;
     case IDC_WORKSPACE_USER_LABEL: case IDC_WORKSPACE_URL_LABEL: case IDC_WORKSPACE_PASSWORD_LABEL:
@@ -55,6 +58,7 @@ constexpr std::optional<Pair> colors(Theme mode, int id, bool enabled) {
     case Role::label: return Pair{p.secondary,p.frame};
     case Role::input: return Pair{p.text,p.input};
     case Role::detail: return Pair{p.text,p.detail};
+    case Role::entries: return Pair{p.text,p.entries};
     case Role::native: return std::nullopt;
     }
     return std::nullopt;

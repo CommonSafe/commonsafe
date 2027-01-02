@@ -27,17 +27,22 @@ inline COLORREF colorRef(Rgb rgb) {
     return RGB((rgb >> 16) & 255U,(rgb >> 8) & 255U,rgb & 255U);
 }
 
+void updateEntries(HWND dialog, Theme mode);
+
 // Use the stock DC brush, with its color set on the supplied paint DC only.
 // No shared system brush is mutated and no brush outlives its owner.
 inline INT_PTR paint(Theme mode, UINT message, WPARAM wParam, LPARAM lParam) {
     if (mode == Theme::system || !wParam) return FALSE;
-    if (message != WM_CTLCOLORDLG && message != WM_CTLCOLORSTATIC && message != WM_CTLCOLOREDIT)
+    if (message != WM_CTLCOLORDLG && message != WM_CTLCOLORSTATIC && message != WM_CTLCOLOREDIT &&
+        message != WM_CTLCOLORLISTBOX)
         return FALSE;
     const auto dc = std::bit_cast<HDC>(wParam);
     auto background = colorRef(mode == Theme::dark ? dark.frame : light.frame);
     if (message != WM_CTLCOLORDLG) {
         const auto control = std::bit_cast<HWND>(lParam);
-        const auto pair = colors(mode,GetDlgCtrlID(control),IsWindowEnabled(control) != FALSE);
+        const int id = GetDlgCtrlID(control);
+        if (id == IDC_ENTRIES || (message == WM_CTLCOLORLISTBOX) != (id == IDC_GROUP_NAV)) return FALSE;
+        const auto pair = colors(mode,id,IsWindowEnabled(control) != FALSE);
         if (!pair) return FALSE;
         background = colorRef(pair->background);
         SetTextColor(dc,colorRef(pair->foreground));

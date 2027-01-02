@@ -638,6 +638,7 @@ static void SaveCopyEdit(HWND dialog,DialogState& state)
     EnableWindow(GetDlgItem(dialog,IDC_COPY_EDIT),FALSE);
     EnableWindow(GetDlgItem(dialog,IDC_ADD_ENTRY),FALSE);
     EnableWindow(GetDlgItem(dialog,IDC_ENTRIES),FALSE);
+    desktop_appearance::updateEntries(dialog,state.appearance);
     EnableWindow(GetDlgItem(dialog,IDC_GROUP_NAV),FALSE);
     EnableWindow(GetDlgItem(dialog,IDC_GO_TO_GROUP),FALSE);
     SetDlgItemTextW(dialog,IDC_STATUS,L"Authenticating and saving separate encrypted copy...");
@@ -989,6 +990,7 @@ static void LockVault(HWND dialog, DialogState& state)
     SetDlgItemTextW(dialog, IDC_OPEN, L"&Open vault...");
     EnableWindow(GetDlgItem(dialog, IDC_OPEN), state.protectionReady && !state.pending);
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    desktop_appearance::updateEntries(dialog,state.appearance);
     // If a host constrains the window below the supported client size, retain the
     // original safe layout rather than leaving the locked dialog's Open action hidden.
     if (!LayoutOrdinaryPane(dialog,state)) {
@@ -2725,6 +2727,9 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
             SetDlgItemTextW(dialog, IDC_OPEN, L"&Lock vault");
             EnableWindow(GetDlgItem(dialog, IDC_SEARCH), TRUE);
             EnableWindow(GetDlgItem(dialog, IDC_ENTRIES), TRUE);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            desktop_appearance::updateEntries(dialog,state->appearance);
+#endif
             RefreshEntries(dialog, *state);
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
             if (work->draftAction == DraftAction::Create) DraftChanged(*state);
