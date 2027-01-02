@@ -45,9 +45,24 @@ enum OrdinaryMobilePicker {
         if !password.waitForExistence(timeout: 5) {
             // Some native picker runtimes require the selected row to be explicitly opened.
             let open = app.buttons["Open"].firstMatch
-            if open.exists && open.isHittable { open.tap() }
+            if open.exists && open.isHittable {
+                open.tap()
+            } else {
+                // Only retry a still-visible native file row. An application-side import error
+                // must remain a failure; do not restart an import or bypass the chooser.
+                let row = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", filename)).firstMatch
+                if row.exists && row.isHittable { row.tap() }
+            }
         }
-        XCTAssertTrue(password.waitForExistence(timeout: 15))
+        let available = password.waitForExistence(timeout: 15)
+        if !available {
+            let pickerOpen = app.buttons["Browse"].firstMatch.exists || app.buttons["Open"].firstMatch.exists
+            let unavailable = app.staticTexts["File unavailable. Choose the file again."].exists
+            let inaccessible = app.staticTexts[
+                "File missing, inaccessible or unsupported. Choose the file again."].exists
+            XCTAssertTrue(available, "Picker result missing: pickerOpen=\(pickerOpen), " +
+                          "unavailable=\(unavailable), inaccessible=\(inaccessible)")
+        }
         XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 5))
     }
 

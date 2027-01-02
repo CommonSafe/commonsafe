@@ -90,15 +90,31 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         let confirmation = app.secureTextFields["newVaultConfirmation"]
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         name.tap()
-        name.typeText(label)
+        name.typeText(label + "\n")
         XCTAssertEqual(name.value as? String, label)
-        password.tap()
-        password.typeText(publicCorpusKey)
-        confirmation.tap()
-        confirmation.typeText(publicCorpusKey + "\n")
+        try enterCreationKey(password)
+        try enterCreationKey(confirmation)
         let submit = app.buttons["Create vault"]
-        XCTAssertTrue(submit.waitForExistence(timeout: 15) && submit.isEnabled)
+        XCTAssertTrue(submit.waitForExistence(timeout: 15))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: submit)
+        let outcome = XCTWaiter.wait(for: [ready], timeout: 10)
+        let mismatch = app.descendants(matching: .any)["creationPasswordMismatch"].firstMatch.exists
+        XCTAssertEqual(outcome, .completed,
+                       "Creation validation did not enable the button. Mismatch visible: \(mismatch).")
+        if !submit.isHittable { app.swipeUp() }
+        XCTAssertTrue(submit.isHittable)
         submit.tap()
+    }
+
+    private func enterCreationKey(_ field: XCUIElement) throws {
+        guard field.waitForExistence(timeout: 10), field.isHittable else {
+            throw CocoaError(.featureUnsupported)
+        }
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        // Exercise both real secure fields using normal keyboard events. Avoid sending return
+        // together with the key: hosted keyboard focus can change before the final event.
+        field.typeText(String(publicCorpusKey.prefix(6)))
+        field.typeText(String(publicCorpusKey.dropFirst(6)))
     }
 
     func testOrdinaryCreationRejectsMismatchedConfirmation() throws {
