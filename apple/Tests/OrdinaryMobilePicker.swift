@@ -4,25 +4,35 @@ import XCTest
 enum OrdinaryMobilePicker {
     static func navigateFolder(_ app: XCUIApplication,
                                destination: String = "CS82-creation-destination") throws {
-        let predicate = NSPredicate(format: "identifier == %@ OR identifier == %@ OR label == %@ OR label == %@",
-                                    destination, destination + ", Folder", destination, destination + ", Folder")
-        let folders = app.cells.matching(predicate)
-        let title = app.staticTexts[destination].firstMatch
-        let navigation = app.navigationBars[destination].firstMatch
-        let root = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "DOC.browsingRoot", "Title: " + destination
-        )).firstMatch
+        let predicate = NSPredicate(
+            format: "identifier == %@ OR identifier == %@ OR " +
+                "(label BEGINSWITH %@ AND (label ENDSWITH %@ OR label ENDSWITH %@ OR label ENDSWITH %@))",
+            destination, destination + ", Folder", destination + ", ", " items", " item", " Folder"
+        )
+        let folders = app.descendants(matching: .any).matching(predicate)
+        let rootPrefix = "DOC.browsingRoot"
+        let roots = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", rootPrefix
+        ))
         let actionMenu = app.buttons[destination + ", Actions Menu"].firstMatch
         func arrived() -> Bool {
-            if root.exists || (actionMenu.exists && actionMenu.isHittable) || navigation.exists { return true }
-            return !folders.firstMatch.exists && title.exists && title.isHittable
+            // The parent grid itself contains a static text with the folder name.
+            // Only the active native browsing root (or its navigation action) proves entry.
+            if folders.allElementsBoundByIndex.contains(where: { $0.isHittable }) { return false }
+            let browsingRoots = roots.allElementsBoundByIndex
+            let activeRoots = browsingRoots.filter { $0.isHittable }
+            let currentRoots = activeRoots.isEmpty ? browsingRoots : activeRoots
+            if !currentRoots.isEmpty {
+                return currentRoots.allSatisfy { $0.identifier.hasSuffix("Title: " + destination) }
+            }
+            return actionMenu.exists && actionMenu.isHittable
         }
-        if arrived() { return }
+        if arrived(), waitForFolder(arrived) { return }
         if visible(folders, timeout: 5) == nil { browseLocal(app) }
-        if arrived() { return }
+        if arrived(), waitForFolder(arrived) { return }
         guard let folder = visible(folders, timeout: 10) else {
             let cancel = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Cancel"))
-            XCTFail("Fictional folder row unavailable: picker=\(cancel.firstMatch.exists), title=\(title.exists)")
+            XCTFail("Fictional folder row unavailable: picker=\(cancel.firstMatch.exists), roots=\(roots.count)")
             throw CocoaError(.fileReadNoSuchFile)
         }
         folder.tap()
@@ -37,8 +47,17 @@ enum OrdinaryMobilePicker {
     }
 
     private static func waitForFolder(_ arrived: @escaping () -> Bool) -> Bool {
-        let entered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in arrived() }, object: nil)
-        return XCTWaiter.wait(for: [entered], timeout: 5) == .completed
+        // A remote Files presentation may temporarily expose the outgoing folder root.
+        // Require the same observed destination for successive evaluations before Open.
+        var observedSince: ContinuousClock.Instant?
+        let entered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard arrived() else { observedSince = nil; return false }
+            let now = ContinuousClock.now
+            if let observedSince { return now - observedSince >= .milliseconds(1500) }
+            observedSince = now
+            return false
+        }, object: nil)
+        return XCTWaiter.wait(for: [entered], timeout: 6) == .completed
     }
 
     static func cancel(_ app: XCUIApplication) throws {

@@ -114,10 +114,9 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
             throw CocoaError(.featureUnsupported)
         }
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
-        // Exercise both real secure fields using normal keyboard events. Avoid sending return
-        // together with the key: hosted keyboard focus can change before the final event.
-        field.typeText(String(publicCorpusKey.prefix(6)))
-        field.typeText(String(publicCorpusKey.dropFirst(6)))
+        // Use a single keyboard event sequence, as in the passing ordinary unlock
+        // and copy-edit workflows. No return, clipboard or test-only app input.
+        field.typeText(publicCorpusKey)
     }
 
     func testOrdinaryCreationRejectsMismatchedConfirmation() throws {
