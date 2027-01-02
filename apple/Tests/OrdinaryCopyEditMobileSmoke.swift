@@ -9,6 +9,7 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
 
     func testOrdinaryReadFirstEditCancelAndSaveSeparateCopy() throws {
         continueAfterFailure = false
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launch()
         defer { app.terminate() }
@@ -35,6 +36,7 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
         draft.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         draft.typeText(" discarded")
+        if UIDevice.current.userInterfaceIdiom == .pad { try checkDraftRotation(app, draft: draft) }
         XCTAssertFalse(app.buttons["Groups"].exists)
         XCTAssertFalse(app.buttons["Add entry to a copy"].exists)
         XCTAssertTrue(app.buttons["Lock vault"].isEnabled)
@@ -85,6 +87,7 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         entry.tap()
         XCTAssertTrue(app.buttons["Edit a copy"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.textFields["copyEditValue"].exists)
+        if UIDevice.current.userInterfaceIdiom == .pad { checkReadRotation(app, entry: entry, search: search) }
         back.tap()
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         XCTAssertEqual(search.value as? String, "Caf")
@@ -94,6 +97,46 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         XCTAssertFalse(app.buttons["Clear search"].exists)
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
+    }
+
+    private func checkReadRotation(_ app: XCUIApplication, entry: XCUIElement, search: XCUIElement) {
+        let edit = app.buttons["Edit a copy"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertEqual(search.value as? String, "Caf")
+        XCTAssertTrue(entry.isSelected && entry.isHittable)
+        XCTAssertTrue(edit.isHittable)
+        XCTAssertLessThan(entry.frame.maxX, edit.frame.minX)
+        XCTAssertTrue((305...405).contains(entry.frame.width))
+        app.buttons["Groups"].tap()
+        let group = app.buttons["Compatibility / Équipe / 深い"]
+        XCTAssertTrue(group.waitForExistence(timeout: 5) && group.isSelected)
+        XCTAssertFalse(search.exists || edit.exists)
+        app.buttons["Close"].tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertTrue(entry.isSelected)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(entry.exists)
+        XCTAssertTrue(edit.isHittable)
+    }
+
+    private func checkDraftRotation(_ app: XCUIApplication, draft: XCUIElement) throws {
+        let original = try XCTUnwrap(draft.value as? String)
+        XCTAssertTrue(original.contains("discarded"))
+        let entry = app.buttons["entry-00000000-0000-0000-0000-00000000000B"]
+        let notice = app.staticTexts["Save or cancel before navigating."]
+        XCUIDevice.shared.orientation = .landscapeRight
+        XCTAssertTrue(notice.waitForExistence(timeout: 10))
+        XCTAssertTrue(entry.exists && entry.isSelected && !entry.isEnabled)
+        XCTAssertFalse(app.buttons["Groups"].exists || app.buttons["Active vault"].exists)
+        XCTAssertFalse(app.textFields["titleSearch"].exists || app.buttons["Add entry to a copy"].exists)
+        XCTAssertTrue(app.buttons["Lock vault"].isEnabled)
+        XCTAssertEqual(draft.value as? String, original)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(entry.exists)
+        XCTAssertEqual(draft.value as? String, original)
     }
 
     private func unlockEntry(_ app: XCUIApplication, title: String) throws {

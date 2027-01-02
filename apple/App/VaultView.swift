@@ -109,7 +109,8 @@ struct VaultView: View {
                     .onChange(of: query) { _, _ in recordActivity() }
                 #else
                 MobileWorkspace(filename: file.source?.displayName ?? "", query: $query, lockVault: lockAllVaults,
-                                browser: browser, details: selection.map(entryDetails))
+                                browser: browser, details: selection.map(entryDetails),
+                                editing: selection?.editing == true, clearSelection: clearDetails)
                 #endif
             }
             if pendingWork != nil { Button("Cancel") { cancelChoice() } }
