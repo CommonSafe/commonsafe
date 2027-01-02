@@ -63,6 +63,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("udid", type=lambda value: str(uuid.UUID(value)))
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--prepare-creation-folder", action="store_true")
     args = parser.parse_args()
     source = (
         Path(__file__).resolve().parents[2]
@@ -70,6 +71,12 @@ def main() -> None:
     )
     fixture = source.read_bytes()
     candidates = local_download_candidates(fixture_device(args.udid))
+    if args.prepare_creation_folder:
+        target = candidates[0].parent / "CS82-creation-destination"
+        target.mkdir(mode=0o700, exist_ok=True)
+        if target.is_symlink() or not target.is_dir() or any(target.iterdir()):
+            raise ValueError("Expected an empty dedicated creation folder; refusing to overwrite or clean it")
+        print("Verified empty dedicated creation folder")
     existing = [path for path in candidates if path.exists() or path.is_symlink()]
     if len(existing) > 1:
         raise ValueError(

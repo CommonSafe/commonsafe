@@ -81,11 +81,14 @@ struct LockedVaultChooser: View {
     let loadSample: (String) -> Void
     let available: Bool
     let lockGeneration: UUID
+    @Binding var creationFolder: VaultCreationFolderSelection?
+    let chooseFolder: () -> Void
     @State private var showingCreation = false
 
     var body: some View {
         if showingCreation {
-            VaultCreationFlow(snapshot: $snapshot, available: available, lockGeneration: lockGeneration) {
+            VaultCreationFlow(snapshot: $snapshot, folder: $creationFolder, available: available,
+                              lockGeneration: lockGeneration, chooseFolder: chooseFolder) {
                 showingCreation = false
             }
         } else {

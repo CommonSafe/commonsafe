@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct VaultCreationForm: View {
     let directory: URL
@@ -8,6 +7,9 @@ struct VaultCreationForm: View {
     @State private var name = ""
     @State private var password = ""
     @State private var confirmation = ""
+    #if os(iOS)
+    @FocusState private var confirmationFocused: Bool
+    #endif
 
     private var valid: Bool {
         VaultFileCreation.validName(name) && !password.isEmpty &&
@@ -30,6 +32,11 @@ struct VaultCreationForm: View {
                     .textFieldStyle(.roundedBorder).accessibilityIdentifier("newVaultPassword")
                 SecureField("Confirm master password", text: $confirmation)
                     .textFieldStyle(.roundedBorder).accessibilityIdentifier("newVaultConfirmation")
+                    #if os(iOS)
+                    .focused($confirmationFocused)
+                    .submitLabel(.done)
+                    .onSubmit { confirmationFocused = false }
+                    #endif
                 if !confirmation.isEmpty && password != confirmation {
                     Text("Passwords do not match.").font(.footnote)
                 }
@@ -53,19 +60,24 @@ struct VaultCreationForm: View {
     }
 }
 
+// One native importer per window. A pending folder selection carries no password.
+enum VaultCreationFolderSelection: Equatable {
+    case pending, chosen(URL), cancelled, unavailable
+}
+
 struct VaultCreationFlow: View {
     @Binding var snapshot: Data
+    @Binding var folder: VaultCreationFolderSelection?
     let available: Bool
     let lockGeneration: UUID
+    let chooseFolder: () -> Void
     let done: () -> Void
-    @State private var choosing = false
-    @State private var directory: URL?
     @State private var work: Task<Void, Never>?
     @State private var message: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let directory, available {
+            if case .chosen(let directory) = folder, available {
                 VaultCreationForm(directory: directory, submit: create, cancel: cancel)
             } else if work != nil {
                 Text("Creating encrypted vault…")
@@ -75,39 +87,33 @@ struct VaultCreationFlow: View {
                     Text(message).font(.footnote)
                 } else {
                     Text("Choose a local folder where the new encrypted vault will be stored.").font(.footnote)
-                    Button("Choose local folder…") { choosing = true }
+                    Button("Choose local folder…", action: chooseFolder)
                 }
                 Button("Back to vault chooser", action: done)
             }
         }
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder], allowsMultipleSelection: false,
-                      onCompletion: selectDirectory, onCancellation: done)
+        .onChange(of: folder) { _, new in
+            if new == .cancelled { folder = nil; done() }
+            if new == .unavailable { folder = nil; message = "Folder unavailable. Choose it again." }
+        }
         .onChange(of: lockGeneration) { _, _ in
             // The system folder picker can deactivate the scene, before any password is collected.
-            if !choosing { cancel() }
+            if folder != .pending { cancel() }
         }
-        .onDisappear { work?.cancel() }
-    }
-
-    private func selectDirectory(_ result: Result<[URL], any Error>) {
-        guard available, let urls = try? result.get(), urls.count == 1, let url = urls.first else {
-            message = "Folder unavailable. Choose it again."
-            return
-        }
-        directory = url
+        .onDisappear { work?.cancel(); folder = nil }
     }
 
     private func cancel() {
-        directory = nil
+        folder = nil
         if let work { work.cancel() } else { done() }
     }
 
     private func create(name: String, password: String) {
-        guard let directory, available, work == nil,
+        guard case .chosen(let directory) = folder, available, work == nil,
               let catalog = try? VaultRegistrationCatalog.read(snapshot), !catalog.isFull,
               VaultFileCreation.validName(name), let operation = VaultSession.prepareCreation(password: password)
         else { message = "Could not prepare the new vault."; return }
-        self.directory = nil
+        folder = nil
         work = Task { @MainActor in
             defer { work = nil }
             let worker = Task.detached(priority: .userInitiated) {

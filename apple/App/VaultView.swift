@@ -28,6 +28,7 @@ struct VaultView: View {
     @State private var copyStatus: String?
     @State private var importing = false
     @State private var lockGeneration = UUID()
+    @State private var creationFolder: VaultCreationFolderSelection?
     #if DEBUG && COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY
     @State private var showingCreatedLibrary = false
     #endif
@@ -80,7 +81,9 @@ struct VaultView: View {
                 #endif
                 LockedVaultChooser(file: file, password: $password, snapshot: $registrationData,
                                   unlock: unlock, cancel: cancelChoice, choose: choose, loadSample: loadSample,
-                                  available: canShowVault, lockGeneration: lockGeneration)
+                                  available: canShowVault, lockGeneration: lockGeneration,
+                                  creationFolder: $creationFolder,
+                                  chooseFolder: { creationFolder = .pending; importing = true })
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .disabled(pendingWork != nil || importing)
@@ -141,15 +144,19 @@ struct VaultView: View {
         }
         .background { VaultPrivacyCover(onLock: lock, onActivity: { recordActivity() }) }
         #endif
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: false,
-                      onCompletion: { result in
-            guard let request = file.takePickerRequest(), let urls = try? result.get(),
-                  urls.count == 1, let url = urls.first, canShowVault else {
+        .fileImporter(isPresented: $importing, allowedContentTypes: creationFolder == .pending ? [.folder] : [.data],
+                      allowsMultipleSelection: false, onCompletion: { result in
+            let url = (try? result.get()).flatMap { $0.count == 1 && canShowVault ? $0.first : nil }
+            if creationFolder == .pending {
+                creationFolder = url.map(VaultCreationFolderSelection.chosen) ?? .unavailable
+            } else if let request = file.takePickerRequest(), let url {
+                load(url, request: request)
+            } else {
                 error = "File unavailable. Choose the file again."
-                return
             }
-            load(url, request: request)
-        }, onCancellation: cancelChoice)
+        }, onCancellation: {
+            if creationFolder == .pending { creationFolder = .cancelled } else { cancelChoice() }
+        })
         .onDisappear { lock() }
         .onReceive(NotificationCenter.default.publisher(for: vaultLockAllNotification)) { _ in
             lock()
@@ -360,6 +367,7 @@ extension VaultView {
     private func lock() {
         pendingWork?.cancel()
         lockGeneration = UUID()
+        if creationFolder != .pending { creationFolder = nil }
         file.lock()
         CredentialClipboard.clearTestCopyOnLock()
         clearDetails()
