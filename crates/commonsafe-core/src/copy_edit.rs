@@ -356,14 +356,19 @@ pub unsafe extern "C" fn commonsafe_add_entry_copy(
                 .ok()?;
         // SAFETY: The caller supplies a readable, properly aligned initialized draft for this call.
         let input = unsafe { draft.read() };
-        // SAFETY: Each helper bounds the span; caller guarantees accepted immutable storage.
-        let entry = unsafe {
-            OrdinaryEntryDraft {
-                title: input.title.text()?,
-                username: input.username.text()?,
-                url: input.url.text()?,
-                password: input.password.text()?,
-            }
+        // SAFETY: The helper bounds the title span; caller guarantees immutable storage.
+        let title = unsafe { input.title.text() }?;
+        // SAFETY: The helper bounds the username span; caller guarantees immutable storage.
+        let username = unsafe { input.username.text() }?;
+        // SAFETY: The helper bounds the URL span; caller guarantees immutable storage.
+        let url = unsafe { input.url.text() }?;
+        // SAFETY: The helper bounds the entry password span; caller guarantees immutable storage.
+        let entry_password = unsafe { input.password.text() }?;
+        let entry = OrdinaryEntryDraft {
+            title,
+            username,
+            url,
+            password: entry_password,
         };
         let (_, bytes) = vault
             .add_entry_copy(source, password, entry, cancelled)

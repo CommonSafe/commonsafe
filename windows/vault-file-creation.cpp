@@ -245,7 +245,7 @@ int32_t cancellationCheck(void* context) { return stopped(static_cast<std::atomi
 Result editCopy(const std::filesystem::path& directory, std::wstring_view name,
                 const CopyEditRequest& request, std::atomic_bool* cancelled) {
     return verifiedCopy(directory,name,request.source,request.password,request.passwordLength,cancelled,
-        [&](const auto& original,Snapshot& snapshot) {
+        [&request,cancelled](const auto& original,Snapshot& snapshot) {
             return commonsafe_edit_copy(request.source.session,original.data(),original.size(),request.password,
                 request.passwordLength,request.id.data(),request.field,request.value,request.valueLength,
                 cancelled,cancellationCheck,&snapshot,collect);
@@ -254,7 +254,7 @@ Result editCopy(const std::filesystem::path& directory, std::wstring_view name,
 Result addEntryCopy(const std::filesystem::path& directory, std::wstring_view name,
                     const AddEntryRequest& request,std::atomic_bool* cancelled) {
     return verifiedCopy(directory,name,request.source,request.password,request.passwordLength,cancelled,
-        [&](const auto& original,Snapshot& snapshot) {
+        [&request,cancelled](const auto& original,Snapshot& snapshot) {
             return commonsafe_add_entry_copy(request.source.session,original.data(),original.size(),
                 request.password,request.passwordLength,&request.draft,cancelled,cancellationCheck,&snapshot,collect);
         });

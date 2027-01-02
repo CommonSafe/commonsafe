@@ -3,6 +3,13 @@ import XCTest
 
 final class OrdinaryRegistrationMobileSmoke: XCTestCase {
     private let publicCorpusKey = "commonsafe-corpus"
+
+    private func fictionalURL(scheme: String = "https", host: String = "example.invalid") throws -> String {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = host
+        return try XCTUnwrap(components.string)
+    }
     private let filename = "CS82-ordinary-corpus-20270101-native.kdbx"
 
     func testOrdinaryCreateCancelDoesNotCollectPasswordBeforeFolder() throws {
@@ -91,7 +98,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         let added = app.staticTexts["First fictional entry"]
         XCTAssertTrue(added.waitForExistence(timeout: 10))
         added.tap()
-        for value in ["fictional-user", "https://example.invalid"] {
+        for value in ["fictional-user", try fictionalURL()] {
             let predicate = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", value, value)
             XCTAssertTrue(app.descendants(matching: .any).matching(predicate).firstMatch.waitForExistence(timeout: 5))
         }
@@ -129,7 +136,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         let added = app.staticTexts[title]
         XCTAssertTrue(added.waitForExistence(timeout: 10))
         added.tap()
-        for value in ["fictional-user", "https://example.invalid"] {
+        for value in ["fictional-user", try fictionalURL()] {
             let predicate = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", value, value)
             XCTAssertTrue(app.descendants(matching: .any).matching(predicate).firstMatch.waitForExistence(timeout: 5))
         }
@@ -143,7 +150,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         let title = app.textFields["addEntryTitle"]
         title.tap()
         title.typeText(titleText)
-        let details = [("addEntryUsername", "fictional-user"), ("addEntryURL", "https://example.invalid")]
+        let details = [("addEntryUsername", "fictional-user"), ("addEntryURL", try fictionalURL())]
         for (identifier, value) in details {
             app.textFields[identifier].tap()
             app.textFields[identifier].typeText(value)

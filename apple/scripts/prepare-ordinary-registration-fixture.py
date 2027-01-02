@@ -270,6 +270,18 @@ def verify_outputs(args: argparse.Namespace, parent: Path, source: Path) -> None
         verify_added_outputs(parent, source)
 
 
+def verify_no_rejected_output(parent: Path) -> None:
+    output_folder = parent / "CS82-creation-destination"
+    if output_folder.is_symlink():
+        raise ValueError("Refusing a linked dedicated output folder")
+    if output_folder.is_dir() and any(
+        path
+        for pattern in ("CS82-rejected-*", "CS83-rejected-*")
+        for path in output_folder.glob(pattern)
+    ):
+        raise ValueError("Rejected ordinary operation unexpectedly published an output")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("udid", type=lambda value: str(uuid.UUID(value)))
@@ -293,17 +305,7 @@ def main() -> None:
     )
     prepare_folders(candidates[0].parent, args)
     if args.check_only:
-        output_folder = candidates[0].parent / "CS82-creation-destination"
-        if output_folder.is_symlink():
-            raise ValueError("Refusing a linked dedicated output folder")
-        if output_folder.is_dir() and any(
-            path
-            for pattern in ("CS82-rejected-*", "CS83-rejected-*")
-            for path in output_folder.glob(pattern)
-        ):
-            raise ValueError(
-                "Rejected ordinary operation unexpectedly published an output"
-            )
+        verify_no_rejected_output(candidates[0].parent)
     existing = [path for path in candidates if path.exists() or path.is_symlink()]
     if len(existing) > 1:
         raise ValueError(

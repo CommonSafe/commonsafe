@@ -4,6 +4,13 @@ import XCTest
 final class OrdinaryRegistrationSmoke: XCTestCase {
     // Documented public key for the fixed ordinary compatibility corpus.
     private let publicCorpusKey = "commonsafe-corpus"
+
+    private func fictionalURL(scheme: String = "https", host: String = "example.invalid") throws -> String {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = host
+        return try XCTUnwrap(components.string)
+    }
     func testNamedRegistrationRequiresExplicitReselectionAfterRelaunch() throws {
         continueAfterFailure = false
         let original = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "4.1-aes-argon2id", withExtension: "kdbx"))
@@ -127,13 +134,13 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
         try openOrdinary(app, label: originalName, file: original)
         try beginAdd(app, folder: directory)
-        fillAdd(app, name: copyName, key: UUID().uuidString)
+        try fillAdd(app, name: copyName, key: UUID().uuidString)
         let rejected = "Could not verify and save a separate copy. Check the password and supported vault format."
         XCTAssertTrue(app.staticTexts[rejected].waitForExistence(timeout: 15))
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
         app.buttons["Back to read-only vault"].click()
         try beginAdd(app, folder: directory)
-        fillAdd(app, name: copyName, key: publicCorpusKey)
+        try fillAdd(app, name: copyName, key: publicCorpusKey)
         let notice = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
         XCTAssertTrue(app.staticTexts[notice].waitForExistence(timeout: 15))
         let encrypted = try Data(contentsOf: copy)
@@ -141,7 +148,7 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         app.buttons["Back to read-only vault"].click()
         XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 5))
         try beginAdd(app, folder: directory)
-        fillAdd(app, name: copyName, key: publicCorpusKey)
+        try fillAdd(app, name: copyName, key: publicCorpusKey)
         let collision = "A file with that name exists. The original and existing file were not changed."
         XCTAssertTrue(app.staticTexts[collision].waitForExistence(timeout: 15))
         XCTAssertEqual(try Data(contentsOf: copy), encrypted)
@@ -186,7 +193,7 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         app.buttons["Unlock vault"].click()
         XCTAssertTrue(app.buttons["entry-00000000-0000-0000-0000-00000000000B"].waitForExistence(timeout: 10))
         try beginAdd(app, folder: folder)
-        fillAdd(app, name: name, key: publicCorpusKey, title: title)
+        try fillAdd(app, name: name, key: publicCorpusKey, title: title)
         let notice = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
         XCTAssertTrue(app.staticTexts[notice].waitForExistence(timeout: 15))
         app.buttons["Back to read-only vault"].click()
@@ -202,7 +209,7 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         let added = app.staticTexts[title]
         XCTAssertTrue(added.waitForExistence(timeout: 10))
         added.click()
-        for value in ["fictional-user", "https://example.invalid"] {
+        for value in ["fictional-user", try fictionalURL()] {
             XCTAssertTrue(app.staticTexts[value].waitForExistence(timeout: 5))
         }
         app.buttons["Lock vault"].click()
@@ -232,9 +239,10 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         XCTAssertTrue(app.textFields["addEntryTitle"].waitForExistence(timeout: 5))
     }
 
-    private func fillAdd(_ app: XCUIApplication, name: String, key: String, title: String = "First fictional entry") {
+    private func fillAdd(_ app: XCUIApplication, name: String, key: String,
+                         title: String = "First fictional entry") throws {
         let fields = [("addEntryTitle", title), ("addEntryUsername", "fictional-user"),
-                      ("addEntryURL", "https://example.invalid"), ("addEntryName", name)]
+                      ("addEntryURL", try fictionalURL()), ("addEntryName", name)]
         for (identifier, value) in fields {
             app.textFields[identifier].click()
             app.textFields[identifier].typeText(value)
