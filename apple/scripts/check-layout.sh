@@ -23,10 +23,11 @@ run_layout() {
 run_layout MobileEntryRowHeadless MobileEntryRow
 run_layout MobileSearchFieldChromeHeadless MobileSearchFieldChrome
 run_layout MobileWorkspaceWidthHeadless MobileWorkspaceWidth
-run_layout DesktopWorkspaceLayoutHeadless DesktopWorkspaceLayout
+run_layout DesktopWorkspaceLayoutHeadless DesktopWorkspaceLayout "$apple/App/DesktopPalette.swift"
 run_layout ImportLayoutHeadless ImportPresentation -D COMMONSAFE_SYNTHETIC_EDITOR
 run_layout CheckupPresentationHeadless CheckupPresentation -D COMMONSAFE_SYNTHETIC_EDITOR
-run_layout DesktopListContrastHeadless DesktopWorkspaceLayout "$apple/App/MobileEntryRow.swift"
+run_layout DesktopListContrastHeadless DesktopWorkspaceLayout \
+    "$apple/App/DesktopPalette.swift" "$apple/App/MobileEntryRow.swift"
 
 run_layout VaultSourcePresentationHeadless VaultSourcePresentation
 run_layout VaultRegistrationCatalogHeadless VaultRegistrationCatalog "$apple/App/VaultSourcePresentation.swift"

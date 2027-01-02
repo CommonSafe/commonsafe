@@ -1,4 +1,5 @@
 """Independent reader for the native fictional workbook fixture only."""
+
 import hashlib
 import io
 import sys
@@ -31,8 +32,13 @@ assert draft.startswith(b"CSDRAFT1CSVLIB01")
 assert hashlib.sha256(original).digest() == draft[120:152]
 assert hashlib.sha256(draft[200:]).digest() == draft[168:200]
 password = "Fictional XLSX native fixture only"
-known = {field(entry, "Title")[0]: entry.findtext("UUID") for entry in entries(original, password)}
-candidate = {field(entry, "Title")[0]: entry for entry in entries(draft[200:], password)}
+known = {
+    field(entry, "Title")[0]: entry.findtext("UUID")
+    for entry in entries(original, password)
+}
+candidate = {
+    field(entry, "Title")[0]: entry for entry in entries(draft[200:], password)
+}
 assert len(known) == 2
 assert {title: candidate[title].findtext("UUID") for title in known} == known
 if sys.argv[1] == "family":
@@ -48,4 +54,6 @@ else:
     router = candidate["Fixture Router"]
     assert field(router, "Password") == ("=literal-password-000", True)
     assert field(router, "Recovery Code") == ("", True)
-print("PASS PyKeePass independently verified native workbook draft text, protection and original identities")
+print(
+    "PASS PyKeePass independently verified native workbook draft text, protection and original identities"
+)

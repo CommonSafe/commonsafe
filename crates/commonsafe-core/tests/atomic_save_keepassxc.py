@@ -1,10 +1,10 @@
 """Read the standalone save example's installed vault and recovery copy in KeePassXC."""
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -29,10 +29,20 @@ def password(cli, path):
 def main():
     cli = os.environ.get("KEEPASSXC_CLI") or shutil.which("keepassxc-cli")
     if not cli:
-        raise SystemExit("KeePassXC CLI is unavailable. Set KEEPASSXC_CLI to its executable path.")
+        raise SystemExit(
+            "KeePassXC CLI is unavailable. Set KEEPASSXC_CLI to its executable path."
+        )
 
     run = subprocess.run(
-        ["cargo", "run", "--locked", "--features", "synthetic-editor", "--example", "atomic_save"],
+        [
+            "cargo",
+            "run",
+            "--locked",
+            "--features",
+            "synthetic-editor",
+            "--example",
+            "atomic_save",
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -50,15 +60,26 @@ def main():
         vault, backup = Path(paths["vault"]), Path(paths["backup"])
         original = (ROOT / "fixtures" / "interop.kdbx").read_bytes()
         if backup.read_bytes() != original:
-            raise AssertionError("Recovery ciphertext differs from the original fixture.")
-        if (password(cli, vault), password(cli, backup)) != ("synthetic-after", "synthetic-before"):
-            raise AssertionError("KeePassXC did not read the expected synthetic passwords.")
-        print("KeePassXC read the edited vault and its byte-identical encrypted recovery copy.")
+            raise AssertionError(
+                "Recovery ciphertext differs from the original fixture."
+            )
+        if (password(cli, vault), password(cli, backup)) != (
+            "synthetic-after",
+            "synthetic-before",
+        ):
+            raise AssertionError(
+                "KeePassXC did not read the expected synthetic passwords."
+            )
+        print(
+            "KeePassXC read the edited vault and its byte-identical encrypted recovery copy."
+        )
     finally:
         # The executable creates a unique private directory and accepts no caller paths.
         if "workspace" in paths:
             work = Path(paths["workspace"])
-            if work.parent == Path("/private/tmp") and work.name.startswith("commonsafe-atomic-save."):
+            if work.parent == Path("/private/tmp") and work.name.startswith(
+                "commonsafe-atomic-save."
+            ):
                 shutil.rmtree(work)
 
 

@@ -20,7 +20,8 @@ swiftlint lint --no-cache --strict --quiet \
 swiftlint lint --no-cache --strict --quiet --only-rule file_length Tests
 # The ordinary vault view, entry presentation and session now meet both size rules.
 swiftlint lint --no-cache --strict --quiet --only-rule file_length --only-rule type_body_length \
-    App/CommonsafeApp.swift App/VaultView.swift App/VaultEntryDetails.swift App/VaultSession.swift
+    App/CommonsafeApp.swift App/VaultView.swift App/VaultEntryDetails.swift App/VaultSession.swift \
+    App/DesktopWorkspaceLayout.swift App/DesktopPalette.swift
 # These fixture workflows now fit the normal function-length limit.
 swiftlint lint --no-cache --strict --quiet --only-rule function_body_length \
     Tests/CreatedBatchImportHeadless.swift Tests/CreatedEmailHeadless.swift \
@@ -30,7 +31,8 @@ swiftlint lint --no-cache --strict --quiet --only-rule function_body_length \
     Tests/CreatedImportHeadless.swift Tests/CreatedRecoveryHeadless.swift
 # Keep UI test discovery and its workflow helpers within the same size rules.
 swiftlint lint --no-cache --strict --quiet --only-rule function_body_length --only-rule type_body_length \
-    Tests/VaultSmoke.swift Tests/CreatedVaultMobileSmoke.swift
+    Tests/VaultSmoke.swift Tests/CreatedVaultMobileSmoke.swift \
+    Tests/OrdinaryRegistrationSmoke.swift Tests/OrdinaryRegistrationMobileSmoke.swift
 # The isolated experimental panels and fixture presentation fit both size limits.
 swiftlint lint --no-cache --strict --quiet --only-rule file_length --only-rule type_body_length \
     App/CreatedVaultView.swift App/CreatedVaultEntryFields.swift App/CreatedVaultLocalReviews.swift \

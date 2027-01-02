@@ -4,12 +4,6 @@ import XCTest
 final class OrdinaryRegistrationMobileSmoke: XCTestCase {
     private let publicCorpusKey = "commonsafe-corpus"
 
-    private func fictionalURL(scheme: String = "https", host: String = "example.invalid") throws -> String {
-        var components = URLComponents()
-        components.scheme = scheme
-        components.host = host
-        return try XCTUnwrap(components.string)
-    }
     private let filename = "CS82-ordinary-corpus-20270101-native.kdbx"
 
     func testOrdinaryCreateCancelDoesNotCollectPasswordBeforeFolder() throws {
@@ -146,28 +140,6 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         forget.tap()
     }
 
-    private func fillOrdinaryAdd(_ app: XCUIApplication, title titleText: String, name copy: String) throws {
-        let title = app.textFields["addEntryTitle"]
-        title.tap()
-        title.typeText(titleText)
-        let details = [("addEntryUsername", "fictional-user"), ("addEntryURL", try fictionalURL())]
-        for (identifier, value) in details {
-            app.textFields[identifier].tap()
-            app.textFields[identifier].typeText(value)
-        }
-        let entryPassword = app.secureTextFields["addEntryPassword"]
-        try OrdinaryMobileFixtureInput.enter(UUID().uuidString, field: entryPassword, in: app)
-        let name = app.textFields["addEntryName"]
-        name.tap()
-        name.typeText(copy)
-        let password = app.secureTextFields["addEntryMaster"]
-        password.tap()
-        password.typeText(publicCorpusKey + "\n")
-        let save = app.buttons["Save separate copy"]
-        XCTAssertTrue(save.waitForExistence(timeout: 5) && save.isEnabled)
-        save.tap()
-    }
-
     func testOrdinaryAddRejectsWrongKeyAndClearsCancelledOrLockedDraft() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -199,6 +171,100 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         app.buttons["Lock vault"].tap()
         let saved = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Choose file for " + refused))
         XCTAssertFalse(saved.firstMatch.exists)
+    }
+
+    func testOrdinaryCreationRejectsMismatchedConfirmation() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        let label = "CS82-rejected-" + String(UUID().uuidString.prefix(8))
+        try chooseCreationFolder(app)
+        let name = app.textFields["newVaultName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText(label)
+        XCTAssertEqual(name.value as? String, label)
+        let password = app.secureTextFields["newVaultPassword"]
+        try enterCreationKey(password, in: app)
+        let confirmation = app.secureTextFields["newVaultConfirmation"]
+        confirmation.tap()
+        // One distinct character is sufficient. The hosted runtime masks secure values
+        // differently from the local simulator, so judge the actual validation state.
+        confirmation.typeText("x\n")
+        XCTAssertTrue(app.descendants(matching: .any)["creationPasswordMismatch"].firstMatch
+            .waitForExistence(timeout: 15))
+        let submit = app.buttons["Create vault"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 10))
+        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: submit)
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Create new vault…"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Choose file for " + label))
+            .firstMatch.exists)
+    }
+
+    func testOrdinaryRegistrationCancelReselectAndForget() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        let label = "CS82-ordinary-" + UUID().uuidString.prefix(12)
+        let name = app.textFields["vaultDisplayName"]
+        let register = app.buttons["Add existing vault…"]
+        try prepareName(name, register: register, label: String(label))
+        register.tap()
+        try OrdinaryMobilePicker.cancel(app)
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        let predicate = NSPredicate(format: "label BEGINSWITH %@", "Choose file for " + label)
+        let registered = app.buttons.matching(predicate).firstMatch
+        XCTAssertFalse(registered.exists)
+        try prepareName(name, register: register, label: String(label))
+        try OrdinaryMobilePicker.chooseFile(app, choose: register, filename: filename)
+        try unlockAndLockCorpus(app)
+        XCTAssertTrue(registered.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(registered.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["masterPassword"].firstMatch.exists)
+        try OrdinaryMobilePicker.chooseFile(app, choose: registered, filename: filename)
+        try unlockAndLockCorpus(app)
+        let forget = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + label)).firstMatch
+        XCTAssertTrue(forget.waitForExistence(timeout: 5))
+        forget.tap()
+        XCTAssertFalse(registered.exists)
+    }
+}
+
+// Shared workflow operations used by the test cases above.
+extension OrdinaryRegistrationMobileSmoke {
+    private func fictionalURL(scheme: String = "https", host: String = "example.invalid") throws -> String {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = host
+        return try XCTUnwrap(components.string)
+    }
+
+    private func fillOrdinaryAdd(_ app: XCUIApplication, title titleText: String, name copy: String) throws {
+        let title = app.textFields["addEntryTitle"]
+        title.tap()
+        title.typeText(titleText)
+        let details = [("addEntryUsername", "fictional-user"), ("addEntryURL", try fictionalURL())]
+        for (identifier, value) in details {
+            app.textFields[identifier].tap()
+            app.textFields[identifier].typeText(value)
+        }
+        let entryPassword = app.secureTextFields["addEntryPassword"]
+        try OrdinaryMobileFixtureInput.enter(UUID().uuidString, field: entryPassword, in: app)
+        let name = app.textFields["addEntryName"]
+        name.tap()
+        name.typeText(copy)
+        let password = app.secureTextFields["addEntryMaster"]
+        password.tap()
+        password.typeText(publicCorpusKey + "\n")
+        let save = app.buttons["Save separate copy"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5) && save.isEnabled)
+        save.tap()
     }
 
     private func beginAddFolder(_ app: XCUIApplication) throws {
@@ -294,68 +360,6 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
 
     private func enterCreationKey(_ field: XCUIElement, in app: XCUIApplication) throws {
         try OrdinaryMobileFixtureInput.enter(publicCorpusKey, field: field, in: app)
-    }
-
-    func testOrdinaryCreationRejectsMismatchedConfirmation() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
-        defer { app.terminate() }
-        let label = "CS82-rejected-" + String(UUID().uuidString.prefix(8))
-        try chooseCreationFolder(app)
-        let name = app.textFields["newVaultName"]
-        XCTAssertTrue(name.waitForExistence(timeout: 10))
-        name.tap()
-        name.typeText(label)
-        XCTAssertEqual(name.value as? String, label)
-        let password = app.secureTextFields["newVaultPassword"]
-        try enterCreationKey(password, in: app)
-        let confirmation = app.secureTextFields["newVaultConfirmation"]
-        confirmation.tap()
-        // One distinct character is sufficient. The hosted runtime masks secure values
-        // differently from the local simulator, so judge the actual validation state.
-        confirmation.typeText("x\n")
-        XCTAssertTrue(app.descendants(matching: .any)["creationPasswordMismatch"].firstMatch
-            .waitForExistence(timeout: 15))
-        let submit = app.buttons["Create vault"]
-        XCTAssertTrue(submit.waitForExistence(timeout: 10))
-        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: submit)
-        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed)
-        app.buttons["Cancel"].tap()
-        XCTAssertTrue(app.buttons["Create new vault…"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Choose file for " + label))
-            .firstMatch.exists)
-    }
-
-    func testOrdinaryRegistrationCancelReselectAndForget() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
-        defer { app.terminate() }
-        let label = "CS82-ordinary-" + UUID().uuidString.prefix(12)
-        let name = app.textFields["vaultDisplayName"]
-        let register = app.buttons["Add existing vault…"]
-        try prepareName(name, register: register, label: String(label))
-        register.tap()
-        try OrdinaryMobilePicker.cancel(app)
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        let predicate = NSPredicate(format: "label BEGINSWITH %@", "Choose file for " + label)
-        let registered = app.buttons.matching(predicate).firstMatch
-        XCTAssertFalse(registered.exists)
-        try prepareName(name, register: register, label: String(label))
-        try OrdinaryMobilePicker.chooseFile(app, choose: register, filename: filename)
-        try unlockAndLockCorpus(app)
-        XCTAssertTrue(registered.waitForExistence(timeout: 5))
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(registered.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.descendants(matching: .any)["masterPassword"].firstMatch.exists)
-        try OrdinaryMobilePicker.chooseFile(app, choose: registered, filename: filename)
-        try unlockAndLockCorpus(app)
-        let forget = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + label)).firstMatch
-        XCTAssertTrue(forget.waitForExistence(timeout: 5))
-        forget.tap()
-        XCTAssertFalse(registered.exists)
     }
 
     private func prepareName(_ name: XCUIElement, register: XCUIElement, label: String) throws {

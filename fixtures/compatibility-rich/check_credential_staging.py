@@ -1,14 +1,13 @@
 """Independently reopen two synthetic credential staging frames from stdin."""
+
+import sys
 from hashlib import sha256
 from importlib.metadata import version
 from io import BytesIO
-import sys
-
-from pykeepass import PyKeePass
-from pykeepass.exceptions import CredentialsError
 
 from check import projection
-
+from pykeepass import PyKeePass
+from pykeepass.exceptions import CredentialsError
 
 ORIGINAL = "CommonSafe rotation fixture old only"
 REPLACEMENT = "CommonSafe rotation fixture new only"
@@ -57,10 +56,18 @@ def main():
     assert (bk["M"].value, bk["I"].value, bk["P"].value) == (64 * 1024 * 1024, 3, 2)
     before = first.payload.inner_header
     after = second.payload.inner_header
-    assert before.protected_stream_id.data == after.protected_stream_id.data == "chacha20"
-    assert len(before.protected_stream_key.data) == len(after.protected_stream_key.data) == 64
+    assert (
+        before.protected_stream_id.data == after.protected_stream_id.data == "chacha20"
+    )
+    assert (
+        len(before.protected_stream_key.data)
+        == len(after.protected_stream_key.data)
+        == 64
+    )
     assert before.protected_stream_key.data != after.protected_stream_key.data
-    assert [bytes(item.data) for item in before.binary] == [bytes(item.data) for item in after.binary]
+    assert [bytes(item.data) for item in before.binary] == [
+        bytes(item.data) for item in after.binary
+    ]
     print("PASS independent dual-credential, exact XML, binary graph, and KDF readback")
 
 
