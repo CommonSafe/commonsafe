@@ -81,7 +81,7 @@ fn fixture_field<const N: usize>(
     input
         .get(base..)
         .and_then(|bytes| bytes.get(offset..))
-        .and_then(|bytes| bytes.first_chunk())
+        .and_then(<[u8]>::first_chunk)
         .fixture("Read fixed-width package fixture field")
 }
 
@@ -93,7 +93,7 @@ fn fixture_field_mut<const N: usize>(
     input
         .get_mut(base..)
         .and_then(|bytes| bytes.get_mut(offset..))
-        .and_then(|bytes| bytes.first_chunk_mut())
+        .and_then(<[u8]>::first_chunk_mut)
         .fixture("Write fixed-width package fixture field")
 }
 
