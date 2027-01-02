@@ -54,6 +54,29 @@ struct ValidatedOutput<Value> {
     var result: Value? { valid ? value : nil }
 }
 
+enum OrdinaryCopyField: UInt32, CaseIterable, Identifiable, Sendable {
+    case title = 1, username, url, password
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .title: "Title"
+        case .username: "Username"
+        case .url: "URL"
+        case .password: "Password"
+        }
+    }
+}
+
+private func receiveCiphertext(_ context: UnsafeMutableRawPointer?, _ bytes: UnsafePointer<UInt8>?, _ count: Int) {
+    guard let context else { return }
+    let output = context.assumingMemoryBound(to: ValidatedOutput<Data?>.self)
+    guard let bytes, count > 0, count <= commonsafe_max_database_bytes(), output.pointee.value == nil else {
+        output.pointee.reject()
+        return
+    }
+    output.pointee.value = Data(bytes: bytes, count: count)
+}
+
 // The allocation is immutable after construction and the last owner wipes it.
 private final class VaultUnlockKey: @unchecked Sendable {
     private let bytes: UnsafeMutablePointer<UInt8>
@@ -98,6 +121,48 @@ final class VaultSession: Sendable {
     static func prepareUnlock(password: String) -> (@Sendable (Data) -> VaultSession?)? {
         guard let key = VaultUnlockKey(password) else { return nil }
         return { database in VaultSession(database: database, key: key) }
+    }
+
+    // The prepared operation owns a bounded, wipe-on-release key, never an unlocked session.
+    static func prepareCreation(password: String) -> (@Sendable () -> Data?)? {
+        guard let key = VaultUnlockKey(password), key.count > 0 else { return nil }
+        return {
+            guard !Task.isCancelled else { return nil }
+            var snapshot = ValidatedOutput<Data?>(nil)
+            let status = key.withBytes { bytes in
+                withUnsafeMutablePointer(to: &snapshot) { output in
+                    commonsafe_create_empty(bytes, key.count, nil, { _ in Task.isCancelled ? 1 : 0 },
+                                            output, receiveCiphertext)
+                }
+            }
+            return status == 0 && !Task.isCancelled ? snapshot.result ?? nil : nil
+        }
+    }
+
+    // Reauthentication is scoped to one selected read-only source and one field.
+    func prepareCopyEdit(source: Data, id: UUID, field: OrdinaryCopyField,
+                         value: String, password: String) -> (@Sendable () -> Data?)? {
+        guard let key = VaultUnlockKey(password), key.count > 0, let edit = VaultUnlockKey(value) else { return nil }
+        return { [self] in
+            guard !Task.isCancelled else { return nil }
+            var snapshot = ValidatedOutput<Data?>(nil)
+            let status = withUnsafeMutablePointer(to: &snapshot) { output in
+                source.withUnsafeBytes { database in
+                    key.withBytes { password in
+                        edit.withBytes { value in
+                            withUnsafeBytes(of: id.uuid) { identifier in
+                                commonsafe_edit_copy(handle, database.bindMemory(to: UInt8.self).baseAddress,
+                                                     database.count, password, key.count,
+                                                     identifier.bindMemory(to: UInt8.self).baseAddress,
+                                                     field.rawValue, value, edit.count,
+                                                     nil, { _ in Task.isCancelled ? 1 : 0 }, output, receiveCiphertext)
+                            }
+                        }
+                    }
+                }
+            }
+            return status == 0 && !Task.isCancelled ? snapshot.result ?? nil : nil
+        }
     }
 
     private init?(database: Data, key: VaultUnlockKey) {

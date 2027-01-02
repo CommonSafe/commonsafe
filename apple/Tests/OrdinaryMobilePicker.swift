@@ -1,0 +1,51 @@
+#if os(iOS)
+import XCTest
+
+enum OrdinaryMobilePicker {
+    static func navigateFolder(_ app: XCUIApplication,
+                               destination: String = "CS82-creation-destination") throws {
+        let folder = app.cells.matching(NSPredicate(format: "identifier == %@ OR identifier == %@",
+                                                   destination, destination + ", Folder")).firstMatch
+        let title = app.staticTexts[destination].firstMatch
+        if !folder.exists && title.exists { return }
+        if !folder.waitForExistence(timeout: 3) {
+            let browse = app.buttons["Browse"].firstMatch
+            if browse.exists && browse.isHittable { browse.tap() }
+            let local = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@ OR label == %@", "On My iPhone", "On My iPad"))
+                .firstMatch
+            if local.waitForExistence(timeout: 3), local.isHittable { local.tap() }
+        }
+        guard folder.waitForExistence(timeout: 10), folder.isHittable else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        folder.tap()
+        let entered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: folder)
+        XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 5), .completed)
+    }
+
+    static func chooseFile(_ app: XCUIApplication, choose: XCUIElement,
+                           filename: String) throws {
+        guard choose.waitForExistence(timeout: 5), choose.isHittable else { throw CocoaError(.fileReadUnknown) }
+        choose.tap()
+        let stem = (filename as NSString).deletingPathExtension
+        let predicate = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", filename, stem)
+        let file = app.descendants(matching: .any).matching(predicate).firstMatch
+        if !file.waitForExistence(timeout: 5) {
+            let browse = app.buttons["Browse"].firstMatch
+            if browse.exists && browse.isHittable { browse.tap() }
+            let localPredicate = NSPredicate(format: "label == %@ OR label == %@", "On My iPhone", "On My iPad")
+            let local = app.descendants(matching: .any).matching(localPredicate).firstMatch
+            if local.waitForExistence(timeout: 3), local.isHittable { local.tap() }
+            if !file.waitForExistence(timeout: 5) {
+                let downloads = app.descendants(matching: .any)["Downloads"].firstMatch
+                if downloads.waitForExistence(timeout: 5), downloads.isHittable { downloads.tap() }
+            }
+        }
+        guard file.waitForExistence(timeout: 10), file.isHittable else { throw CocoaError(.fileReadNoSuchFile) }
+        file.tap()
+        XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 10))
+    }
+
+}
+#endif

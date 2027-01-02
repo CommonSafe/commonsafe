@@ -21,6 +21,8 @@
 #include "vault.h"
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
 #include "desktop-layout-win32.h"
+#include "vault-registration.h"
+#include "vault-file-creation.h"
 #endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
 #include <objbase.h>
@@ -58,6 +60,14 @@ struct UnlockWork {
     std::array<uint8_t, 4096> key{};
     size_t keyLength = 0;
     std::unique_ptr<Vault> opened;
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    std::optional<registration::Intent> named;
+    bool creationRequested = false;
+    bool copyEditRequested = false;
+    std::array<uint8_t,4096> copyValue{};
+    size_t copyLength = 0;
+    creation::Result creationResult = creation::Result::unavailable;
+#endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
     DraftAction draftAction = DraftAction::None;
     std::wstring draftLabel;
@@ -72,12 +82,18 @@ struct UnlockWork {
     std::atomic<bool> cancelled{false};
     std::atomic<bool> finished{false};
 
-    ~UnlockWork() { SecureZeroMemory(key.data(), key.size()); }
+    ~UnlockWork() {
+        SecureZeroMemory(key.data(), key.size());
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+        SecureZeroMemory(copyValue.data(),copyValue.size());
+#endif
+    }
 };
 
 struct UnlockRequest {
     UnlockWork& work;
     HWND& prompt;
+    bool confirmCreation = false;
 };
 
 struct DialogState {
@@ -88,6 +104,9 @@ struct DialogState {
     std::shared_ptr<UnlockWork> pending;
     HWND passwordPrompt = nullptr;
     bool protectionReady = false;
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    bool copyEditing = false;
+#endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
     std::shared_ptr<fixture::Store> draftStore;
@@ -372,8 +391,164 @@ static bool LoadDraftNotes(HWND dialog, const Vault& vault, const EntryId& id)
 }
 #endif
 
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+constexpr std::array copyControls{
+    IDC_COPY_NOTICE,IDC_COPY_FIELD_LABEL,IDC_COPY_FIELD,IDC_COPY_VALUE_LABEL,IDC_COPY_VALUE,
+    IDC_COPY_FOLDER_LABEL,IDC_COPY_FOLDER,IDC_COPY_NAME_LABEL,IDC_COPY_NAME,
+    IDC_COPY_MASTER_LABEL,IDC_COPY_MASTER,IDC_COPY_SAVE,IDC_COPY_CANCEL
+};
+constexpr std::array browseControls{
+    IDC_GROUPS_HEADING,IDC_GROUP_NAV,IDC_GO_TO_GROUP,IDC_ENTRIES_HEADING,IDC_ENTRIES,
+    IDC_DETAILS_HEADING,IDC_COPY_EDIT,IDC_WORKSPACE_USER_LABEL,IDC_USERNAME,
+    IDC_WORKSPACE_URL_LABEL,IDC_URL,IDC_REVEAL,IDC_WORKSPACE_PASSWORD_LABEL,
+    IDC_ENTRY_PASSWORD,IDC_WORKSPACE_FIELD_SEPARATOR,IDC_SHOW_CODE,IDC_CODE,
+    IDC_WORKSPACE_GROUP_SEPARATOR,IDC_WORKSPACE_DETAIL_SEPARATOR
+};
+
+static void ClearCopyField(HWND dialog, int id)
+{
+    SetDlgItemTextW(dialog,id,L"");
+    SendDlgItemMessageW(dialog,id,EM_EMPTYUNDOBUFFER,0,0);
+}
+
+static void EndCopyEdit(HWND dialog, DialogState& state)
+{
+    if (!state.copyEditing) return;
+    state.copyEditing = false;
+    for (int id : {IDC_COPY_VALUE,IDC_COPY_MASTER,IDC_COPY_FOLDER,IDC_COPY_NAME}) ClearCopyField(dialog,id);
+    for (int id : copyControls) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
+    for (int id : browseControls) ShowWindow(GetDlgItem(dialog,id),SW_SHOW);
+    EnableWindow(GetDlgItem(dialog,IDC_SEARCH),state.vault->unlocked() && !state.pending);
+}
+
+static bool PlaceCopyControls(HWND dialog)
+{
+    RECT client{};
+    RECT unit{0,0,4,8};
+    if (!GetClientRect(dialog,&client) || !MapDialogRect(dialog,&unit) ||
+        unit.right <= 0 || unit.bottom <= 0) return false;
+    RECT header{};
+    RECT footer{};
+    if (!GetWindowRect(GetDlgItem(dialog,IDC_WORKSPACE_HEADER_SEPARATOR),&header) ||
+        !GetWindowRect(GetDlgItem(dialog,IDC_WORKSPACE_FOOTER_SEPARATOR),&footer)) return false;
+    const int bodyHeight = footer.top-header.bottom;
+    const int scale = unit.bottom;
+    if (bodyHeight < MulDiv(130,scale,8)) return false;
+    // Header position is mapped into the parent client, not screen coordinates.
+    POINT origin{0,header.bottom};
+    if (!ScreenToClient(dialog,&origin)) return false;
+    const int y = MulDiv(origin.y,8,scale)+1;
+    const int width = MulDiv(client.right,4,unit.right);
+    const int right = width-12;
+    const int left = 86;
+    const int editWidth = right-left;
+    if (editWidth < 150) return false;
+    const std::array<RECT,13> geometry{{
+        {12,y,right,y+12},
+        {12,y+14,82,y+28},{left,y+12,right,y+88},
+        {12,y+33,82,y+47},{left,y+31,right,y+47},
+        {12,y+52,82,y+66},{left,y+50,right,y+66},
+        {12,y+71,82,y+85},{left,y+69,right,y+85},
+        {12,y+90,82,y+104},{left,y+88,right,y+104},
+        {left,y+109,left+96,y+126},{left+106,y+109,left+202,y+126}
+    }};
+    for (size_t i=0;i<copyControls.size();++i) {
+        auto r=geometry.at(i);
+        if (!MapDialogRect(dialog,&r) ||
+            !MoveWindow(GetDlgItem(dialog,copyControls.at(i)),r.left,r.top,r.right-r.left,r.bottom-r.top,TRUE))
+            return false;
+    }
+    return true;
+}
+
+static void BeginCopyEdit(HWND dialog, DialogState& state)
+{
+    if (!state.protectionReady || state.pending || state.copyEditing || !state.selected ||
+        !state.vault->copySource() || GetActiveWindow()!=dialog || !PlaceCopyControls(dialog)) return;
+    ClearCode(dialog,state);
+    ConcealPassword(dialog,state);
+    state.copyEditing=true;
+    for (int id : browseControls) ShowWindow(GetDlgItem(dialog,id),SW_HIDE);
+    EnableWindow(GetDlgItem(dialog,IDC_SEARCH),FALSE);
+    for (int id : copyControls) ShowWindow(GetDlgItem(dialog,id),SW_SHOW);
+    SendDlgItemMessageW(dialog,IDC_COPY_FIELD,CB_SETCURSEL,0,0);
+    SendDlgItemMessageW(dialog,IDC_COPY_VALUE,EM_SETPASSWORDCHAR,0,0);
+    SetDlgItemTextW(dialog,IDC_STATUS,L"Editing a separate copy. Enter an absolute local folder.");
+    SetFocus(GetDlgItem(dialog,IDC_COPY_FIELD));
+}
+
+// Bounded temporary UTF-16 and byte buffers are erased even on conversion failure.
+static bool ReadCopySecret(HWND dialog,int id,std::array<uint8_t,4096>& output,size_t& bytes)
+{
+    std::array<wchar_t,1025> input{};
+    std::array<char,4096> utf8{};
+    const auto control=GetDlgItem(dialog,id);
+    const int length=GetWindowTextLengthW(control);
+    const bool valid=length>=0 && length<static_cast<int>(input.size()) &&
+        GetWindowTextW(control,input.data(),static_cast<int>(input.size()))==length;
+    const int converted=valid && length>0 ?
+        WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,input.data(),length,utf8.data(),
+                            static_cast<int>(utf8.size()),nullptr,nullptr) : 0;
+    SecureZeroMemory(output.data(),output.size());
+    if (converted>0) std::memcpy(output.data(),utf8.data(),static_cast<size_t>(converted));
+    SecureZeroMemory(input.data(),input.size()*sizeof(wchar_t));
+    SecureZeroMemory(utf8.data(),utf8.size());
+    bytes=static_cast<size_t>(converted);
+    return valid && (length==0 || converted>0);
+}
+
+static void SaveCopyEdit(HWND dialog,DialogState& state)
+{
+    if (!state.copyEditing || state.pending || !state.selected || GetActiveWindow()!=dialog) return;
+    const auto source=state.vault->copySource();
+    if (!source) return;
+    auto work=std::make_shared<UnlockWork>();
+    const auto choice=SendDlgItemMessageW(dialog,IDC_COPY_FIELD,CB_GETCURSEL,0,0);
+    std::array<wchar_t,1025> folder{};
+    std::array<wchar_t,65> name{};
+    GetDlgItemTextW(dialog,IDC_COPY_FOLDER,folder.data(),static_cast<int>(folder.size()));
+    GetDlgItemTextW(dialog,IDC_COPY_NAME,name.data(),static_cast<int>(name.size()));
+    const std::filesystem::path destination(folder.data());
+    if (choice<0 || choice>3 || !destination.is_absolute() || !creation::validName(name.data()) ||
+        !ReadCopySecret(dialog,IDC_COPY_VALUE,work->copyValue,work->copyLength) ||
+        !ReadCopySecret(dialog,IDC_COPY_MASTER,work->key,work->keyLength) || work->keyLength==0 ||
+        ((choice==0 || choice==3) && work->copyLength==0)) {
+        ClearCopyField(dialog,IDC_COPY_MASTER);
+        SetDlgItemTextW(dialog,IDC_STATUS,L"Enter a local folder, valid name, field value and master password.");
+        return;
+    }
+    work->copyEditRequested=true;
+    work->named=registration::Intent{registration::Kind::add,name.data()};
+    const auto id=*state.selected;
+    const auto field=static_cast<uint32_t>(choice+1);
+    state.pending=work;
+    EndCopyEdit(dialog,state);
+    EnableWindow(GetDlgItem(dialog,IDC_COPY_EDIT),FALSE);
+    EnableWindow(GetDlgItem(dialog,IDC_ENTRIES),FALSE);
+    EnableWindow(GetDlgItem(dialog,IDC_GROUP_NAV),FALSE);
+    EnableWindow(GetDlgItem(dialog,IDC_GO_TO_GROUP),FALSE);
+    SetDlgItemTextW(dialog,IDC_STATUS,L"Authenticating and saving separate encrypted copy...");
+    try {
+        std::thread([work,source,id,field,destination] {
+            work->creationResult=creation::editCopy(destination,work->named->value,*source,id,field,
+                work->copyValue.data(),work->copyLength,work->key.data(),work->keyLength,&work->cancelled);
+            SecureZeroMemory(work->copyValue.data(),work->copyValue.size());
+            SecureZeroMemory(work->key.data(),work->key.size());
+            work->finished.store(true,std::memory_order_release);
+        }).detach();
+    } catch (...) {
+        state.pending.reset();
+        LockVault(dialog,state);
+        SetDlgItemTextW(dialog,IDC_STATUS,L"Could not start copy operation. Original unchanged.");
+    }
+}
+#endif
+
 static void ShowEntry(HWND dialog, DialogState& state, LPARAM row)
 {
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    EndCopyEdit(dialog,state);
+#endif
     state.selected.reset();
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
     state.draftFieldsReady = false;
@@ -426,6 +601,8 @@ static void ShowEntry(HWND dialog, DialogState& state, LPARAM row)
     EnableWindow(GetDlgItem(dialog, IDC_REVEAL), allowReveal);
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
     EnableWindow(GetDlgItem(dialog, IDC_SHOW_CODE), allowReveal);
+    EnableWindow(GetDlgItem(dialog,IDC_COPY_EDIT),state.selected.has_value() &&
+        !state.pending && state.vault->copySource().has_value());
 #endif
 }
 
@@ -673,6 +850,20 @@ static void RequestWindowClose(HWND dialog, DialogState& state)
     EndDialog(dialog, 0);
 }
 
+static bool ConfirmNewPassword(HWND dialog, const wchar_t* password, int length)
+{
+    HWND edit = GetDlgItem(dialog,IDC_PASSWORD_CONFIRM);
+    wchar_t confirmation[1025]{};
+    const int actual = GetWindowTextLengthW(edit);
+    const bool bounded = length > 0 && actual == length && actual < static_cast<int>(ARRAYSIZE(confirmation));
+    const bool same = bounded && GetWindowTextW(edit,confirmation,ARRAYSIZE(confirmation)) == actual &&
+        std::equal(password,password+length,confirmation);
+    SecureZeroMemory(confirmation,sizeof(confirmation));
+    SetWindowTextW(edit,L"");
+    SendMessageW(edit,EM_EMPTYUNDOBUFFER,0,0);
+    if (!same) SetDlgItemTextW(dialog,IDC_CREATE_STATUS,L"Enter the same nonempty master password twice.");
+    return same;
+}
 static INT_PTR CALLBACK PasswordProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (message == WM_INITDIALOG) {
@@ -704,13 +895,17 @@ static INT_PTR CALLBACK PasswordProc(HWND dialog, UINT message, WPARAM wParam, L
         wchar_t password[1025] = {};
         HWND edit = GetDlgItem(dialog, IDC_PASSWORD);
         int length = GetWindowTextLengthW(edit);
-        if (length >= ARRAYSIZE(password)) {
+        if (length >= static_cast<int>(ARRAYSIZE(password))) {
             MessageBoxW(dialog, L"Password exceeds 1024 UTF-16 code units.", L"Unlock vault", MB_ICONERROR);
             return TRUE;
         }
         GetWindowTextW(edit, password, ARRAYSIZE(password));
         SetWindowTextW(edit, L"");
         SendMessageW(edit, EM_EMPTYUNDOBUFFER, 0, 0);
+        if (request->confirmCreation && !ConfirmNewPassword(dialog,password,length)) {
+            SecureZeroMemory(password,sizeof(password));
+            return TRUE;
+        }
         int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, password, length,
                                        reinterpret_cast<char*>(request->work.key.data()),
                                        static_cast<int>(request->work.key.size()), nullptr, nullptr);
@@ -729,13 +924,21 @@ static INT_PTR CALLBACK PasswordProc(HWND dialog, UINT message, WPARAM wParam, L
         HWND edit = GetDlgItem(dialog, IDC_PASSWORD);
         SetWindowTextW(edit, L"");
         SendMessageW(edit, EM_EMPTYUNDOBUFFER, 0, 0);
+        if (auto confirm = GetDlgItem(dialog,IDC_PASSWORD_CONFIRM)) {
+            SetWindowTextW(confirm,L"");
+            SendMessageW(confirm,EM_EMPTYUNDOBUFFER,0,0);
+        }
         EndDialog(dialog, IDCANCEL);
         return TRUE;
     }
     return FALSE;
 }
 
-static void OpenVault(HWND dialog, DialogState& state)
+static void OpenVault(HWND dialog, DialogState& state
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+                      , const registration::Intent& intent
+#endif
+)
 {
     constexpr DWORD pathCapacity = 32768;
     std::unique_ptr<std::array<wchar_t, pathCapacity>> path(new (std::nothrow) std::array<wchar_t, pathCapacity>{});
@@ -751,17 +954,47 @@ static void OpenVault(HWND dialog, DialogState& state)
     picker.nMaxFile = pathCapacity;
     picker.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
                    OFN_DONTADDTORECENT | OFN_EXPLORER;
-    if (GetOpenFileNameW(&picker)) {
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    const bool creating = intent.kind == registration::Kind::create;
+    const auto folder = creating ? creation::chooseDirectory(dialog) : std::nullopt;
+    const bool chosen = creating ? folder.has_value() : GetOpenFileNameW(&picker) != FALSE;
+    if (creating && !chosen) {
+        SetDlgItemTextW(dialog,IDC_STATUS,L"Selection cancelled. No saved names changed.");
+        return;
+    }
+#else
+    const bool chosen = GetOpenFileNameW(&picker) != FALSE;
+#endif
+    if (chosen) {
         try {
             auto work = std::make_shared<UnlockWork>();
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            if (intent.kind != registration::Kind::once) work->named = intent;
+            work->creationRequested = creating;
+#endif
             UnlockRequest request{*work, state.passwordPrompt};
-            INT_PTR result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_PASSWORD),
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            request.confirmCreation = creating;
+#endif
+            INT_PTR result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(request.confirmCreation ? IDD_CREATE_PASSWORD : IDD_PASSWORD),
                                              dialog, PasswordProc, reinterpret_cast<LPARAM>(&request));
             state.passwordPrompt = nullptr;
             if (result == IDOK && GetActiveWindow() == dialog) {
                 auto file = std::filesystem::path(path->data());
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+                if (creating) file = *folder;
+#endif
                 std::thread([work, file = std::move(file)] {
                     try {
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+                        if (work->creationRequested && work->named) {
+                            work->creationResult = creation::createNew(file,work->named->value,
+                                work->key.data(),work->keyLength,&work->cancelled);
+                            SecureZeroMemory(work->key.data(),work->key.size());
+                            work->finished.store(true,std::memory_order_release);
+                            return;
+                        }
+#endif
                         auto vault = std::make_unique<Vault>();
                         if (!work->cancelled.load() &&
                             vault->open(file, work->key.data(), work->keyLength, &work->cancelled) &&
@@ -778,19 +1011,58 @@ static void OpenVault(HWND dialog, DialogState& state)
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
                 UpdateDraftControls(dialog, state);
 #endif
-                SetDlgItemTextW(dialog, IDC_STATUS, L"Unlocking vault...");
+                SetDlgItemTextW(dialog,IDC_STATUS,request.confirmCreation ? L"Creating local vault..." : L"Unlocking vault...");
                 EnableWindow(GetDlgItem(dialog, IDC_OPEN), FALSE);
             } else if (result == IDABORT || result == -1) {
                 SetDlgItemTextW(dialog, IDC_STATUS, L"Unlock failed. Check the vault file and master password.");
             }
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            else if (intent.kind != registration::Kind::once) {
+                SetDlgItemTextW(dialog,IDC_STATUS,L"Unlock cancelled. No saved names changed.");
+            }
+#endif
         } catch (...) {
             SetDlgItemTextW(dialog, IDC_STATUS, L"Could not start vault unlock.");
         }
     } else if (CommDlgExtendedError() != 0) {
         MessageBoxW(dialog, L"Windows could not open the file picker.", L"Commonsafe", MB_ICONERROR);
     }
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    else if (intent.kind != registration::Kind::once) {
+        SetDlgItemTextW(dialog,IDC_STATUS,L"Selection cancelled. No saved names changed.");
+    }
+#endif
 }
 
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+static void FinishOrdinaryCreation(HWND dialog, DialogState& state, const UnlockWork& work)
+{
+    const bool visible = !work.cancelled.load() && GetActiveWindow() == dialog;
+    if (!visible) LockVault(dialog,state);
+    const wchar_t* message = L"Could not create a local vault. Choose another local folder.";
+    switch (work.creationResult) {
+    case creation::Result::created:
+        if (visible && work.named && registration::finish({registration::Kind::add,work.named->value},true)) {
+            message = L"New local vault created. Choose its file by name to unlock.";
+        } else {
+            message = L"New file created. Add it as an existing vault when ready.";
+        }
+        break;
+    case creation::Result::collision:
+        message = L"A vault with that filename already exists. It was not changed.";
+        break;
+    case creation::Result::cancelled:
+        message = L"Creation cancelled. No saved names changed.";
+        break;
+    case creation::Result::uncertain:
+        message = L"Creation could not be confirmed. Check the chosen folder before trying again.";
+        break;
+    default:
+        break;
+    }
+    SetDlgItemTextW(dialog,IDC_STATUS,message);
+}
+#endif
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
 static void DraftChanged(DialogState& state)
 {
@@ -2120,6 +2392,18 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         UpdateDraftControls(dialog, state);
 #else
         StyleWorkspace(dialog, state);
+        for (int id : {IDC_COPY_VALUE,IDC_COPY_MASTER}) {
+            if (!SetWindowSubclass(GetDlgItem(dialog,id),ProtectPasswordControl,2,0)) state.protectionReady=false;
+            SendDlgItemMessageW(dialog,id,EM_SETLIMITTEXT,1024,0);
+        }
+        SendDlgItemMessageW(dialog,IDC_COPY_FOLDER,EM_SETLIMITTEXT,1024,0);
+        SendDlgItemMessageW(dialog,IDC_COPY_NAME,EM_SETLIMITTEXT,64,0);
+        for (const auto* label : {L"Title",L"Username",L"URL",L"Password"}) {
+            LPARAM data=0;
+            static_assert(sizeof(data)==sizeof(label));
+            std::memcpy(&data,&label,sizeof(data));
+            SendDlgItemMessageW(dialog,IDC_COPY_FIELD,CB_ADDSTRING,0,data);
+        }
 #endif
         if (!state.protectionReady) {
             EnableWindow(GetDlgItem(dialog, IDC_OPEN), FALSE);
@@ -2146,7 +2430,9 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
     }
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
     if (message == WM_SIZE && (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED)) {
-        return desktop_layout::resize(dialog) ? TRUE : FALSE;
+        if (!desktop_layout::resize(dialog)) return FALSE;
+        if (state->copyEditing && !PlaceCopyControls(dialog)) LockVault(dialog,*state);
+        return TRUE;
     }
 #endif
     if (message == WM_DESTROY) {
@@ -2166,6 +2452,30 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         if (state->pending && state->pending->finished.load(std::memory_order_acquire)) {
             auto work = std::move(state->pending);
             EnableWindow(GetDlgItem(dialog, IDC_OPEN), state->protectionReady);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            if (work->copyEditRequested) {
+                const auto visible=!work->cancelled.load() && GetActiveWindow()==dialog;
+                LockVault(dialog,*state);
+                const wchar_t* result=L"Could not save copy. Original unchanged.";
+                if (work->creationResult==creation::Result::created) {
+                    result=visible && work->named && registration::finish(*work->named,true) ?
+                        L"Encrypted copy saved. Reopen its name to verify." :
+                        L"Encrypted copy saved. Add its existing file when ready.";
+                } else if (work->creationResult==creation::Result::collision) {
+                    result=L"A copy with that name exists. No files changed.";
+                } else if (work->creationResult==creation::Result::uncertain) {
+                    result=L"Copy could not be confirmed. Check the chosen folder.";
+                } else if (work->creationResult==creation::Result::cancelled) {
+                    result=L"Copy cancelled. Original unchanged.";
+                }
+                SetDlgItemTextW(dialog,IDC_STATUS,result);
+                return TRUE;
+            }
+            if (work->creationRequested) {
+                FinishOrdinaryCreation(dialog,*state,*work);
+                return TRUE;
+            }
+#endif
             if (work->cancelled.load() || GetActiveWindow() != dialog) {
                 LockVault(dialog, *state);
                 return TRUE;
@@ -2222,6 +2532,13 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
                 SetDlgItemTextW(dialog, IDC_STATUS, L"Unlock failed. Check the vault file and master password.");
                 return TRUE;
             }
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            if (work->named && !registration::finish(*work->named,work->opened->readOnlyRegistration())) {
+                work->opened->lock();
+                SetDlgItemTextW(dialog, IDC_STATUS, L"Could not open this saved name read-only. Choose the file again.");
+                return TRUE;
+            }
+#endif
             state->vault = std::move(work->opened);
             state->idleDeadline = GetTickCount64() + idleMilliseconds;
             SetDlgItemTextW(dialog, IDC_OPEN, L"&Lock vault");
@@ -2272,6 +2589,27 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         }
         switch (LOWORD(wParam)) {
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+        case IDC_COPY_EDIT:
+            if (HIWORD(wParam)==BN_CLICKED) BeginCopyEdit(dialog,*state);
+            return TRUE;
+        case IDC_COPY_FIELD:
+            if (HIWORD(wParam)==CBN_SELCHANGE && state->copyEditing) {
+                ClearCopyField(dialog,IDC_COPY_VALUE);
+                const auto choice=SendDlgItemMessageW(dialog,IDC_COPY_FIELD,CB_GETCURSEL,0,0);
+                SendDlgItemMessageW(dialog,IDC_COPY_VALUE,EM_SETPASSWORDCHAR,choice==3 ? L'*' : 0,0);
+                InvalidateRect(GetDlgItem(dialog,IDC_COPY_VALUE),nullptr,TRUE);
+            }
+            return TRUE;
+        case IDC_COPY_CANCEL:
+            if (HIWORD(wParam)==BN_CLICKED && state->copyEditing) {
+                EndCopyEdit(dialog,*state);
+                SetDlgItemTextW(dialog,IDC_STATUS,L"Edit cancelled. Original unchanged.");
+                SetFocus(GetDlgItem(dialog,IDC_COPY_EDIT));
+            }
+            return TRUE;
+        case IDC_COPY_SAVE:
+            if (HIWORD(wParam)==BN_CLICKED) SaveCopyEdit(dialog,*state);
+            return TRUE;
         case IDC_GO_TO_GROUP:
             if (HIWORD(wParam) == BN_CLICKED && IsWindowEnabled(GetDlgItem(dialog, IDC_GROUP_NAV))) {
                 SendMessageW(dialog, WM_NEXTDLGCTL,
@@ -2396,7 +2734,15 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
                 SendMessageW(dialog, WM_NEXTDLGCTL,
                              reinterpret_cast<WPARAM>(GetDlgItem(dialog, IDC_OPEN)), TRUE);
             } else if (state->protectionReady && !state->pending) {
+#ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
                 OpenVault(dialog, *state);
+#else
+                const auto intent = registration::choose(dialog);
+                if (intent && state->protectionReady && !state->pending &&
+                    !state->vault->unlocked() && GetActiveWindow() == dialog) {
+                    OpenVault(dialog,*state,*intent);
+                }
+#endif
             }
             return TRUE;
 #ifdef COMMONSAFE_PERSISTENT_DRAFT

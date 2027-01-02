@@ -27,3 +27,6 @@ run_layout DesktopWorkspaceLayoutHeadless DesktopWorkspaceLayout
 run_layout ImportLayoutHeadless ImportPresentation -D COMMONSAFE_SYNTHETIC_EDITOR
 run_layout CheckupPresentationHeadless CheckupPresentation -D COMMONSAFE_SYNTHETIC_EDITOR
 run_layout DesktopListContrastHeadless DesktopWorkspaceLayout "$apple/App/MobileEntryRow.swift"
+
+run_layout VaultSourcePresentationHeadless VaultSourcePresentation
+run_layout VaultRegistrationCatalogHeadless VaultRegistrationCatalog "$apple/App/VaultSourcePresentation.swift"
