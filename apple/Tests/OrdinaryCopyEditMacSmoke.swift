@@ -30,6 +30,9 @@ final class OrdinaryCopyEditMacSmoke: XCTestCase {
         app.buttons["Cancel"].click()
         XCTAssertTrue(app.staticTexts["Café & 雪"].waitForExistence(timeout: 5))
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        try verifyRejectedSave(app, folder: folder, output: output, label: label)
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        try verifyLockDiscardsDraft(app, folder: folder, output: output, source: source)
         try beginEdit(app, folder: folder)
         try saveDraft(app, label: label)
         XCTAssertTrue(app.staticTexts["Café & 雪"].waitForExistence(timeout: 5))
@@ -73,17 +76,44 @@ final class OrdinaryCopyEditMacSmoke: XCTestCase {
         XCTAssertEqual(draft.value as? String, text)
     }
 
-    private func saveDraft(_ app: XCUIApplication, label: String) throws {
+    private func verifyRejectedSave(_ app: XCUIApplication, folder: URL, output: URL, label: String) throws {
+        try beginEdit(app, folder: folder)
+        try submitDraft(app, label: label, password: UUID().uuidString)
+        let notice = "Could not verify and save a separate copy. Check the password and supported vault format."
+        XCTAssertTrue(app.staticTexts[notice].waitForExistence(timeout: 15))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        app.buttons["Back to read-only entry"].click()
+        XCTAssertTrue(app.staticTexts["Café & 雪"].waitForExistence(timeout: 5))
+    }
+
+    private func verifyLockDiscardsDraft(_ app: XCUIApplication, folder: URL, output: URL, source: URL) throws {
+        try beginEdit(app, folder: folder)
+        try replaceDraft(app, with: "Locked unsaved draft")
+        app.buttons["Lock vault"].click()
+        let choose = app.buttons["Choose vault…"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["copyEditValue"].exists)
+        XCTAssertFalse(app.secureTextFields["copyEditPassword"].exists)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        try OrdinaryMacPicker.selectFile(app, choose: choose, fixture: source)
+        try unlockEntry(app, title: "Café & 雪")
+    }
+
+    private func submitDraft(_ app: XCUIApplication, label: String, password: String) throws {
         try replaceDraft(app, with: "Garden updated")
         let name = app.textFields["copyEditName"]
         name.click()
         name.typeText(label)
-        let password = app.secureTextFields["copyEditPassword"]
-        password.click()
-        password.typeText(publicCorpusKey)
+        let reauthentication = app.secureTextFields["copyEditPassword"]
+        reauthentication.click()
+        reauthentication.typeText(password)
         let save = app.buttons["Save separate copy"]
         XCTAssertTrue(save.isEnabled)
         save.click()
+    }
+
+    private func saveDraft(_ app: XCUIApplication, label: String) throws {
+        try submitDraft(app, label: label, password: publicCorpusKey)
         let notice = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
         XCTAssertTrue(app.staticTexts[notice].waitForExistence(timeout: 15))
         app.buttons["Back to read-only entry"].click()
