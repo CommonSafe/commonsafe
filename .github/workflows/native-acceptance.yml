@@ -163,9 +163,7 @@ jobs:
           xcrun simctl launch "$device" com.apple.DocumentsApp
           python3 apple/scripts/prepare-ordinary-registration-fixture.py "$device" \
             --prepare-creation-folder --prepare-edit-folder
-          # Restart only the Files app in the dedicated disposable simulator to refresh its index.
-          xcrun simctl terminate "$device" com.apple.DocumentsApp
-          xcrun simctl launch "$device" com.apple.DocumentsApp
+          bash ci/restart-files.sh "$device"
           fixture_env="$(mktemp -d "$RUNNER_TEMP/commonsafe-mobile-reader.XXXXXX")"
           python -m venv "$fixture_env"
           fixture_python="$fixture_env/bin/python"
