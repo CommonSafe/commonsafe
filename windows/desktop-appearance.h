@@ -24,27 +24,29 @@ inline constexpr Palette dark{0x1E2126,0x30343B,0x191C21,0x22252A,0xEDF0F5,0xA0A
 // UISettings foreground is light for a dark app preference. Unknown or
 // custom colors leave the complete system palette in charge.
 constexpr Theme resolve(std::optional<bool> highContrast, std::optional<Rgb> foreground) {
-    if (highContrast.value_or(true) || !foreground) return Theme::system;
-    if (*foreground == 0xFFFFFF) return Theme::dark;
-    if (*foreground == 0) return Theme::light;
-    return Theme::system;
+    using enum Theme;
+    if (highContrast.value_or(true) || !foreground.has_value()) return system;
+    if (*foreground == 0xFFFFFF) return dark;
+    if (*foreground == 0) return light;
+    return system;
 }
 
 constexpr Role role(int id) {
+    using enum Role;
     switch (id) {
-    case IDC_WORKSPACE_TITLE: return Role::title;
-    case IDC_ENTRIES: return Role::entries;
+    case IDC_WORKSPACE_TITLE: return title;
+    case IDC_ENTRIES: return entries;
     case IDC_GROUP_NAV:
     case IDC_ENTRIES_HEADING: case IDC_DETAILS_HEADING: case IDC_GROUPS_HEADING:
-    case IDC_STATUS: case IDC_CODE: case IDC_COPY_NOTICE: return Role::heading;
+    case IDC_STATUS: case IDC_CODE: case IDC_COPY_NOTICE: return heading;
     case IDC_WORKSPACE_USER_LABEL: case IDC_WORKSPACE_URL_LABEL: case IDC_WORKSPACE_PASSWORD_LABEL:
     case IDC_SEARCH_LABEL: case IDC_COPY_FIELD_LABEL: case IDC_COPY_VALUE_LABEL:
     case IDC_COPY_FOLDER_LABEL: case IDC_COPY_NAME_LABEL: case IDC_COPY_MASTER_LABEL:
-    case IDC_ADD_USERNAME_LABEL: case IDC_ADD_URL_LABEL: case IDC_ADD_PASSWORD_LABEL: return Role::label;
+    case IDC_ADD_USERNAME_LABEL: case IDC_ADD_URL_LABEL: case IDC_ADD_PASSWORD_LABEL: return label;
     case IDC_SEARCH: case IDC_COPY_NAME: case IDC_COPY_FOLDER: case IDC_ADD_USERNAME:
-    case IDC_ADD_URL: return Role::input;
-    case IDC_USERNAME: case IDC_URL: return Role::detail;
-    default: return Role::native;
+    case IDC_ADD_URL: return input;
+    case IDC_USERNAME: case IDC_URL: return detail;
+    default: return native;
     }
 }
 
@@ -52,14 +54,15 @@ struct Pair { Rgb foreground; Rgb background; };
 constexpr std::optional<Pair> colors(Theme mode, int id, bool enabled) {
     if (mode == Theme::system || !enabled) return std::nullopt;
     const auto& p = mode == Theme::dark ? dark : light;
+    using enum Role;
     switch (role(id)) {
-    case Role::title: return Pair{p.emphasis,p.frame};
-    case Role::heading: return Pair{p.text,p.frame};
-    case Role::label: return Pair{p.secondary,p.frame};
-    case Role::input: return Pair{p.text,p.input};
-    case Role::detail: return Pair{p.text,p.detail};
-    case Role::entries: return Pair{p.text,p.entries};
-    case Role::native: return std::nullopt;
+    case title: return Pair{p.emphasis,p.frame};
+    case heading: return Pair{p.text,p.frame};
+    case label: return Pair{p.secondary,p.frame};
+    case input: return Pair{p.text,p.input};
+    case detail: return Pair{p.text,p.detail};
+    case entries: return Pair{p.text,p.entries};
+    case native: return std::nullopt;
     }
     return std::nullopt;
 }

@@ -1,14 +1,14 @@
 #include "desktop-appearance-win32.h"
 #include <dwmapi.h>
 #include <roapi.h>
-#include <commctrl.h>
+#include <CommCtrl.h>
 #include <windows.ui.viewmanagement.h>
 #include <wrl/client.h>
 #include <wrl/wrappers/corewrappers.h>
 
 namespace desktop_appearance {
 UiThreadAppearance::UiThreadAppearance() noexcept
-    : threadId(GetCurrentThreadId()), initialization(RoInitialize(RO_INIT_SINGLETHREADED)) {}
+    : initialization(RoInitialize(RO_INIT_SINGLETHREADED)) {}
 
 UiThreadAppearance::~UiThreadAppearance() {
     // S_OK and S_FALSE both own one initialization. A failed call owns none.
@@ -16,20 +16,21 @@ UiThreadAppearance::~UiThreadAppearance() {
 }
 
 Theme UiThreadAppearance::preference() const noexcept {
-    if (FAILED(initialization) || GetCurrentThreadId() != threadId) return Theme::system;
+    using enum Theme;
+    if (FAILED(initialization) || GetCurrentThreadId() != threadId) return system;
     HIGHCONTRASTW contrast{};
     contrast.cbSize = sizeof(contrast);
     if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST,contrast.cbSize,&contrast,0) ||
-        (contrast.dwFlags & HCF_HIGHCONTRASTON)) return Theme::system;
+        (contrast.dwFlags & HCF_HIGHCONTRASTON)) return system;
 
     using namespace ABI::Windows::UI::ViewManagement;
     const Microsoft::WRL::Wrappers::HStringReference name(RuntimeClass_Windows_UI_ViewManagement_UISettings);
     Microsoft::WRL::ComPtr<IInspectable> instance;
-    if (FAILED(RoActivateInstance(name.Get(),instance.GetAddressOf())) || !instance.Get()) return Theme::system;
+    if (FAILED(RoActivateInstance(name.Get(),instance.GetAddressOf())) || !instance.Get()) return system;
     Microsoft::WRL::ComPtr<IUISettings3> settings;
-    if (FAILED(instance.As(&settings)) || !settings.Get()) return Theme::system;
+    if (FAILED(instance.As(&settings)) || !settings.Get()) return system;
     ABI::Windows::UI::Color ink{};
-    if (FAILED(settings->GetColorValue(UIColorType_Foreground,&ink)) || ink.A != 255) return Theme::system;
+    if (FAILED(settings->GetColorValue(UIColorType_Foreground,&ink)) || ink.A != 255) return system;
     return resolve(false,(Rgb{ink.R} << 16) | (Rgb{ink.G} << 8) | Rgb{ink.B});
 }
 

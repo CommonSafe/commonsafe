@@ -1,5 +1,5 @@
 #pragma once
-#include <windows.h>
+#include <Windows.h>
 #include <bit>
 #include "desktop-appearance.h"
 
@@ -19,7 +19,7 @@ public:
     void refresh(HWND dialog, Theme& mode) const;
 
 private:
-    const DWORD threadId;
+    const DWORD threadId = GetCurrentThreadId();
     const HRESULT initialization;
 };
 

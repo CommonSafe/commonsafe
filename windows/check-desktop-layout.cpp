@@ -360,40 +360,52 @@ double luminance(desktop_appearance::Rgb rgb) {
     return 0.2126*linear(rgb >> 16) + 0.7152*linear(rgb >> 8) + 0.0722*linear(rgb);
 }
 
-bool verifyAppearance() {
+bool verifyContrast(desktop_appearance::Theme mode, int id, double& minimum) {
     using namespace desktop_appearance;
-    static_assert(resolve(false,0U) == Theme::light && resolve(false,0xFFFFFFU) == Theme::dark);
-    static_assert(resolve(false,0x777777U) == Theme::system && resolve(false,std::nullopt) == Theme::system);
-    static_assert(resolve(std::nullopt,0U) == Theme::system && resolve(true,0xFFFFFFU) == Theme::system);
-    static_assert(role(IDC_WORKSPACE_TITLE) == Role::title && role(IDC_STATUS) == Role::heading);
-    static_assert(role(IDC_SEARCH_LABEL) == Role::label && role(IDC_SEARCH) == Role::input);
-    static_assert(role(IDC_USERNAME) == Role::detail);
-    for (const auto mode : {Theme::light, Theme::dark}) {
-        double minimum = 21.0;
-        for (const int id : {IDC_WORKSPACE_TITLE,IDC_ENTRIES_HEADING,IDC_GROUPS_HEADING,IDC_DETAILS_HEADING,
-                IDC_SEARCH_LABEL,IDC_WORKSPACE_USER_LABEL,IDC_COPY_MASTER_LABEL,IDC_STATUS,IDC_CODE,
-                IDC_SEARCH,IDC_COPY_NAME,IDC_COPY_FOLDER,IDC_ADD_USERNAME,IDC_ADD_URL,IDC_USERNAME,IDC_URL,
-                IDC_GROUP_NAV,IDC_ENTRIES}) {
-            const auto pair = colors(mode,id,true);
-            if (!pair || colors(mode,id,false) || colors(Theme::system,id,true)) return false;
-            const double fg = luminance(pair->foreground);
-            const double bg = luminance(pair->background);
-            if ((fg > bg) != (mode == Theme::dark)) return false;
-            const double ratio = (std::max(fg,bg)+0.05)/(std::min(fg,bg)+0.05);
-            minimum = std::min(minimum,ratio);
-            if (id == IDC_ENTRIES || id == IDC_GROUP_NAV) {
-                std::cout << (mode == Theme::light ? "Light" : "Dark")
-                          << (id == IDC_ENTRIES ? " entries " : " groups ") << ratio << ":1\n";
-            }
-        }
-        if (minimum < 4.5) return false;
-        for (int id : {IDC_OPEN,IDC_COPY_EDIT,IDC_ENTRY_PASSWORD,
-                       IDC_COPY_MASTER,IDC_COPY_VALUE,IDC_ADD_PASSWORD,IDC_COPY_FIELD,-1}) {
-            if (colors(mode,id,true)) return false;
-        }
-        std::cout << (mode == Theme::light ? "Light" : "Dark") << " minimum text contrast " << minimum << ":1\n";
+    using enum Theme;
+    const auto pair = colors(mode,id,true);
+    if (!pair || colors(mode,id,false) || colors(system,id,true)) return false;
+    const double fg = luminance(pair->foreground);
+    const double bg = luminance(pair->background);
+    if ((fg > bg) != (mode == dark)) return false;
+    const double ratio = (std::max(fg,bg)+0.05)/(std::min(fg,bg)+0.05);
+    minimum = std::min(minimum,ratio);
+    if (id == IDC_ENTRIES || id == IDC_GROUP_NAV) {
+        std::cout << (mode == light ? "Light" : "Dark")
+                  << (id == IDC_ENTRIES ? " entries " : " groups ") << ratio << ":1\n";
     }
     return true;
+}
+
+bool verifyAppearanceMode(desktop_appearance::Theme mode) {
+    using namespace desktop_appearance;
+    double minimum = 21.0;
+    for (const int id : {IDC_WORKSPACE_TITLE,IDC_ENTRIES_HEADING,IDC_GROUPS_HEADING,IDC_DETAILS_HEADING,
+            IDC_SEARCH_LABEL,IDC_WORKSPACE_USER_LABEL,IDC_COPY_MASTER_LABEL,IDC_STATUS,IDC_CODE,
+            IDC_SEARCH,IDC_COPY_NAME,IDC_COPY_FOLDER,IDC_ADD_USERNAME,IDC_ADD_URL,IDC_USERNAME,IDC_URL,
+            IDC_GROUP_NAV,IDC_ENTRIES}) {
+        if (!verifyContrast(mode,id,minimum)) return false;
+    }
+    if (minimum < 4.5) return false;
+    for (int id : {IDC_OPEN,IDC_COPY_EDIT,IDC_ENTRY_PASSWORD,
+                   IDC_COPY_MASTER,IDC_COPY_VALUE,IDC_ADD_PASSWORD,IDC_COPY_FIELD,-1}) {
+        if (colors(mode,id,true)) return false;
+    }
+    std::cout << (mode == Theme::light ? "Light" : "Dark") << " minimum text contrast " << minimum << ":1\n";
+    return true;
+}
+
+bool verifyAppearance() {
+    using namespace desktop_appearance;
+    using enum Theme;
+    using enum Role;
+    static_assert(resolve(false,0U) == light && resolve(false,0xFFFFFFU) == dark);
+    static_assert(resolve(false,0x777777U) == system && resolve(false,std::nullopt) == system);
+    static_assert(resolve(std::nullopt,0U) == system && resolve(true,0xFFFFFFU) == system);
+    static_assert(role(IDC_WORKSPACE_TITLE) == title && role(IDC_STATUS) == heading);
+    static_assert(role(IDC_SEARCH_LABEL) == label && role(IDC_SEARCH) == input);
+    static_assert(role(IDC_USERNAME) == detail);
+    return verifyAppearanceMode(light) && verifyAppearanceMode(dark);
 }
 }
 
