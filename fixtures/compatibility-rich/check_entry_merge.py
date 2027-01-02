@@ -1,7 +1,8 @@
 """Read back an isolated fictional entry merge; stdout contains status only."""
+
+import sys
 from importlib.metadata import version
 from io import BytesIO
-import sys
 
 from pykeepass import PyKeePass
 from pykeepass.exceptions import CredentialsError
@@ -21,7 +22,10 @@ def read_frame(stream):
 
 def fields(entry):
     return {
-        node.findtext("Key"): (node.findtext("Value"), node.find("Value").get("Protected"))
+        node.findtext("Key"): (
+            node.findtext("Value"),
+            node.find("Value").get("Protected"),
+        )
         for node in entry.findall("String")
     }
 
@@ -54,7 +58,10 @@ def main():
     result = fields(merged)
     for key in ("UserName", "Password", "otp"):
         assert result[key] == fields(second)[key]
-    assert result["Notes"] == ("User-reviewed combined notes\nwith exact whitespace ", "True")
+    assert result["Notes"] == (
+        "User-reviewed combined notes\nwith exact whitespace ",
+        "True",
+    )
     assert result["Reference"] == fields(first)["Reference"]
     assert result["Other field"] == fields(third)["Other field"]
     assert "Favorite" in merged.findtext("Tags").split(";")
@@ -66,14 +73,21 @@ def main():
     [history] = merged.findall("History/Entry")
     assert fields(history) == fields(first)
     assert binaries(after, history) == binaries(before, first)
-    donors = {entry.findtext("UUID"): entry for entry in after.tree.xpath("Root/Group/Group/Entry")}
+    donors = {
+        entry.findtext("UUID"): entry
+        for entry in after.tree.xpath("Root/Group/Group/Entry")
+    }
     assert donors.keys() == {second.findtext("UUID"), third.findtext("UUID")}
     for source in (second, third):
         donor = donors[source.findtext("UUID")]
         assert fields(donor) == fields(source)
         assert binaries(after, donor) == binaries(before, source)
-        assert donor.getparent().findtext("UUID") == after.tree.findtext("Meta/RecycleBinUUID")
-    print("PASS independent PyKeePass reopened the merged survivor, history, and recycled donor bytes")
+        assert donor.getparent().findtext("UUID") == after.tree.findtext(
+            "Meta/RecycleBinUUID"
+        )
+    print(
+        "PASS independent PyKeePass reopened the merged survivor, history, and recycled donor bytes"
+    )
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 """Independent encrypted readback of the three fictional drafts."""
+
 import hashlib
 import io
 import sys
@@ -24,8 +25,22 @@ def field(entry, name):
 assert version("pykeepass") == "4.1.1.post1"
 for group, title, username, secret, notes, code in [
     ("Chosen mail", "Fictional Mail", "0001", "000009", "line one\nline two", "0007"),
-    ("Chosen school", "Fictional School", "student", " =literal-fixture", "café", "0008"),
-    ("Chosen devices", "Fictional Router", "tester", "fictional-router", "equipment", "0009"),
+    (
+        "Chosen school",
+        "Fictional School",
+        "student",
+        " =literal-fixture",
+        "café",
+        "0008",
+    ),
+    (
+        "Chosen devices",
+        "Fictional Router",
+        "tester",
+        "fictional-router",
+        "equipment",
+        "0009",
+    ),
 ]:
     original, draft = read(), read()
     assert draft.startswith(b"CSDRAFT1CSVLIB01")
@@ -37,8 +52,10 @@ for group, title, username, secret, notes, code in [
     assert len(old.entries) == 1 and len(new.entries) == 2
     [old_entry] = old.tree.xpath("Root/Group/Entry")
     [retained] = new.tree.xpath("Root/Group/Entry")
+
     def clean(element):
         return etree.tostring(element, method="c14n")
+
     assert clean(old_entry) == clean(retained)
     [entry] = new.tree.xpath("Root/Group/Group[Name=$name]/Entry", name=group)
     assert field(entry, "Title") == (title, False)

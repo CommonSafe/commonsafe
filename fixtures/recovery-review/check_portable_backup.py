@@ -1,4 +1,5 @@
 """Independent reader for fictional portable backup acceptance."""
+
 import hashlib
 import io
 import sys
@@ -16,7 +17,9 @@ def record():
 
 
 def inventory(data):
-    database = PyKeePass(io.BytesIO(data), password="Fictional portable backup fixture only")
+    database = PyKeePass(
+        io.BytesIO(data), password="Fictional portable backup fixture only"
+    )
     return [(entry.uuid, entry.title) for entry in database.entries]
 
 
@@ -33,7 +36,10 @@ assert hashlib.sha256(original).digest() == draft[120:152]
 assert hashlib.sha256(draft[200:]).digest() == draft[168:200]
 draft_entries = inventory(draft[200:])
 assert set(saved).issubset(draft_entries)
-assert sorted(name for _, name in draft_entries) == ["Fictional saved entry", "Fictional unsaved entry"]
+assert sorted(name for _, name in draft_entries) == [
+    "Fictional saved entry",
+    "Fictional unsaved entry",
+]
 if restored is not None:
     assert restored == backup
     assert inventory(restored) == saved

@@ -1,8 +1,9 @@
 """Independent encrypted readback for the private recovery eligibility test."""
-from importlib.metadata import version
+
 import hashlib
 import io
 import sys
+from importlib.metadata import version
 
 from pykeepass import PyKeePass
 
@@ -27,13 +28,23 @@ password = "Fictional recovery eligibility passphrase"
 original = PyKeePass(io.BytesIO(saved), password=password)
 recovery = PyKeePass(io.BytesIO(candidate), password=password)
 assert [entry.title for entry in original.entries] == ["Fictional saved entry"]
-assert sorted(entry.title for entry in recovery.entries) == ["Fictional draft entry", "Fictional saved entry"]
+assert sorted(entry.title for entry in recovery.entries) == [
+    "Fictional draft entry",
+    "Fictional saved entry",
+]
 assert original.entries[0].uuid in {entry.uuid for entry in recovery.entries}
 print("PASS PyKeePass independently reopened the exact original and recovery candidate")
 
 if committed is not None:
     assert committed == candidate
     adopted = PyKeePass(io.BytesIO(committed), password=password)
-    assert sorted(entry.title for entry in adopted.entries) == ["Fictional draft entry", "Fictional saved entry"]
-    assert {entry.uuid for entry in adopted.entries} == {entry.uuid for entry in recovery.entries}
-    print("PASS PyKeePass independently reopened old and new committed ciphertext and the retained draft")
+    assert sorted(entry.title for entry in adopted.entries) == [
+        "Fictional draft entry",
+        "Fictional saved entry",
+    ]
+    assert {entry.uuid for entry in adopted.entries} == {
+        entry.uuid for entry in recovery.entries
+    }
+    print(
+        "PASS PyKeePass independently reopened old and new committed ciphertext and the retained draft"
+    )

@@ -1,11 +1,11 @@
 """Characterize PyKeePass's XML tree writer on fixed synthetic controls only."""
+
 from io import BytesIO
 from pathlib import Path
 
+from generate import MASTER
 from lxml import etree
 from pykeepass import PyKeePass
-
-from generate import MASTER
 
 
 def password_value(db):
@@ -40,7 +40,9 @@ def check_edit(path, version):
     # Compare everything except the requested value change.
     edited.text = original_password
     assert etree.tostring(reopened.tree, method="c14n") == before, path.name
-    print(f"{path.name} retained its version, unedited canonical XML and attachment bytes")
+    print(
+        f"{path.name} retained its version, unedited canonical XML and attachment bytes"
+    )
 
 
 if __name__ == "__main__":
