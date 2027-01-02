@@ -372,16 +372,22 @@ bool verifyAppearance() {
         double minimum = 21.0;
         for (const int id : {IDC_WORKSPACE_TITLE,IDC_ENTRIES_HEADING,IDC_GROUPS_HEADING,IDC_DETAILS_HEADING,
                 IDC_SEARCH_LABEL,IDC_WORKSPACE_USER_LABEL,IDC_COPY_MASTER_LABEL,IDC_STATUS,IDC_CODE,
-                IDC_SEARCH,IDC_COPY_NAME,IDC_COPY_FOLDER,IDC_ADD_USERNAME,IDC_ADD_URL,IDC_USERNAME,IDC_URL}) {
+                IDC_SEARCH,IDC_COPY_NAME,IDC_COPY_FOLDER,IDC_ADD_USERNAME,IDC_ADD_URL,IDC_USERNAME,IDC_URL,
+                IDC_GROUP_NAV,IDC_ENTRIES}) {
             const auto pair = colors(mode,id,true);
             if (!pair || colors(mode,id,false) || colors(Theme::system,id,true)) return false;
             const double fg = luminance(pair->foreground);
             const double bg = luminance(pair->background);
             if ((fg > bg) != (mode == Theme::dark)) return false;
-            minimum = std::min(minimum,(std::max(fg,bg)+0.05)/(std::min(fg,bg)+0.05));
+            const double ratio = (std::max(fg,bg)+0.05)/(std::min(fg,bg)+0.05);
+            minimum = std::min(minimum,ratio);
+            if (id == IDC_ENTRIES || id == IDC_GROUP_NAV) {
+                std::cout << (mode == Theme::light ? "Light" : "Dark")
+                          << (id == IDC_ENTRIES ? " entries " : " groups ") << ratio << ":1\n";
+            }
         }
         if (minimum < 4.5) return false;
-        for (int id : {IDC_GROUP_NAV,IDC_ENTRIES,IDC_OPEN,IDC_COPY_EDIT,IDC_ENTRY_PASSWORD,
+        for (int id : {IDC_OPEN,IDC_COPY_EDIT,IDC_ENTRY_PASSWORD,
                        IDC_COPY_MASTER,IDC_COPY_VALUE,IDC_ADD_PASSWORD,IDC_COPY_FIELD,-1}) {
             if (colors(mode,id,true)) return false;
         }

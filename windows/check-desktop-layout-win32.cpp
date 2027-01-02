@@ -316,13 +316,20 @@ bool appearanceProbe(HWND dialog, TreeItems items, const desktop_appearance::UiT
     const auto list = GetDlgItem(dialog,IDC_GROUP_NAV);
     const auto title = GetDlgItem(dialog,IDC_WORKSPACE_TITLE);
     bool passed = true;
+    const auto caret = SendMessageW(list,LB_GETCARETINDEX,0,0);
     const auto intact = [&] {
         std::array<wchar_t,64> query{};
-        return !IsWindowVisible(dialog) &&
+        return SendMessageW(list,LB_GETCARETINDEX,0,0) == caret && !IsWindowVisible(dialog) &&
             GetWindowTextW(search,query.data(),static_cast<int>(query.size())) &&
             !lstrcmpW(query.data(),queryText) && TreeView_GetSelection(tree) == items.child &&
             ListBox_GetCurSel(list) == 1;
     };
+    const auto defaultBackground = TreeView_GetBkColor(tree);
+    const auto defaultText = TreeView_GetTextColor(tree);
+    const auto defaultsRestored = [&] {
+        return TreeView_GetBkColor(tree) == defaultBackground && TreeView_GetTextColor(tree) == defaultText;
+    };
+    if (GetWindowLongPtrW(list,GWL_STYLE) & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)) passed = false;
     // Real UISettings calls, not injected colors. The old apartment teardown
     // crashed on the second query, including across consecutive fixture dialogs.
     Theme observed = Theme::system;
@@ -335,6 +342,11 @@ bool appearanceProbe(HWND dialog, TreeItems items, const desktop_appearance::UiT
         if (SystemParametersInfoW(SPI_GETHIGHCONTRAST,contrast.cbSize,&contrast,0) &&
             (contrast.dwFlags & HCF_HIGHCONTRASTON) && observed != Theme::system) passed = false;
         if (!intact()) passed = false;
+        const auto pair = colors(observed,IDC_ENTRIES,true);
+        if (pair) {
+            if (TreeView_GetBkColor(tree) != colorRef(pair->background) ||
+                TreeView_GetTextColor(tree) != colorRef(pair->foreground)) passed = false;
+        } else if (!defaultsRestored()) passed = false;
     }
     std::cout << "32 real appearance refreshes, system fallback count " << fallbackCount << '\n';
     for (auto mode : {Theme::light,Theme::dark,Theme::system,Theme::light}) {
@@ -342,16 +354,31 @@ bool appearanceProbe(HWND dialog, TreeItems items, const desktop_appearance::UiT
         const auto response = [&](UINT message, HWND child) {
             return paint(mode,message,target,std::bit_cast<LPARAM>(child));
         };
+        updateEntries(dialog,mode);
         if (mode == Theme::system) {
             if (response(WM_CTLCOLORDLG,dialog) || response(WM_CTLCOLOREDIT,search) ||
-                response(WM_CTLCOLORSTATIC,title)) passed = false;
+                response(WM_CTLCOLORSTATIC,title) || response(WM_CTLCOLORLISTBOX,list) ||
+                !defaultsRestored()) passed = false;
         } else if (!response(WM_CTLCOLORDLG,dialog) || GetDCBrushColor(dc) != colorRef(palette.frame) ||
+                   !response(WM_CTLCOLORLISTBOX,list) || GetTextColor(dc) != colorRef(palette.text) ||
+                   GetBkColor(dc) != colorRef(palette.frame) || GetDCBrushColor(dc) != colorRef(palette.frame) ||
+                   TreeView_GetBkColor(tree) != colorRef(palette.entries) ||
+                   TreeView_GetTextColor(tree) != colorRef(palette.text) ||
                    !response(WM_CTLCOLORSTATIC,title) || GetTextColor(dc) != colorRef(palette.emphasis) ||
                    !response(WM_CTLCOLOREDIT,search) || GetTextColor(dc) != colorRef(palette.text) ||
                    GetBkColor(dc) != colorRef(palette.input) || GetDCBrushColor(dc) != colorRef(palette.input)) {
             passed = false;
         }
-        if (response(WM_CTLCOLORLISTBOX,list) || response(WM_CTLCOLORSTATIC,tree) || !intact()) passed = false;
+        if (response(WM_CTLCOLORLISTBOX,search) || response(WM_CTLCOLORSTATIC,list) ||
+            response(WM_CTLCOLORSTATIC,tree) || !intact()) passed = false;
+        EnableWindow(tree,FALSE);
+        EnableWindow(list,FALSE);
+        updateEntries(dialog,mode);
+        if (!defaultsRestored() || response(WM_CTLCOLORLISTBOX,list) || !intact()) passed = false;
+        EnableWindow(tree,TRUE);
+        EnableWindow(list,TRUE);
+        updateEntries(dialog,mode);
+        if (!intact()) passed = false;
     }
     DeleteDC(dc);
     return passed;
