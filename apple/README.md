@@ -11,11 +11,13 @@ rustup run 1.100.0 cargo fetch --locked
 
 For a universal Mac release, also install `x86_64-apple-darwin`. For an Intel simulator build, install `x86_64-apple-ios`. Xcode keeps the Cargo build products in DerivedData.
 
-## Compact mobile workspace
+## Adaptive mobile workspace
 
-The Groups drawer lists paths from the current title results. Clearing search restores all entries. Only the active pane is mounted. Back restores the list using the visible group or entry and marks the last read entry until the group or query changes. The active vault button shows the source name. **Lock and manage vaults** locks through the existing lock-all action before returning to the chooser. New entry and Edit a copy require the existing separate-copy capability. Saving always targets a new encrypted file.
+The Groups drawer lists paths from the current title results. Clearing search restores all entries. In compact windows only the active pane is mounted. Back restores the list using the visible group or entry and marks the last read entry until the group or query changes. The active vault button shows the source name. **Lock and manage vaults** locks through the existing lock-all action before returning to the chooser. New entry and Edit a copy require the existing separate-copy capability. Saving always targets a new encrypted file.
 
-Batch selection and batch actions remain a separate requirement. The ordinary vault has no qualified batch operation. The compact workspace also leaves the landscape iPad split view to #33.
+A landscape workspace at least 800 points wide and 460 points tall shows the list beside the detail. The list takes 31% of available width, bounded to 305–405 points. Portrait and smaller windows return to single-pane navigation. The same detail view hosts the draft across size changes. During editing the list is disabled and navigation actions are unavailable. Lock remains available.
+
+Batch selection and batch actions remain a separate requirement. The ordinary vault has no qualified batch operation.
 
 ## Standalone layout tests
 

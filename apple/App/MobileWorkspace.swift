@@ -7,6 +7,9 @@ struct MobileWorkspace<Details: View>: View {
     let lockVault: () -> Void
     let browser: (String?) -> VaultBrowser
     let details: Details?
+    let editing: Bool
+    let clearSelection: () -> Void
+    @State private var layout = MobilePaneLayout(size: .zero)
     @State private var group: String?
     @State private var lastRead: UUID?
     @State private var position: MobileListPosition?
@@ -29,20 +32,43 @@ struct MobileWorkspace<Details: View>: View {
 
     var body: some View {
         let results = browser(group)
-        ZStack {
-            // A covered TextField can still appear in UIKit's accessibility tree.
-            // Mount only the active surface and keep navigation state above it.
-            if let details {
-                VStack(alignment: .leading, spacing: 8) {
-                    lockButton.frame(maxWidth: .infinity, alignment: .trailing)
-                    details
-                }
-                .padding(.horizontal, 16)
-            } else if let panel {
+        HStack(spacing: 0) {
+            if let panel {
                 overlay(panel, groups: results.matchesRequest ? results.groups : nil)
             } else {
-                list(results)
+                if layout.showsList(selected: details != nil) {
+                    list(results)
+                        .frame(width: layout.listWidth)
+                        .disabled(editing)
+                    if layout.split { Divider() }
+                }
+                // The detail always occupies the same structural slot, even when
+                // the list disappears. Rotation must not recreate a local draft.
+                if let details {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !layout.split || editing {
+                            lockButton.frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        details
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                } else if layout.split {
+                    ContentUnavailableView("Select an entry", systemImage: "rectangle.split.2x1")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            // Keep keyboard avoidance for the controls. Measure the full available
+            // workspace so the software keyboard cannot turn portrait into split.
+            GeometryReader { proxy in
+                Color.clear.onChange(of: proxy.size, initial: true) { _, size in
+                    layout = MobilePaneLayout(size: size)
+                }
+            }
+            .ignoresSafeArea(.keyboard)
         }
         .onChange(of: query) { _, _ in
             group = nil
@@ -64,7 +90,7 @@ struct MobileWorkspace<Details: View>: View {
             keyboardPresented = false
             if let requested = pendingPanel {
                 pendingPanel = nil
-                if details == nil { panel = requested }
+                if !editing && layout.showsList(selected: details != nil) { panel = requested }
             }
         }
     }
@@ -72,28 +98,34 @@ struct MobileWorkspace<Details: View>: View {
     private func list(_ results: VaultBrowser) -> some View {
         let groups = results.matchesRequest ? results.groups : nil
         return VStack(alignment: .leading, spacing: 8) {
-            MobileSearchPill(filename: filename, query: $query, searching: $searching,
-                             groups: { show(.groups) }, vault: { show(.vault) })
-                .padding(.horizontal, 12)
-            if heightClass == .compact || (typeSize.isAccessibilitySize && searching) {
-                HStack {
-                    Text("Vault unlocked").font(.footnote)
-                    Spacer()
-                    lockButton
-                }
-                .padding(.horizontal, 16)
+            if editing {
+                Label("Editing a copy", systemImage: "pencil")
+                    .font(.headline).frame(minHeight: 56).padding(.horizontal, 16)
+                Text("Save or cancel before navigating.").font(.callout).padding(.horizontal, 16)
             } else {
-                summary(groups).padding(.horizontal, 16)
+                MobileSearchPill(filename: filename, query: $query, searching: $searching,
+                                 groups: { show(.groups) }, vault: { show(.vault) })
+                    .padding(.horizontal, 12)
+                if heightClass == .compact || (typeSize.isAccessibilitySize && searching) {
+                    HStack {
+                        Text("Vault unlocked").font(.footnote)
+                        Spacer()
+                        lockButton
+                    }
+                    .padding(.horizontal, 16)
+                } else {
+                    summary(groups).padding(.horizontal, 16)
+                }
             }
             Divider()
-            results.entryList(selectedID: lastRead, position: $position)
+            results.entryList(selectedID: results.selectedID ?? lastRead, position: $position)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Color(uiColor: .systemBackground))
         }
         .padding(.top, 8)
         .background(Color(uiColor: .systemGroupedBackground))
         .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
-            if results.canAdd && !searching {
+            if results.canAdd && !searching && details == nil {
                 Button(action: results.add) {
                     Label("New entry", systemImage: "plus")
                         .font(.headline).padding(.horizontal, 18).frame(minHeight: 54)
@@ -138,6 +170,7 @@ struct MobileWorkspace<Details: View>: View {
     }
 
     private func show(_ panel: Panel) {
+        guard !editing else { return }
         // Keep the native text field mounted until its software keyboard finishes
         // resigning. Replacing the view during the keyboard transition can leave
         // UIKit accessibility and animation state waiting on a detached responder.
@@ -150,6 +183,9 @@ struct MobileWorkspace<Details: View>: View {
         }
     }
 
+}
+
+extension MobileWorkspace {
     private func overlay(_ active: Panel, groups: [String: [EntrySummary]]?) -> some View {
         ZStack(alignment: active == .groups ? .leading : .center) {
             Button { panel = nil } label: {
@@ -184,9 +220,9 @@ struct MobileWorkspace<Details: View>: View {
                     .frame(maxHeight: 320)
                 }
             }
-            .frame(maxWidth: 360)
+            .frame(maxWidth: active == .groups ? layout.listWidth ?? 360 : 360)
             .background(.background, in: RoundedRectangle(cornerRadius: 18))
-            .padding(.trailing, active == .groups ? 24 : 16)
+            .padding(.trailing, active == .groups && !layout.split ? 24 : 16)
             .padding(.leading, active == .groups ? 0 : 16)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
@@ -197,18 +233,23 @@ struct MobileWorkspace<Details: View>: View {
     private func drawer(_ groups: [String: [EntrySummary]]?) -> some View {
         ScrollView {
             LazyVStack(spacing: 4) {
-                groupButton(nil)
+                groupButton(nil, groups: groups)
                 ForEach(groups?.keys.sorted() ?? [], id: \.self) { path in
-                    groupButton(path)
+                    groupButton(path, groups: groups)
                 }
             }
             .padding(12)
         }
     }
 
-    private func groupButton(_ path: String?) -> some View {
+    private func groupButton(_ path: String?, groups: [String: [EntrySummary]]?) -> some View {
         let title = path ?? (query.isEmpty ? "All entries" : "All results")
         return Button {
+            guard !editing else { return }
+            if let path, let selected = browser(group).selectedID,
+               groups?[path]?.contains(where: { $0.id == selected }) != true {
+                clearSelection()
+            }
             if group != path {
                 lastRead = nil
                 position = nil

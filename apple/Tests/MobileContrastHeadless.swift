@@ -123,7 +123,12 @@ struct MobileContrastHeadless {
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
                 preconditionFailure("No bitmap")
             }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            // Composite antialiased renderer edges onto the same opaque workspace
+            // backdrop used by the probe instead of sampling unpainted RGBA bytes.
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            context.setFillColor((light ? UIColor.white : UIColor.black).cgColor)
+            context.fill(bounds)
+            context.draw(image, in: bounds)
         }
         // Compare the strongest ink to its own surface. The blank search content leaves
         // the capsule center unobstructed, even when its fill changes with contrast.
