@@ -444,8 +444,11 @@ function Select-OrdinaryEntry($Title,$SkipEditTabContract = $false) {
     }
     if (-not $found) { throw 'Expected fictional entry identity not found among duplicate titles' }
     $heading = Wait-Control -Parent $root -Id 1100 -Class 'Static'
-    if ([OrdinaryNamesTest]::Text($heading.Current.NativeWindowHandle) -cne $Title -or
-        $heading.Current.Name -cne $Title) { throw 'Read-only entry title was not presented accessibly' }
+    # Native caption syntax doubles literal ampersands, while UI Automation must expose the original title.
+    if ([OrdinaryNamesTest]::Text($heading.Current.NativeWindowHandle) -cne $Title.Replace('&','&&')) {
+        throw 'Native entry title caption does not match the selected entry'
+    }
+    if ($heading.Current.Name -cne $Title) { throw 'Read-only entry title was not presented accessibly' }
     $edit = Wait-Control -Parent $root -Id 1121 -Class 'Button'
     if (-not $SkipEditTabContract -and
         [OrdinaryNamesTest]::GetNextDlgTabItem($root.Current.NativeWindowHandle,$handle,$false) -ne

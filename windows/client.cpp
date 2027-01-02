@@ -664,6 +664,22 @@ static void SaveCopyEdit(HWND dialog,DialogState& state)
 }
 #endif
 
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+static std::wstring EntryHeading(const std::string& title)
+{
+    const auto text = title.empty() ? L"(Untitled)" : DisplayText(title);
+    std::wstring caption;
+    caption.reserve(text.size());
+    // Windows static labels and their accessibility proxy interpret a single
+    // ampersand as a mnemonic. Escape it for literal display and spoken name.
+    for (wchar_t character : text) {
+        caption.push_back(character);
+        if (character == L'&') caption.push_back(character);
+    }
+    return caption;
+}
+#endif
+
 static void ShowEntry(HWND dialog, DialogState& state, LPARAM row)
 {
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
@@ -695,8 +711,7 @@ static void ShowEntry(HWND dialog, DialogState& state, LPARAM row)
         if (state.vault->details(entry.id, details)) {
             state.selected = entry.id;
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
-            const auto title = entry.title.empty() ? L"(Untitled)" : DisplayText(entry.title);
-            SetDlgItemTextW(dialog, IDC_DETAILS_HEADING, title.c_str());
+            SetDlgItemTextW(dialog, IDC_DETAILS_HEADING, EntryHeading(entry.title).c_str());
 #endif
             SetDlgItemTextW(dialog, IDC_STATUS, L"Vault unlocked");
         } else {
