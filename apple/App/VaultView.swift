@@ -110,7 +110,8 @@ struct VaultView: View {
                 DesktopWorkspace(filename: file.source?.displayName ?? "", query: $query, lockVault: lockAllVaults,
                                  navigationEnabled: selection?.editing != true,
                                  groups: browseResult?.request == browseRequest ? browseResult?.groups : nil,
-                                 browser: browser, details: selection.map(entryDetails))
+                                 browser: browser, details: selection.map(entryDetails),
+                                 selectedID: selection?.entry.id, clearSelection: clearDetails)
                     .onChange(of: query) { _, _ in recordActivity() }
                 #else
                 Text("Commonsafe").font(.largeTitle)
@@ -367,6 +368,7 @@ extension VaultView {
         } onCancel: { worker.cancel() }
         guard !Task.isCancelled, canShowVault, browseRequest == request else { return }
         browseResult = BrowseResult(request: request, groups: result)
+        if let selection, !selection.editing, browseResult?.excludes(selection.entry.id) == true { clearDetails() }
     }
     private func lockAllVaults() {
         lock()

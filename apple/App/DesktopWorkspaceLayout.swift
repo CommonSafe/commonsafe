@@ -69,6 +69,12 @@ struct DesktopListPresentation {
         return hasSelectedGroup ? (selectedSize ?? 0) : groupSizes.reduce(0, +)
     }
 
+    // A nil group means All entries. A real empty group has no selected entry.
+    static func retainsSelection(_ selection: UUID?, in visibleIDs: [UUID]?) -> Bool {
+        guard let selection, let visibleIDs else { return true }
+        return visibleIDs.contains(selection)
+    }
+
     static func countLabel(for count: Int?) -> String? {
         count.map { $0 == 1 ? "1 entry" : "\($0) entries" }
     }
@@ -387,9 +393,13 @@ struct DesktopDetailCommands: View {
                         .frame(minWidth: 34, minHeight: 34)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .controlSize(.large)
                 .accessibilityLabel("Edit a copy")
                 .help("Edit a separate copy; the original stays read-only")
+            } else {
+                Color.clear.frame(width: 34, height: 34)
+                    .accessibilityHidden(true).allowsHitTesting(false)
             }
         }
     }

@@ -18,6 +18,13 @@ struct DesktopWorkspaceLayoutHeadless {
         check(520, .narrow, rail: nil, bothPanes: false)
         checkLabels()
         checkCounts()
+        let selected = UUID()
+        let other = UUID()
+        precondition(DesktopListPresentation.retainsSelection(selected, in: nil))
+        precondition(DesktopListPresentation.retainsSelection(selected, in: [other, selected]))
+        precondition(!DesktopListPresentation.retainsSelection(selected, in: [other]))
+        precondition(!DesktopListPresentation.retainsSelection(selected, in: []))
+        precondition(DesktopListPresentation.retainsSelection(nil, in: []))
         checkHeader()
         checkWorkspace()
         checkLongLabels()
@@ -108,6 +115,9 @@ struct DesktopWorkspaceLayoutHeadless {
         precondition(size(DesktopEntryLabel(title: title, selected: true), at: width) == row)
         let bar = size(DesktopDetailBar { EmptyView() }, at: width)
         precondition(bar.height == 64 && bar.width == width)
+        let readActions = size(DesktopDetailCommands(back: {}, edit: nil), at: width)
+        let editActions = size(DesktopDetailCommands(back: {}, edit: {}), at: width)
+        precondition(readActions == editActions)
         for editable in [false, true] {
             let actions = DesktopDetailBar {
                 DesktopDetailCommands(back: {}, edit: editable ? {} : nil)

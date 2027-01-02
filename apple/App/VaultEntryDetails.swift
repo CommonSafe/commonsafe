@@ -23,6 +23,11 @@ struct BrowseRequest: Equatable {
 struct BrowseResult {
     let request: BrowseRequest
     let groups: [String: [EntrySummary]]?
+
+    func excludes(_ selection: UUID) -> Bool {
+        guard let groups else { return false }
+        return !groups.values.joined().contains { $0.id == selection }
+    }
 }
 
 // Native browse presentation; the parent owns the selection, activity, and request identity.

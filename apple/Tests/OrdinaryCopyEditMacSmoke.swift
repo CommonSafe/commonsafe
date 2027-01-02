@@ -25,6 +25,7 @@ final class OrdinaryCopyEditMacSmoke: XCTestCase {
         XCTAssertTrue(choose.waitForExistence(timeout: 5))
         try OrdinaryMacPicker.selectFile(app, choose: choose, fixture: source)
         try unlockEntry(app, title: "Café & 雪")
+        try verifySearchSelection(app)
         try beginEdit(app, folder: folder)
         try replaceDraft(app, with: "Discarded change")
         let search = app.textFields["titleSearch"]
@@ -89,6 +90,21 @@ final class OrdinaryCopyEditMacSmoke: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
         entry.click()
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
+    }
+
+    private func verifySearchSelection(_ app: XCUIApplication) throws {
+        let search = app.textFields["titleSearch"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.click()
+        search.typeText("no fictional title can match this")
+        XCTAssertTrue(app.staticTexts["No matching titles"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Edit a copy"].exists)
+        search.typeKey("a", modifierFlags: .command)
+        search.typeKey(.delete, modifierFlags: [])
+        let entry = app.buttons["entry-00000000-0000-0000-0000-00000000000B"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.click()
+        XCTAssertTrue(app.buttons["Edit a copy"].waitForExistence(timeout: 5))
     }
 
     private func beginEdit(_ app: XCUIApplication, folder: URL) throws {
