@@ -70,59 +70,127 @@ fn xlsx_packages_refuse_unsafe_parts_links_and_xml_before_selection() {
     }
 }
 
-fn central(input: &[u8], wanted: &[u8]) -> (usize, usize) {
-    let mut position =
-        u32::from_le_bytes(input[input.len() - 6..input.len() - 2].try_into().unwrap()) as usize;
+// These helpers are for the checked-in fictional package mutations, not the
+// production ZIP reader. Invalid fixture offsets must fail the test rather
+// than panic or silently mutate another field.
+fn fixture_field<const N: usize>(
+    input: &[u8],
+    base: usize,
+    offset: usize,
+) -> std::io::Result<&[u8; N]> {
+    input
+        .get(base..)
+        .and_then(|bytes| bytes.get(offset..))
+        .and_then(|bytes| bytes.first_chunk())
+        .fixture("Read fixed-width package fixture field")
+}
+
+fn fixture_field_mut<const N: usize>(
+    input: &mut [u8],
+    base: usize,
+    offset: usize,
+) -> std::io::Result<&mut [u8; N]> {
+    input
+        .get_mut(base..)
+        .and_then(|bytes| bytes.get_mut(offset..))
+        .and_then(|bytes| bytes.first_chunk_mut())
+        .fixture("Write fixed-width package fixture field")
+}
+
+fn central(input: &[u8], wanted: &[u8]) -> std::io::Result<(usize, usize)> {
+    let footer = input
+        .last_chunk::<6>()
+        .fixture("Read package fixture footer")?;
+    let offset = u32::from_le_bytes(*fixture_field(footer, 0, 0)?);
+    let mut position = usize::try_from(offset).fixture("Convert central fixture offset")?;
     loop {
-        assert_eq!(&input[position..position + 4], b"PK\x01\x02");
-        let len =
-            u16::from_le_bytes(input[position + 28..position + 30].try_into().unwrap()) as usize;
-        let first = position + 46;
-        if &input[first..first + len] == wanted {
-            let local = u32::from_le_bytes(input[position + 42..position + 46].try_into().unwrap());
-            return (position, local as usize);
+        let entry = input
+            .get(position..)
+            .fixture("Read central fixture entry")?;
+        if entry.first_chunk::<4>() != Some(b"PK\x01\x02") {
+            return Err(std::io::Error::other("Expected central fixture entry"));
         }
-        position = first + len;
+        let len = usize::from(u16::from_le_bytes(*fixture_field(entry, 0, 28)?));
+        let name = entry
+            .get(46..)
+            .and_then(|bytes| bytes.get(..len))
+            .fixture("Read central fixture name")?;
+        if name == wanted {
+            let local = u32::from_le_bytes(*fixture_field(entry, 0, 42)?);
+            return Ok((
+                position,
+                usize::try_from(local).fixture("Convert local fixture offset")?,
+            ));
+        }
+        position = position
+            .checked_add(46)
+            .and_then(|first| first.checked_add(len))
+            .fixture("Advance central fixture entry")?;
     }
 }
 
 #[test]
-fn xlsx_packages_reject_crc_overlap_unsupported_flags_and_actual_expansion_mismatch() {
+fn fixture_central_lookup_fails_without_panicking() {
+    assert!(central(&[], b"missing.xml").is_err());
+    assert!(central(fixture!("selected-stored"), b"missing.xml").is_err());
+    assert!(fixture_field::<4>(&[0; 3], 0, 0).is_err());
+    assert!(fixture_field_mut::<4>(&mut [0; 3], 0, 0).is_err());
+    assert!(fixture_field::<1>(&[0], usize::MAX, 1).is_err());
+}
+
+#[test]
+fn xlsx_packages_reject_crc_overlap_unsupported_flags_and_actual_expansion_mismatch(
+) -> std::io::Result<()> {
     let stored = fixture!("selected-stored");
-    let (first, local) = central(stored, b"[Content_Types].xml");
-    let (second, _) = central(stored, b"_rels/.rels");
+    let (first, local) = central(stored, b"[Content_Types].xml")?;
+    let (second, _) = central(stored, b"_rels/.rels")?;
     let mut mutations = Vec::new();
     let mut crc = stored.to_vec();
-    crc[local + 30 + "[Content_Types].xml".len()] ^= 1;
+    let crc_offset = 30usize
+        .checked_add("[Content_Types].xml".len())
+        .fixture("Locate fixture CRC mutation")?;
+    let [byte] = fixture_field_mut(&mut crc, local, crc_offset)?;
+    *byte ^= 1;
     mutations.push(crc);
     let mut overlap = stored.to_vec();
-    overlap[second + 42..second + 46].copy_from_slice(&(local as u32).to_le_bytes());
+    *fixture_field_mut(&mut overlap, second, 42)? = u32::try_from(local)
+        .fixture("Encode local fixture offset")?
+        .to_le_bytes();
     mutations.push(overlap);
     let mut inconsistent = stored.to_vec();
-    inconsistent[local + 6] ^= 0x08;
+    let [byte] = fixture_field_mut(&mut inconsistent, local, 6)?;
+    *byte ^= 0x08;
     mutations.push(inconsistent);
     let mut encrypted = stored.to_vec();
-    encrypted[local + 6] |= 1;
-    encrypted[first + 8] |= 1;
+    let [byte] = fixture_field_mut(&mut encrypted, local, 6)?;
+    *byte |= 1;
+    let [byte] = fixture_field_mut(&mut encrypted, first, 8)?;
+    *byte |= 1;
     mutations.push(encrypted);
     let mut symlink = stored.to_vec();
-    symlink[first + 38..first + 42].copy_from_slice(&(0o120777u32 << 16).to_le_bytes());
+    *fixture_field_mut(&mut symlink, first, 38)? = (0o120777u32 << 16).to_le_bytes();
     mutations.push(symlink);
     let mut multidisk = stored.to_vec();
-    multidisk[stored.len() - 18] = 1;
+    let footer = multidisk
+        .last_chunk_mut::<18>()
+        .fixture("Read multidisk fixture footer")?;
+    let [byte] = fixture_field_mut(footer, 0, 0)?;
+    *byte = 1;
     mutations.push(multidisk);
     let mut zip64 = stored.to_vec();
-    zip64[first + 6] = 45;
+    let [byte] = fixture_field_mut(&mut zip64, first, 6)?;
+    *byte = 45;
     mutations.push(zip64);
     let mut trailing = stored.to_vec();
     trailing.push(0);
     mutations.push(trailing);
     let mut expanded = fixture!("oversized").to_vec();
-    let (entry, offset) = central(&expanded, b"doc/tabs/alpha.xml");
-    expanded[entry + 24..entry + 28].copy_from_slice(&32u32.to_le_bytes());
-    expanded[offset + 22..offset + 26].copy_from_slice(&32u32.to_le_bytes());
+    let (entry, offset) = central(&expanded, b"doc/tabs/alpha.xml")?;
+    *fixture_field_mut(&mut expanded, entry, 24)? = 32u32.to_le_bytes();
+    *fixture_field_mut(&mut expanded, offset, 22)? = 32u32.to_le_bytes();
     mutations.push(expanded);
     assert!(mutations.iter().all(|bytes| Workbook::read(bytes).is_err()));
+    Ok(())
 }
 
 struct Cleanup(PathBuf);
