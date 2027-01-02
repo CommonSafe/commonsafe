@@ -17,9 +17,9 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         let folderButton = app.buttons["Choose local folder…"]
         XCTAssertTrue(folderButton.waitForExistence(timeout: 5))
         folderButton.tap()
-        // Wait for the remote folder picker itself, rather than its early host overlay.
-        let open = app.buttons["Open"].firstMatch
-        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        // Navigate into the dedicated folder, but do not accept it. The remote
+        // picker may open in a different state after a prior edit test.
+        try OrdinaryMobilePicker.navigateFolder(app)
         try OrdinaryMobilePicker.cancel(app)
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         XCTAssertFalse(app.secureTextFields["newVaultPassword"].exists)
@@ -96,12 +96,16 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         password.typeText(publicCorpusKey)
         confirmation.tap()
         let mismatched = "wrong"
-        confirmation.typeText(mismatched)
+        confirmation.typeText(mismatched + "\n")
         let submit = app.buttons["Create vault"]
-        // Assert the actual validation message and wait for the disabled accessibility state.
-        XCTAssertTrue(app.staticTexts["Passwords do not match."].waitForExistence(timeout: 5))
+        // Dismiss the software keyboard before checking the visible mismatch and action.
+        // The secure field's accessibility value is masked; check only its length, never its contents.
+        XCTAssertEqual((confirmation.value as? String)?.count, mismatched.count)
+        XCTAssertTrue(app.descendants(matching: .any)["creationPasswordMismatch"].firstMatch
+            .waitForExistence(timeout: 10))
         let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: submit)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed)
+        confirmation.tap()
         confirmation.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: mismatched.count))
         confirmation.typeText(publicCorpusKey + "\n")
         XCTAssertTrue(submit.waitForExistence(timeout: 5) && submit.isEnabled)

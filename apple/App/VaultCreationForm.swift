@@ -37,7 +37,7 @@ struct VaultCreationForm: View {
                     .onSubmit { confirmationFocused = false }
                     #endif
                 if !confirmation.isEmpty && !VaultFileCreation.confirmationMatches(password, confirmation) {
-                    Text("Passwords do not match.").font(.footnote)
+                    Text("Passwords do not match.").font(.footnote).accessibilityIdentifier("creationPasswordMismatch")
                 }
                 Text("Keep your master password safe. CommonSafe cannot recover it.").font(.footnote)
                 Button("Create vault") {
