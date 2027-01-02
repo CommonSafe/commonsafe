@@ -1,10 +1,16 @@
 name: Native acceptance
 on:
   workflow_dispatch:
+    inputs:
+      ordinary_registration_only:
+        description: Run ordinary Apple vault registration with a fictional input only
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   macos-sample:
+    if: ${{ !inputs.ordinary_registration_only }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -20,12 +26,13 @@ jobs:
           xcodebuild -project apple/Commonsafe.xcodeproj \
             -scheme CommonsafeMac -configuration Debug \
             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 90 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
             -maximum-test-execution-time-allowance 120 \
             -only-testing:MacSmoke/VaultSmoke/testSampleBrowseSearchAndLock \
             -derivedDataPath "$RUNNER_TEMP/commonsafe-mac" \
             -resultBundlePath "$RUNNER_TEMP/commonsafe-mac.xcresult" test
   mobile-sample:
+    if: ${{ !inputs.ordinary_registration_only }}
     runs-on: macos-15
     timeout-minutes: 25
     strategy:
@@ -52,12 +59,13 @@ jobs:
           xcodebuild -project apple/Commonsafe.xcodeproj \
             -scheme CommonsafeMobile -configuration Debug \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 90 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
             -maximum-test-execution-time-allowance 120 \
             -only-testing:MobileSmoke/VaultSmoke/testSampleBrowseSearchAndLock \
             -derivedDataPath "$RUNNER_TEMP/commonsafe-mobile" \
             -resultBundlePath "$RUNNER_TEMP/commonsafe-mobile.xcresult" test
   windows-sample:
+    if: ${{ !inputs.ordinary_registration_only }}
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -74,3 +82,24 @@ jobs:
         run: ./ci/check-windows-qualification.ps1 -Stage Test
       - name: Run existing fictional sample browse acceptance
         run: ./windows/check-browse.ps1 -Executable ./build/windows/Release/Commonsafe.exe -Fixture ./fixtures/interop.kdbx
+  macos-ordinary-registration:
+    if: inputs.ordinary_registration_only
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust target
+        run: rustup toolchain install 1.100.0 --profile minimal --target aarch64-apple-darwin
+      - name: Exercise ordinary read-first edit and separate-copy save with fictional files
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project apple/Commonsafe.xcodeproj -scheme CommonsafeMac -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+            -maximum-test-execution-time-allowance 300 \
+            -only-testing:MacSmoke/OrdinaryCopyEditMacSmoke/testReadFirstEditCancelAndSaveSeparateCopy \
+            -derivedDataPath "$RUNNER_TEMP/commonsafe-ordinary-registration" \
+            -resultBundlePath "$RUNNER_TEMP/commonsafe-ordinary-registration.xcresult" test

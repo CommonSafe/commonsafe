@@ -110,7 +110,10 @@ impl Cipher for TwofishCipher {
         let cipher = TwofishCbcDecryptor::new_from_slices(&self.key, &self.iv)?;
 
         let mut buf = ciphertext.to_vec();
-        cipher.decrypt_padded::<twofish::cipher::block_padding::Pkcs7>(&mut buf)?;
+        let len = cipher.decrypt_padded::<twofish::cipher::block_padding::Pkcs7>(&mut buf)?.len();
+        // The returned slice excludes authenticated PKCS#7 padding. Returning the whole
+        // buffer can append non-XML bytes to an otherwise valid uncompressed KDBX payload.
+        buf.truncate(len);
         Ok(buf)
     }
 
@@ -242,5 +245,24 @@ impl Cipher for PlainCipher {
     #[cfg(feature = "save_kdbx4")]
     fn key_size() -> usize {
         1
+    }
+}
+
+#[cfg(all(test, feature = "save_kdbx4"))]
+mod twofish_tests {
+    use super::{Cipher, CryptographyError, TwofishCipher};
+
+    #[test]
+    fn decrypt_returns_exact_plaintext_for_every_padding_length() -> Result<(), CryptographyError> {
+        let key = [7; 32];
+        let iv = [3; 16];
+        for len in 0..=32 {
+            let plaintext = vec![b'x'; len];
+            let encrypted = TwofishCipher::new(&key, &iv)?.encrypt(&plaintext)?;
+            let decrypted = TwofishCipher::new(&key, &iv)?.decrypt(&encrypted)?;
+            assert_eq!(decrypted, plaintext);
+        }
+        assert!(TwofishCipher::new(&key, &iv)?.decrypt(&[0; 15]).is_err());
+        Ok(())
     }
 }

@@ -102,6 +102,12 @@ targets:
   MacSmoke:
     templates: [smoke]
     platform: macOS
+    sources:
+      - path: Tests
+        excludes:
+          - "*Headless.swift"
+      - path: ../fixtures/compatibility-v1/4.1-aes-argon2id.kdbx
+        buildPhase: resources
     dependencies:
       - target: CommonsafeMac
   MobileSmoke:
