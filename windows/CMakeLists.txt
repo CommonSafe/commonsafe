@@ -78,6 +78,8 @@ target_compile_definitions(vault-registration PRIVATE UNICODE _UNICODE NOMINMAX)
 target_link_libraries(vault-registration PUBLIC vault ole32 shell32 uuid)
 add_executable(Commonsafe WIN32 client.cpp client.rc)
 target_compile_features(Commonsafe PRIVATE cxx_std_20)
+target_sources(Commonsafe PRIVATE "$<$<NOT:${draft_enabled}>:desktop-appearance-win32.cpp>")
+target_link_libraries(Commonsafe PRIVATE "$<$<NOT:${draft_enabled}>:windowsapp;dwmapi>")
 target_compile_definitions(Commonsafe PRIVATE UNICODE _UNICODE)
 target_link_libraries(Commonsafe PRIVATE
     vault vault-registration comdlg32 comctl32 wtsapi32 "$<${draft_enabled}:ole32>")
@@ -97,10 +99,11 @@ add_executable(check-desktop-layout check-desktop-layout.cpp)
 # The standalone ordinary geometry test uses C++20 ranges and enum imports.
 target_compile_features(check-desktop-layout PRIVATE cxx_std_20)
 add_test(NAME desktop-layout COMMAND check-desktop-layout)
-add_executable(check-desktop-layout-win32 check-desktop-layout-win32.cpp check-desktop-layout-win32.rc)
+add_executable(check-desktop-layout-win32 check-desktop-layout-win32.cpp check-desktop-layout-win32.rc
+    desktop-appearance-win32.cpp)
 target_compile_features(check-desktop-layout-win32 PRIVATE cxx_std_20)
 target_compile_definitions(check-desktop-layout-win32 PRIVATE UNICODE _UNICODE)
-target_link_libraries(check-desktop-layout-win32 PRIVATE user32 comctl32)
+target_link_libraries(check-desktop-layout-win32 PRIVATE user32 comctl32 windowsapp dwmapi)
 add_test(NAME desktop-layout-win32 COMMAND check-desktop-layout-win32)
 add_test(NAME fixture COMMAND check-fixture
     "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/interop.kdbx"

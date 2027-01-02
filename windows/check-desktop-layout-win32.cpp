@@ -1,4 +1,5 @@
 #include "desktop-layout-win32.h"
+#include "desktop-appearance-win32.h"
 #include <windowsx.h>
 #include <CommCtrl.h>
 #include <string>
@@ -302,11 +303,55 @@ bool verifyReadKeyRouting(HWND tree) {
     return enter==(initialEnter | DLGC_WANTMESSAGE) && unchanged;
 }
 
+// Probe the production color response on inert controls without changing OS preferences.
+bool appearanceProbe(HWND dialog, TreeItems items) {
+    using namespace desktop_appearance;
+    if (!changed(WM_THEMECHANGED) || !changed(WM_SYSCOLORCHANGE) ||
+        !changed(WM_SETTINGCHANGE) || changed(WM_SIZE)) return false;
+    Theme observed = Theme::system;
+    refresh(dialog,observed);
+    HIGHCONTRASTW contrast{};
+    contrast.cbSize = sizeof(contrast);
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST,contrast.cbSize,&contrast,0) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON) && observed != Theme::system) return false;
+    const auto dc = CreateCompatibleDC(nullptr);
+    if (!dc) return false;
+    const auto target = std::bit_cast<WPARAM>(dc);
+    const auto search = GetDlgItem(dialog,IDC_SEARCH);
+    const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
+    const auto list = GetDlgItem(dialog,IDC_GROUP_NAV);
+    const auto title = GetDlgItem(dialog,IDC_WORKSPACE_TITLE);
+    bool passed = true;
+    for (auto mode : {Theme::light,Theme::dark,Theme::system,Theme::light}) {
+        const auto& palette = mode == Theme::dark ? dark : light;
+        const auto response = [&](UINT message, HWND child) {
+            return paint(mode,message,target,std::bit_cast<LPARAM>(child));
+        };
+        if (mode == Theme::system) {
+            if (response(WM_CTLCOLORDLG,dialog) || response(WM_CTLCOLOREDIT,search) ||
+                response(WM_CTLCOLORSTATIC,title)) passed = false;
+        } else if (!response(WM_CTLCOLORDLG,dialog) || GetDCBrushColor(dc) != colorRef(palette.frame) ||
+                   !response(WM_CTLCOLORSTATIC,title) || GetTextColor(dc) != colorRef(palette.emphasis) ||
+                   !response(WM_CTLCOLOREDIT,search) || GetTextColor(dc) != colorRef(palette.text) ||
+                   GetBkColor(dc) != colorRef(palette.input) || GetDCBrushColor(dc) != colorRef(palette.input)) {
+            passed = false;
+        }
+        std::array<wchar_t,64> query{};
+        if (response(WM_CTLCOLORLISTBOX,list) || response(WM_CTLCOLORSTATIC,tree) ||
+            !GetWindowTextW(search,query.data(),static_cast<int>(query.size())) ||
+            lstrcmpW(query.data(),queryText) || TreeView_GetSelection(tree) != items.child ||
+            ListBox_GetCurSel(list) != 1 || IsWindowVisible(dialog)) passed = false;
+    }
+    DeleteDC(dc);
+    return passed;
+}
+
 bool probe(HWND dialog, HFONT heading) {
     const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
     if (!verifyReadKeyRouting(tree) || !populateList(dialog,heading)) return false;
     const auto items = populateTree(tree);
     if (!items.root || !items.child) return false;
+    if (!appearanceProbe(dialog,items)) { std::cerr << "FAIL native color transitions\n"; return false; }
     if (!verifyPaneAdapter(dialog,items)) { std::cerr << "FAIL actual native pane adapter\n"; return false; }
     bool passed = true;
     for (int width : requestedWidths) {
@@ -387,5 +432,6 @@ int main() {
         if (!readability(resource)) ok = false;
     }
     if (!ok) return 1;
+    std::cout << "PASS inert workspace brush, text and system fallback transitions at four font sizes\n";
     std::cout << "PASS native group and selected tree rows, captions and query at four font sizes\n";
 }

@@ -22,6 +22,7 @@
 #include "vault.h"
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
 #include "desktop-layout-win32.h"
+#include "desktop-appearance-win32.h"
 #include "vault-registration.h"
 #include "vault-file-creation.h"
 #endif
@@ -113,6 +114,7 @@ struct DialogState {
     HWND passwordPrompt = nullptr;
     bool protectionReady = false;
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    desktop_appearance::Theme appearance = desktop_appearance::Theme::system;
     bool copyEditing = false;
     bool addingEntry = false;
     desktop_layout::ordinary::Pane ordinaryPane = desktop_layout::ordinary::Pane::entries;
@@ -2564,6 +2566,7 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         UpdateDraftControls(dialog, state);
 #else
         StyleWorkspace(dialog, state);
+        desktop_appearance::refresh(dialog,state.appearance);
         if (!desktop_layout::installEntryReadKeys(GetDlgItem(dialog,IDC_ENTRIES)))
             SetDlgItemTextW(dialog,IDC_STATUS,L"Entry keyboard navigation unavailable.");
         if (!LayoutOrdinaryPane(dialog,state)) state.protectionReady=false;
@@ -2604,6 +2607,8 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         LockVault(dialog, *state);
     }
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    if (desktop_appearance::changed(message)) desktop_appearance::refresh(dialog,state->appearance);
+    if (const auto brush = desktop_appearance::paint(state->appearance,message,wParam,lParam)) return brush;
     if (message == WM_SIZE && (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED)) {
         if (!LayoutOrdinaryPane(dialog,*state)) { LockVault(dialog,*state); return TRUE; }
         if (state->copyEditing && !PlaceCopyControls(dialog,state->addingEntry)) LockVault(dialog,*state);
