@@ -1,0 +1,35 @@
+name: Disposable Apple secure input experiment
+on:
+  push:
+    branches: [experiment/ordinary-secure-input]
+permissions:
+  contents: read
+jobs:
+  mobile-probe:
+    runs-on: macos-15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      SIMULATOR_FAMILY: ${{ matrix.family }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise only disposable synthetic input
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          device="$(xcrun simctl list devices available -j | python3 ci/native-runner-study/select_simulator.py "$SIMULATOR_FAMILY" "$sdk")"
+          xcrun simctl bootstatus "$device" -b
+          xcodebuild -project ci/apple-runner-study/mobile/MobileRunnerStudy.xcodeproj \
+            -scheme MobileRunnerStudy -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 90 -maximum-test-execution-time-allowance 120 \
+            -derivedDataPath "$RUNNER_TEMP/mobile-input-study" \
+            -resultBundlePath "$RUNNER_TEMP/mobile-input-study.xcresult" test

@@ -1,0 +1,31 @@
+name: MobileRunnerStudy
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  MobileRunnerStudy:
+    type: application
+    platform: iOS
+    sources: [StudyApp.swift]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        PRODUCT_BUNDLE_IDENTIFIER: org.commonsafe.presentation-study.mobilerunner
+        SWIFT_VERSION: "5.0"
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    scheme:
+      testTargets: [MobileRunnerStudyTests]
+  MobileRunnerStudyTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [StudyTests.swift]
+    dependencies:
+      - target: MobileRunnerStudy
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: org.commonsafe.presentation-study.mobilerunner.tests
+        SWIFT_VERSION: "5.0"
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
