@@ -173,6 +173,7 @@ jobs:
             --timeout 30 --retries 2 -r ci/requirements-macos-fixtures.txt
           "$fixture_python" -m pip check
           test_status=0
+          TEST_RUNNER_COMMONSAFE_HOSTED_FIXTURE_PASTE=1 \
           xcodebuild -project apple/Commonsafe.xcodeproj -scheme CommonsafeMobile -configuration Debug \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \

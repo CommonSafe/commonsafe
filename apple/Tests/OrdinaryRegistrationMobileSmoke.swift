@@ -1,5 +1,6 @@
 #if os(iOS)
 import XCTest
+import UIKit
 
 final class OrdinaryRegistrationMobileSmoke: XCTestCase {
     private let publicCorpusKey = "commonsafe-corpus"
@@ -57,7 +58,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         try OrdinaryMobilePicker.finishFileSelection(app, filename: filename)
         let password = app.secureTextFields["masterPassword"]
         XCTAssertTrue(password.waitForExistence(timeout: 5))
-        try enterCreationKey(password)
+        try enterCreationKey(password, in: app)
         app.buttons["Unlock vault"].tap()
         let lock = app.buttons["Lock vault"]
         let unlocked = lock.waitForExistence(timeout: 15)
@@ -95,8 +96,8 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         name.tap()
         name.typeText(label + "\n")
         XCTAssertEqual(name.value as? String, label)
-        try enterCreationKey(password)
-        try enterCreationKey(confirmation)
+        try enterCreationKey(password, in: app)
+        try enterCreationKey(confirmation, in: app)
         let submit = app.buttons["Create vault"]
         XCTAssertTrue(submit.waitForExistence(timeout: 15))
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: submit)
@@ -109,14 +110,44 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         submit.tap()
     }
 
-    private func enterCreationKey(_ field: XCUIElement) throws {
+    private func enterCreationKey(_ field: XCUIElement, in app: XCUIApplication) throws {
         guard field.waitForExistence(timeout: 10), field.isHittable else {
             throw CocoaError(.featureUnsupported)
         }
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
-        // Use a single keyboard event sequence, as in the passing ordinary unlock
-        // and copy-edit workflows. No return, clipboard or test-only app input.
-        field.typeText(publicCorpusKey)
+        // Hosted Xcode 26.2 drops all but one character when typing in the
+        // creation SecureField. The ordinary native Paste menu was qualified
+        // independently on both disposable hosted devices.
+        let environment = ProcessInfo.processInfo.environment
+        if environment["COMMONSAFE_HOSTED_FIXTURE_PASTE"] == "1" {
+            let hostedNames = ["CommonSafe Test Hosted iPhone", "CommonSafe Test Hosted iPad"]
+            guard let deviceName = environment["SIMULATOR_DEVICE_NAME"], hostedNames.contains(deviceName) else {
+                XCTFail("Fixture Paste is restricted to a named disposable hosted simulator")
+                throw CocoaError(.featureUnsupported)
+            }
+            try pastePublicCorpusKey(field, in: app)
+        } else {
+            field.typeText(publicCorpusKey)
+        }
+    }
+
+    private func pastePublicCorpusKey(_ field: XCUIElement, in app: XCUIApplication) throws {
+        // This method is used only on a named disposable hosted simulator,
+        // with a public fictional fixture key. No app input hook or permission change.
+        let pasteboard = UIPasteboard.general
+        pasteboard.string = publicCorpusKey
+        defer { pasteboard.items = [] }
+        field.press(forDuration: 1)
+        let menuItem = app.menuItems["Paste"].firstMatch
+        let button = app.buttons["Paste"].firstMatch
+        if menuItem.waitForExistence(timeout: 3), menuItem.isHittable {
+            menuItem.tap()
+        } else if button.waitForExistence(timeout: 3), button.isHittable {
+            button.tap()
+        } else {
+            XCTFail("Native Paste menu unavailable on the disposable hosted simulator")
+            throw CocoaError(.featureUnsupported)
+        }
     }
 
     func testOrdinaryCreationRejectsMismatchedConfirmation() throws {
@@ -132,8 +163,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         name.typeText(label)
         XCTAssertEqual(name.value as? String, label)
         let password = app.secureTextFields["newVaultPassword"]
-        password.tap()
-        password.typeText(publicCorpusKey)
+        try enterCreationKey(password, in: app)
         let confirmation = app.secureTextFields["newVaultConfirmation"]
         confirmation.tap()
         // One distinct character is sufficient. The hosted runtime masks secure values
