@@ -1,7 +1,11 @@
 //! Password-only KDBX 4 sessions. Imported writes are limited to audited fixtures.
+mod copy_edit;
+mod creation;
+pub use copy_edit::{commonsafe_edit_copy, CopyEditError};
 #[cfg(any(test, all(target_os = "macos", feature = "synthetic-editor")))]
 mod sync;
 mod totp;
+pub use creation::{commonsafe_create_empty, CreationError};
 
 use keepass::{
     config::DatabaseVersion,
@@ -54,6 +58,7 @@ mod created_draft;
 ))]
 mod created_model;
 
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 pub const FIXTURE: &[u8] = include_bytes!("../../../fixtures/interop.kdbx");
@@ -442,6 +447,7 @@ impl Drop for Vault {
 }
 
 struct Session {
+    source_digest: Option<[u8; 32]>,
     closing: AtomicBool,
     vault: Mutex<Option<Vault>>,
 }
@@ -556,7 +562,11 @@ pub unsafe extern "C" fn commonsafe_open_cancellable(
         if cancelled() {
             return None;
         }
-        register_session(vault)
+        let digest = source_digest(bytes);
+        if cancelled() {
+            return None;
+        }
+        register_session_with_source(vault, Some(digest))
     });
     if let Ok(Some(handle)) = result {
         // SAFETY: The handle output remains exclusively writable under the caller's contract,
@@ -570,13 +580,28 @@ pub unsafe extern "C" fn commonsafe_open_cancellable(
     }
 }
 
+fn source_digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+#[cfg(any(
+    test,
+    all(target_os = "macos", feature = "synthetic-editor"),
+    all(target_os = "ios", feature = "mobile-created-vault"),
+    feature = "windows-created-draft"
+))]
 fn register_session(vault: Vault) -> Option<u64> {
+    register_session_with_source(vault, None)
+}
+
+fn register_session_with_source(vault: Vault, source_digest: Option<[u8; 32]>) -> Option<u64> {
     let mut sessions = SESSIONS.lock().ok()?;
     let handle = sessions.last.checked_add(1)?;
     sessions.last = handle;
     sessions.open.insert(
         handle,
         Arc::new(Session {
+            source_digest,
             closing: AtomicBool::new(false),
             vault: Mutex::new(Some(vault)),
         }),
@@ -606,6 +631,13 @@ fn with_session_state<T>(
     session: u64,
     action: impl FnOnce(&mut Vault, &AtomicBool) -> Option<T> + std::panic::UnwindSafe,
 ) -> Option<T> {
+    with_session_source_state(session, |vault, closing, _| action(vault, closing))
+}
+
+fn with_session_source_state<T>(
+    session: u64,
+    action: impl FnOnce(&mut Vault, &AtomicBool, Option<[u8; 32]>) -> Option<T> + std::panic::UnwindSafe,
+) -> Option<T> {
     if VISITING.get() {
         return None;
     }
@@ -621,7 +653,7 @@ fn with_session_state<T>(
         let vault = vault.as_mut()?;
         VISITING.set(true);
         let _scope = VisitScope;
-        let result = action(vault, &session.closing)?;
+        let result = action(vault, &session.closing, session.source_digest)?;
         // The caller must discard callback output if lock started during the operation.
         (!session.closing.load(Ordering::Acquire)).then_some(result)
     })

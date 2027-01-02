@@ -53,6 +53,8 @@ try {
     if (!$shell.AppActivate($app.Id)) { throw 'Could not activate test instance' }
     Start-Sleep -Milliseconds 300
     Send-Key '%o'
+    [void](Await-State { ByName $main 'Open a vault' } 'Saved-name manager missing')
+    Send-Key '{ENTER}'
     [void](Await-State { ByName $main 'Open' } 'Open dialog missing')
     Send-Key $file
     Send-Key '{ENTER}'

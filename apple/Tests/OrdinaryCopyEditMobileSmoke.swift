@@ -1,0 +1,97 @@
+#if os(iOS)
+import XCTest
+
+final class OrdinaryCopyEditMobileSmoke: XCTestCase {
+    private let publicCorpusKey = "commonsafe-corpus"
+    private let filename = "CS82-ordinary-corpus-20270101-native.kdbx"
+    private let label = "CS82-edited-copy-" + String(UUID().uuidString.prefix(8))
+
+    func testOrdinaryReadFirstEditCancelAndSaveSeparateCopy() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        try OrdinaryMobilePicker.chooseFile(app, choose: app.buttons["Choose vault…"], filename: filename)
+        try unlockEntry(app, title: "Café & 雪")
+        try beginEditCopy(app)
+        let draft = app.textFields["copyEditValue"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        draft.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        draft.typeText(" discarded")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["Café & 雪"].waitForExistence(timeout: 5))
+        try beginEditCopy(app)
+        try saveDraft(app)
+        XCTAssertTrue(app.staticTexts["Café & 雪"].waitForExistence(timeout: 5))
+        app.buttons["Lock vault"].tap()
+        try reopenSavedCopy(app)
+    }
+
+    private func unlockEntry(_ app: XCUIApplication, title: String) throws {
+        let vaultPassword = app.secureTextFields["masterPassword"]
+        XCTAssertTrue(vaultPassword.waitForExistence(timeout: 5))
+        vaultPassword.tap()
+        vaultPassword.typeText(publicCorpusKey)
+        app.buttons["Unlock vault"].tap()
+        let selected = app.buttons["entry-00000000-0000-0000-0000-00000000000B"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 10))
+        selected.tap()
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
+    }
+
+    private func beginEditCopy(_ app: XCUIApplication) throws {
+        let edit = app.buttons["Edit a copy"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        let choose = app.buttons["Choose copy folder…"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        choose.tap()
+        try OrdinaryMobilePicker.navigateFolder(app, destination: "CS82-edit-destination")
+        let open = app.buttons["Open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 5) && open.isHittable)
+        open.tap()
+        XCTAssertTrue(app.staticTexts["Copy folder: CS82-edit-destination"].waitForExistence(timeout: 10),
+                      "The native picker must select the requested copy folder, not its parent.")
+    }
+
+    private func saveDraft(_ app: XCUIApplication) throws {
+        let draft = app.textFields["copyEditValue"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        draft.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        draft.typeText(" updated")
+        XCTAssertEqual(draft.value as? String, "Café & 雪 updated")
+        let name = app.textFields["copyEditName"]
+        name.tap()
+        name.typeText(label)
+        let reauthenticate = app.secureTextFields["copyEditPassword"]
+        reauthenticate.tap()
+        reauthenticate.typeText(publicCorpusKey + "\n")
+        let save = app.buttons["Save separate copy"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5) && save.isEnabled)
+        save.tap()
+        let notice = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
+        XCTAssertTrue(app.staticTexts[notice].waitForExistence(timeout: 15))
+        app.buttons["Back to read-only entry"].tap()
+    }
+
+    private func reopenSavedCopy(_ app: XCUIApplication) throws {
+        let registration = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Choose file for " + label))
+            .firstMatch
+        XCTAssertTrue(registration.waitForExistence(timeout: 10))
+        registration.tap()
+        try OrdinaryMobilePicker.navigateFolder(app, destination: "CS82-edit-destination")
+        let copyFilename = label + ".kdbx"
+        let copy = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", copyFilename)).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 10) && copy.isHittable)
+        copy.tap()
+        try OrdinaryMobilePicker.finishFileSelection(app, filename: copyFilename)
+        try unlockEntry(app, title: "Café & 雪 updated")
+        app.buttons["Lock vault"].tap()
+        let forget = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + label)).firstMatch
+        XCTAssertTrue(forget.waitForExistence(timeout: 5))
+        forget.tap()
+        XCTAssertFalse(registration.exists)
+    }
+}
+#endif

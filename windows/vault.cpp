@@ -73,10 +73,26 @@ bool Vault::open(const std::filesystem::path& path, const uint8_t* password, siz
             [](void* context) -> int32_t {
                 return context && static_cast<std::atomic_bool*>(context)->load() ? 1 : 0;
             }, &session) == 0;
+        if (active) captureCopySource(std::move(database));
         return active;
     } catch (const std::bad_alloc&) {
         return false;
     }
+}
+
+void Vault::captureCopySource(std::vector<uint8_t>&& database)
+{
+    if (!readOnlyRegistration()) return;
+    if (constexpr std::array<uint8_t,12> kdbx41{3,217,162,154,103,251,75,181,1,0,4,0};
+        database.size() < kdbx41.size() || !std::equal(kdbx41.begin(),kdbx41.end(),database.begin())) return;
+    try { sourceCiphertext = std::make_shared<const std::vector<uint8_t>>(std::move(database)); }
+    catch (const std::bad_alloc&) { sourceCiphertext.reset(); }
+}
+
+std::optional<VaultCopySource> Vault::copySource() const
+{
+    if (!readOnlyRegistration() || !sourceCiphertext) return {};
+    return VaultCopySource{session,sourceCiphertext};
 }
 
 void Vault::lock()
@@ -84,6 +100,7 @@ void Vault::lock()
     if (active) commonsafe_lock(session);
     active = false;
     session = 0;
+    sourceCiphertext.reset();
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
     draft.reset();
 #ifdef COMMONSAFE_PERSISTENT_DRAFT

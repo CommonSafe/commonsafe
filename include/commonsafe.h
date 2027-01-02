@@ -22,6 +22,15 @@ int32_t commonsafe_open_cancellable(const uint8_t *database, size_t database_len
                                     const uint8_t *password, size_t password_len,
                                     void *cancel_context, commonsafe_cancel_check check,
                                     uint64_t *session);
+/* Creates a fresh password-encrypted empty KDBX 4.1. A nonempty UTF-8 password
+   is required (at most 4096 bytes). On success exactly one callback borrows
+   verified ciphertext for that call only; failures/cancellation never call it.
+   Both callbacks return normally and cannot reenter the ABI. No session or
+   file access is granted. Publish only a new file without replacing any file. */
+int32_t commonsafe_create_empty(const uint8_t *password, size_t password_len,
+                               void *cancel_context, commonsafe_cancel_check check,
+                               void *context,
+                               void (*receive)(void *, const uint8_t *, size_t));
 /* Returns zero on success, including no matches, and nonzero on error.
    A UTF-8 query matches a substring of the title case-insensitively.
    Queries are limited to 256 UTF-8 bytes. A zero-length query matches all
@@ -99,6 +108,18 @@ enum commonsafe_entry_field {
    Returns zero on success. Lock discards the session and any unsaved edits. */
 int32_t commonsafe_edit_entry(uint64_t session, const uint8_t *id16, uint32_t field,
                              const uint8_t *value, size_t value_len);
+/* One explicit separate-copy edit, only against an active ordinary read-only session
+   and its exact originally authenticated ciphertext. Requires the password again.
+   Unsupported writer profiles are refused. Fields are the four ordinary ABI fields.
+   The original remains read-only. On success the callback borrows verified encrypted
+   bytes; never replace any file. Discard callback data on a nonzero return or if
+   the currently selected source/session changed. Cancellation/reentry and buffer
+   rules follow commonsafe_open_cancellable and commonsafe_visit. */
+int32_t commonsafe_edit_copy(uint64_t session, const uint8_t *source, size_t source_len,
+                             const uint8_t *password, size_t password_len,
+                             const uint8_t *id16, uint32_t field, const uint8_t *value, size_t value_len,
+                             void *cancel_context, commonsafe_cancel_check check,
+                             void *context, void (*receive)(void *, const uint8_t *, size_t));
 /* Uses the session's original key to serialize a complete encrypted snapshot.
    The core performs no file I/O. The callback borrows bytes only until it
    returns. Copy them to staging memory, then use them only after a zero

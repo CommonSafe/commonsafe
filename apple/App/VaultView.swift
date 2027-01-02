@@ -9,8 +9,8 @@ struct VaultView: View {
     #if os(iOS)
     @Environment(\.isSceneCaptured) private var isSceneCaptured
     #endif
-    @State private var database: Data?
-    @State private var filename = ""
+    @State private var file = VaultRegistrationSelection()
+    @AppStorage("VaultDisplayNames.v1") private var registrationData = Data()
     @State private var password = ""
     @State private var session: VaultSession?
     @State private var query = ""
@@ -26,7 +26,10 @@ struct VaultView: View {
     @State private var selection: EntrySelection?
     @State private var error: String?
     @State private var copyStatus: String?
+    @State private var latePublicationNotice: OrdinaryLatePublicationNotice?
     @State private var importing = false
+    @State private var lockGeneration = UUID()
+    @State private var creationFolder: VaultCreationFolderSelection?
     #if DEBUG && COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY
     @State private var showingCreatedLibrary = false
     #endif
@@ -48,11 +51,16 @@ struct VaultView: View {
         #endif
     }
 
+    private func publicationScope(selectionID: UUID? = nil) -> OrdinaryPublicationScope {
+        OrdinaryPublicationScope(stillCurrent: { [generation = lockGeneration] in
+            canShowVault && lockGeneration == generation &&
+                (selectionID == nil || selection?.entry.id == selectionID)
+        }, recordLate: { latePublicationNotice = $0 })
+    }
     private var browseRequest: BrowseRequest? {
         guard let session else { return nil }
         return BrowseRequest(session: session.handle, query: query)
     }
-
     var body: some View {
         #if DEBUG && COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY
         if showingCreatedLibrary {
@@ -64,72 +72,60 @@ struct VaultView: View {
         vaultChooser
         #endif
     }
-
     private var chooserContent: some View {
-        Group {
-            Text("Commonsafe").font(.largeTitle)
-            if database != nil {
-                Text(filename).font(.headline)
-                if session != nil {
-                    Text("Vault unlocked")
-                    Button("Lock vault") { lockAllVaults() }
-                    if let selection {
-                        entryDetails(selection)
-                    } else {
-                        browser(group: nil)
-                    }
-                } else {
-                    SecureField("Master password", text: $password)
-                        .accessibilityIdentifier("masterPassword")
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { unlock() }
-                    Button("Unlock vault") { unlock() }
-                        .disabled(pendingWork != nil)
-                }
-            }
-            if session == nil {
-                Button("Choose vault…") { importing = true }
-                    .disabled(pendingWork != nil)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Commonsafe").font(.largeTitle)
                 #if DEBUG && COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY
-                Button("Open test vault library") {
-                    lockAllVaults()
-                    showingCreatedLibrary = true
-                }
-                .disabled(pendingWork != nil)
-                #endif
-                Button("Open sample vault") { loadSample("interop") }
-                    .disabled(pendingWork != nil)
-                #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("--duplicates-fixture") {
-                    Button("Open duplicate fixture") { loadSample("duplicates") }
-                }
-                if ProcessInfo.processInfo.arguments.contains("--totp-fixture") {
-                    Button("Open code fixture") { loadSample("totp") }
+                if !file.isNamed {
+                    Button("Open test vault library") {
+                        lockAllVaults()
+                        showingCreatedLibrary = true
+                    }
                 }
                 #endif
-                if database != nil && filename == "interop.kdbx" {
-                    Text("Sample password: commonsafe-test").font(.footnote)
-                }
+                LockedVaultChooser(file: file, password: $password, snapshot: $registrationData,
+                                  unlock: unlock, cancel: cancelChoice, choose: choose, loadSample: loadSample,
+                                  available: canShowVault, publication: publicationScope(),
+                                  lockGeneration: lockGeneration, creationFolder: $creationFolder,
+                                  chooseFolder: { creationFolder = .pending; importing = true })
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(pendingWork != nil || importing)
         }
     }
-
+    private func choose(_ intent: VaultRegistrationIntent) {
+        guard session == nil, pendingWork == nil, canShowVault, !importing else { return }
+        lock()
+        file.begin(intent)
+        importing = true
+    }
+    private func cancelChoice() {
+        lock()
+        file = VaultRegistrationSelection()
+        error = "Selection cancelled. No name was saved."
+    }
     private var vaultChooser: some View {
         VStack(alignment: .leading, spacing: 16) {
-            #if os(macOS)
-            if database != nil && session != nil {
-                DesktopWorkspace(filename: filename, query: $query, lockVault: lockAllVaults,
+            if session == nil {
+                chooserContent
+            } else {
+                #if os(macOS)
+                DesktopWorkspace(filename: file.source?.displayName ?? "", query: $query, lockVault: lockAllVaults,
                                  groups: browseResult?.request == browseRequest ? browseResult?.groups : nil,
                                  browser: browser, details: selection.map(entryDetails))
                     .onChange(of: query) { _, _ in recordActivity() }
-            } else {
-                chooserContent
+                #else
+                Text("Commonsafe").font(.largeTitle)
+                Text(file.source?.displayName ?? "").font(.headline)
+                Text("Vault unlocked")
+                Button("Lock vault") { lockAllVaults() }
+                if let selection { entryDetails(selection) } else { browser(group: nil) }
+                #endif
             }
-            #else
-            chooserContent
-            #endif
-            if pendingWork != nil { Button("Cancel") { lock() } }
+            if pendingWork != nil { Button("Cancel") { cancelChoice() } }
             if let error { Text(error).foregroundStyle(.red) }
+            OrdinaryPublicationNoticeView(notice: $latePublicationNotice)
         }
         #if os(macOS)
         .padding(session == nil ? 24 : 0)
@@ -151,9 +147,19 @@ struct VaultView: View {
         }
         .background { VaultPrivacyCover(onLock: lock, onActivity: { recordActivity() }) }
         #endif
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            if case .success(let url) = result { load(url) }
-        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: creationFolder == .pending ? [.folder] : [.data],
+                      allowsMultipleSelection: false, onCompletion: { result in
+            let url = (try? result.get()).flatMap { $0.count == 1 && canShowVault ? $0.first : nil }
+            if creationFolder == .pending {
+                creationFolder = url.map(VaultCreationFolderSelection.chosen) ?? .unavailable
+            } else if let request = file.takePickerRequest(), let url {
+                load(url, request: request)
+            } else {
+                error = "File unavailable. Choose the file again."
+            }
+        }, onCancellation: {
+            if creationFolder == .pending { creationFolder = .cancelled } else { cancelChoice() }
+        })
         .onDisappear { lock() }
         .onReceive(NotificationCenter.default.publisher(for: vaultLockAllNotification)) { _ in
             lock()
@@ -183,40 +189,19 @@ struct VaultView: View {
         #endif
     }
 }
-
 extension VaultView {
     private func browser(group: String?) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            #if os(iOS)
-            TextField("Search titles", text: $query)
-                .accessibilityIdentifier("titleSearch")
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .onChange(of: query) { _, _ in recordActivity() }
-                .modifier(MobileSearchFieldChrome())
-            #endif
-
-            if let browseResult, browseResult.request == browseRequest, let groups = browseResult.groups {
-                if groups.isEmpty {
-                    Text(query.isEmpty ? "No entries" : "No matching titles")
-                        .modifier(EmptyEntryListStyle())
-                } else {
-                    VaultEntryList(groups: groups, group: group, selectedID: selection?.entry.id, select: select)
-                        .frame(minHeight: 80)
-                }
-            } else {
-                if browseResult?.request == browseRequest {
-                    Text("Search exceeded the supported limit. Try a narrower search.").foregroundStyle(.red)
-                } else {
-                    ProgressView()
-                }
-            }
-        }
+        VaultBrowser(query: $query, group: group, selectedID: selection?.entry.id,
+                     matchesRequest: browseResult?.request == browseRequest, groups: browseResult?.groups,
+                     select: select, activity: { _ = recordActivity() })
     }
-
     private func entryDetails(_ selection: EntrySelection) -> some View {
-        VaultEntryDetails(selection: selection, copyStatus: copyStatus) { action in
+        VaultEntryDetails(selection: selection, copyStatus: copyStatus,
+                          editContext: OrdinaryCopyContext(file: file, session: session),
+                          folder: $creationFolder, snapshot: $registrationData, available: canShowVault,
+                          publication: publicationScope(selectionID: selection.entry.id),
+                          lockGeneration: lockGeneration, chooseFolder: { creationFolder = .pending; importing = true },
+                          activity: { _ = recordActivity() }, act: { action in
             switch action {
             case .back:
                 clearDetails()
@@ -232,8 +217,11 @@ extension VaultView {
                 revealPassword()
             case .copyPassword:
                 copyPassword(for: selection.entry.id)
+            case .beginCopyEdit:
+                recordActivity(); self.selection?.revealedPassword = nil; self.selection?.oneTimeCode = nil
             }
-        }
+        })
+        .id(selection.entry.id)
         .task(id: selection.oneTimeCode?.sampledAt) {
             guard let code = selection.oneTimeCode, let handle = session?.handle else { return }
             do { try await code.waitUntilExpired() } catch { return }
@@ -243,9 +231,6 @@ extension VaultView {
             self.selection?.oneTimeCode = nil
         }
     }
-}
-
-extension VaultView {
     private func select(_ entry: EntrySummary) {
         clearDetails()
         guard recordActivity() else { return }
@@ -255,7 +240,6 @@ extension VaultView {
         }
         selection = EntrySelection(entry: entry, details: details)
     }
-
     private func revealPassword() {
         guard recordActivity(), let id = selection?.entry.id else { return }
         guard let password = session?.password(for: id) else {
@@ -293,7 +277,6 @@ extension VaultView {
             }
         }
     }
-
     private func clearDetails() {
         selection = nil
         error = nil
@@ -302,20 +285,17 @@ extension VaultView {
 
     private func loadSample(_ name: String) {
         if let url = Bundle.main.url(forResource: name, withExtension: "kdbx") {
-            load(url)
+            load(url, origin: .bundledSample)
         } else {
             error = "The sample vault is missing."
         }
     }
 
-}
-
-extension VaultView {
-    private func load(_ url: URL) {
+    private func load(_ url: URL, origin: VaultSourcePresentation.Origin = .selectedFile,
+                      request: VaultRegistrationIntent = .once) {
         guard pendingWork == nil, canShowVault else { return }
         lock()
-        database = nil
-        filename = ""
+        file = VaultRegistrationSelection()
         pendingWork = Task { @MainActor in
             defer { pendingWork = nil }
             let worker = Task.detached(priority: .userInitiated) { try readVaultFile(url) }
@@ -324,16 +304,18 @@ extension VaultView {
                     try await worker.value
                 } onCancel: { worker.cancel() }
                 guard !Task.isCancelled, canShowVault else { return }
-                database = data
-                filename = url.lastPathComponent
+                let source = VaultSourcePresentation(displayName: url.lastPathComponent, origin: origin)
+                file.didRead(data, source: source, request: request)
             } catch {
-                if !Task.isCancelled { self.error = "Could not read a supported vault file." }
+                if !Task.isCancelled {
+                    self.error = "File missing, inaccessible or unsupported. Choose the file again."
+                }
             }
         }
     }
 
     private func unlock() {
-        guard let database, canShowVault, pendingWork == nil else { return }
+        guard let database = file.database, canShowVault, pendingWork == nil else { return }
         let openVault = VaultSession.prepareUnlock(password: password)
         password = ""
         guard let openVault else {
@@ -349,8 +331,23 @@ extension VaultView {
                 await worker.value
             } onCancel: { worker.cancel() }
             guard !Task.isCancelled, canShowVault else { return }
+            guard let unlocked else {
+                error = "Could not unlock this vault."
+                return
+            }
+            do {
+                if let updated = try file.verifiedSnapshot(registrationData,
+                                                           readOnly: commonsafe_can_edit(unlocked.handle) == 0) {
+                    registrationData = updated
+                }
+            } catch {
+                commonsafe_lock(unlocked.handle)
+                file.lock()
+                self.error = "Could not open this saved name read-only. Choose the file again."
+                return
+            }
             session = unlocked
-            error = session == nil ? "Could not unlock this vault." : nil
+            error = nil
             recordActivity()
         }
     }
@@ -375,6 +372,9 @@ extension VaultView {
 
     private func lock() {
         pendingWork?.cancel()
+        lockGeneration = UUID()
+        if creationFolder != .pending { creationFolder = nil }
+        file.lock()
         CredentialClipboard.clearTestCopyOnLock()
         clearDetails()
         if let session { commonsafe_lock(session.handle) }

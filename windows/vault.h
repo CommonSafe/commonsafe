@@ -2,6 +2,8 @@
 #include <array>
 #include <atomic>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -170,6 +172,11 @@ struct OneTimeCode {
     uint64_t expires = 0;
 };
 
+struct VaultCopySource {
+    uint64_t session;
+    std::shared_ptr<const std::vector<uint8_t>> ciphertext;
+};
+
 class Vault {
 public:
     Vault() = default;
@@ -186,6 +193,9 @@ public:
     int32_t totp(const EntryId& id, uint64_t time, OneTimeCode& code) const;
     void lock();
     bool unlocked() const { return active; }
+    // Named ordinary registrations must not accept a write-capable core session.
+    bool readOnlyRegistration() const { return active && commonsafe_can_edit(session) == 0; }
+    std::optional<VaultCopySource> copySource() const;
 
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
     bool createDraft(const uint8_t* password, size_t length);
@@ -245,6 +255,8 @@ public:
 private:
     uint64_t session = 0;
     bool active = false;
+    std::shared_ptr<const std::vector<uint8_t>> sourceCiphertext;
+    void captureCopySource(std::vector<uint8_t>&& database);
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
     bool customFieldsCurrent(const DraftCustomFields& expected) const;
     bool organizationCurrent(const DraftOrganization& expected) const;

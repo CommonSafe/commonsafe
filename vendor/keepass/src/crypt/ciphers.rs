@@ -61,7 +61,9 @@ impl Cipher for AES256Cipher {
 
         let cipher = Aes256CbcDecryptor::new_from_slices(&self.key[..], &self.iv[..])?;
 
-        let len = cipher.decrypt_padded_b2b::<Pkcs7>(ciphertext, &mut out)?.len();
+        let len = cipher
+            .decrypt_padded_b2b::<Pkcs7>(ciphertext, &mut out)?
+            .len();
 
         out.truncate(len);
 
@@ -101,7 +103,8 @@ impl Cipher for TwofishCipher {
     fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, CryptographyError> {
         let cipher = TwofishCbcEncryptor::new_from_slices(&self.key, &self.iv)?;
 
-        let ciphertext = cipher.encrypt_padded_vec::<twofish::cipher::block_padding::Pkcs7>(plaintext);
+        let ciphertext =
+            cipher.encrypt_padded_vec::<twofish::cipher::block_padding::Pkcs7>(plaintext);
 
         Ok(ciphertext)
     }
@@ -110,7 +113,12 @@ impl Cipher for TwofishCipher {
         let cipher = TwofishCbcDecryptor::new_from_slices(&self.key, &self.iv)?;
 
         let mut buf = ciphertext.to_vec();
-        cipher.decrypt_padded::<twofish::cipher::block_padding::Pkcs7>(&mut buf)?;
+        let len = cipher
+            .decrypt_padded::<twofish::cipher::block_padding::Pkcs7>(&mut buf)?
+            .len();
+        // The returned slice excludes authenticated PKCS#7 padding. Returning the whole
+        // buffer can append non-XML bytes to an otherwise valid uncompressed KDBX payload.
+        buf.truncate(len);
         Ok(buf)
     }
 
@@ -242,5 +250,26 @@ impl Cipher for PlainCipher {
     #[cfg(feature = "save_kdbx4")]
     fn key_size() -> usize {
         1
+    }
+}
+
+#[cfg(all(test, feature = "save_kdbx4"))]
+mod twofish_tests {
+    use super::{Cipher, CryptographyError, TwofishCipher};
+
+    #[test]
+    fn decrypt_returns_exact_plaintext_for_every_padding_length() -> Result<(), CryptographyError> {
+        let mut key = [0; 32];
+        let mut iv = [0; 16];
+        assert!(getrandom::fill(&mut key).is_ok(), "fixture key entropy");
+        assert!(getrandom::fill(&mut iv).is_ok(), "fixture IV entropy");
+        for len in 0..=32 {
+            let plaintext = vec![b'x'; len];
+            let encrypted = TwofishCipher::new(&key, &iv)?.encrypt(&plaintext)?;
+            let decrypted = TwofishCipher::new(&key, &iv)?.decrypt(&encrypted)?;
+            assert_eq!(decrypted, plaintext);
+        }
+        assert!(TwofishCipher::new(&key, &iv)?.decrypt(&[0; 15]).is_err());
+        Ok(())
     }
 }

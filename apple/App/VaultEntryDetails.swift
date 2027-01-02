@@ -8,6 +8,44 @@ struct EntrySelection {
     var oneTimeCode: OneTimeCode?
 }
 
+// Native browse presentation; the parent owns the selection, activity, and request identity.
+struct VaultBrowser: View {
+    @Binding var query: String
+    let group: String?
+    let selectedID: UUID?
+    let matchesRequest: Bool
+    let groups: [String: [EntrySummary]]?
+    let select: (EntrySummary) -> Void
+    let activity: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            #if os(iOS)
+            TextField("Search titles", text: $query)
+                .accessibilityIdentifier("titleSearch")
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onChange(of: query) { _, _ in activity() }
+                .modifier(MobileSearchFieldChrome())
+            #endif
+            if matchesRequest, let groups {
+                if groups.isEmpty {
+                    Text(query.isEmpty ? "No entries" : "No matching titles")
+                        .modifier(EmptyEntryListStyle())
+                } else {
+                    VaultEntryList(groups: groups, group: group, selectedID: selectedID, select: select)
+                        .frame(minHeight: 80)
+                }
+            } else if matchesRequest {
+                Text("Search exceeded the supported limit. Try a narrower search.").foregroundStyle(.red)
+            } else {
+                ProgressView()
+            }
+        }
+    }
+}
+
 struct VaultEntryList: View {
     let groups: [String: [EntrySummary]]
     let group: String?
@@ -77,19 +115,43 @@ struct VaultEntryList: View {
 
 struct VaultEntryDetails: View {
     enum Action {
-        case back, hideCode, showCode, concealPassword, revealPassword, copyPassword
+        case back, hideCode, showCode, concealPassword, revealPassword, copyPassword, beginCopyEdit
     }
 
     let selection: EntrySelection
     let copyStatus: String?
+    let editContext: OrdinaryCopyContext?
+    @Binding var folder: VaultCreationFolderSelection?
+    @Binding var snapshot: Data
+    let available: Bool
+    let publication: OrdinaryPublicationScope
+    let lockGeneration: UUID
+    let chooseFolder: () -> Void
+    let activity: () -> Void
     let act: (Action) -> Void
+    @State private var editing = false
 
     var body: some View {
+        if editing, let editContext {
+            VaultCopyEditFlow(context: editContext, entry: selection.entry, details: selection.details,
+                              folder: $folder, snapshot: $snapshot, available: available, publication: publication,
+                              lockGeneration: lockGeneration, chooseFolder: chooseFolder, activity: activity,
+                              done: { editing = false })
+        } else {
+            readOnlyDetails
+        }
+    }
+
+    private var readOnlyDetails: some View {
         VStack(alignment: .leading, spacing: 12) {
             #if os(macOS)
             DesktopDetailBar {
                 Button("Back to entries", systemImage: "chevron.left") { act(.back) }
                     .controlSize(.large)
+            }
+            if editContext != nil {
+                Button("Edit a copy") { act(.beginCopyEdit); editing = true }
+                    .padding(.horizontal, 24)
             }
             #else
             Button("Back to entries") { act(.back) }
@@ -108,6 +170,11 @@ struct VaultEntryDetails: View {
                     #endif
                     codeControls
                     passwordControls
+                    #if os(iOS)
+                    if editContext != nil {
+                        Button("Edit a copy") { act(.beginCopyEdit); editing = true }
+                    }
+                    #endif
                     if let copyStatus {
                         Text(copyStatus).font(.footnote).foregroundStyle(.secondary)
                     }

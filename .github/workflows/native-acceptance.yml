@@ -1,10 +1,17 @@
 name: Native acceptance
 on:
   workflow_dispatch:
+    inputs:
+      ordinary_vaults:
+        description: Exercise ordinary local registration, creation and separate-copy edit with fictional files
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
   macos-sample:
+    if: ${{ !inputs.ordinary_vaults }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -26,6 +33,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/commonsafe-mac" \
             -resultBundlePath "$RUNNER_TEMP/commonsafe-mac.xcresult" test
   mobile-sample:
+    if: ${{ !inputs.ordinary_vaults }}
     runs-on: macos-15
     timeout-minutes: 25
     strategy:
@@ -58,6 +66,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/commonsafe-mobile" \
             -resultBundlePath "$RUNNER_TEMP/commonsafe-mobile.xcresult" test
   windows-sample:
+    if: ${{ !inputs.ordinary_vaults }}
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -74,3 +83,113 @@ jobs:
         run: ./ci/check-windows-qualification.ps1 -Stage Test
       - name: Run existing fictional sample browse acceptance
         run: ./windows/check-browse.ps1 -Executable ./build/windows/Release/Commonsafe.exe -Fixture ./fixtures/interop.kdbx
+  macos-ordinary-registration:
+    if: inputs.ordinary_vaults
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust target
+        run: rustup toolchain install 1.100.0 --profile minimal --target aarch64-apple-darwin
+      - name: Exercise ordinary registration, creation and separate-copy editing
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project apple/Commonsafe.xcodeproj -scheme CommonsafeMac -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+            -maximum-test-execution-time-allowance 300 \
+            -only-testing:MacSmoke/OrdinaryRegistrationSmoke \
+            -only-testing:MacSmoke/OrdinaryCopyEditMacSmoke \
+            -derivedDataPath "$RUNNER_TEMP/commonsafe-ordinary-registration" \
+            -resultBundlePath "$RUNNER_TEMP/commonsafe-ordinary-registration.xcresult" test
+          xcrun xcresulttool get test-results summary \
+            --path "$RUNNER_TEMP/commonsafe-ordinary-registration.xcresult" --format json | \
+            python3 ci/native-runner-study/check_test_results.py 4
+  windows-ordinary-registration:
+    if: inputs.ordinary_vaults
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust target
+        run: rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
+      - name: Configure ordinary Release
+        run: ./ci/check-windows-qualification.ps1 -Stage Configure
+      - name: Build ordinary native application
+        run: ./ci/check-windows-qualification.ps1 -Stage Build
+      - name: Verify ordinary CTest regression
+        run: ./ci/check-windows-qualification.ps1 -Stage Test
+      - name: Exercise actual ordinary registration, creation and copy edit against fictional files
+        timeout-minutes: 5
+        env:
+          PICKER_RUNNER: ${{ runner.environment }}
+        run: ./windows/check-ordinary-registration.ps1
+      - name: Verify existing Open once fictional browse acceptance
+        run: ./windows/check-browse.ps1 -Executable ./build/windows/Release/Commonsafe.exe -Fixture ./fixtures/interop.kdbx
+  mobile-ordinary-registration:
+    if: inputs.ordinary_vaults
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      SIMULATOR_FAMILY: ${{ matrix.family }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust target
+        run: rustup toolchain install 1.100.0 --profile minimal --target aarch64-apple-ios-sim
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+      - name: Provision and independently verify fictional mobile vaults
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          device="$(xcrun simctl list devices available -j | python3 ci/native-runner-study/select_simulator.py "$SIMULATOR_FAMILY" "$sdk")"
+          xcrun simctl rename "$device" "CommonSafe Test Hosted $SIMULATOR_FAMILY"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl launch "$device" com.apple.DocumentsApp
+          python3 apple/scripts/prepare-ordinary-registration-fixture.py "$device" \
+            --prepare-creation-folder --prepare-edit-folder
+          bash ci/restart-files.sh "$device"
+          fixture_env="$(mktemp -d "$RUNNER_TEMP/commonsafe-mobile-reader.XXXXXX")"
+          python -m venv "$fixture_env"
+          fixture_python="$fixture_env/bin/python"
+          test "$("$fixture_python" --version)" = 'Python 3.13.9'
+          "$fixture_python" -m pip --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --require-hashes --only-binary=:all: \
+            --timeout 30 --retries 2 -r ci/requirements-macos-fixtures.txt
+          "$fixture_python" -m pip check
+          test_status=0
+          TEST_RUNNER_COMMONSAFE_HOSTED_FIXTURE_PASTE=1 \
+          xcodebuild -project apple/Commonsafe.xcodeproj -scheme CommonsafeMobile -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+            -maximum-test-execution-time-allowance 300 \
+            -only-testing:MobileSmoke/OrdinaryRegistrationMobileSmoke \
+            -only-testing:MobileSmoke/OrdinaryCopyEditMobileSmoke \
+            -derivedDataPath "$RUNNER_TEMP/commonsafe-mobile-ordinary" \
+            -resultBundlePath "$RUNNER_TEMP/commonsafe-mobile-ordinary.xcresult" test || test_status=$?
+          # Authenticate the actual generated file even if native reopening failed. Never publish it.
+          verification_status=0
+          "$fixture_python" apple/scripts/prepare-ordinary-registration-fixture.py "$device" \
+            --check-only --verify-created || verification_status=$?
+          "$fixture_python" apple/scripts/prepare-ordinary-registration-fixture.py "$device" \
+            --check-only --verify-edited || verification_status=$?
+          test "$test_status" -eq 0
+          test "$verification_status" -eq 0
+          xcrun xcresulttool get test-results summary \
+            --path "$RUNNER_TEMP/commonsafe-mobile-ordinary.xcresult" --format json | \
+            python3 ci/native-runner-study/check_test_results.py 5

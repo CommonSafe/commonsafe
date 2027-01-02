@@ -129,7 +129,11 @@ function Check-DuplicateEntries($main, $search, $tree) {
         if (!(Test-Concealed)) { throw 'Changing selection left a password visible' }
         Show-Password $fields[1]
         if ($row -eq $first) {
-            Check-TabOrder @($search, $tree, $username, $url, $reveal, $password, (ById $main 1011), (ById $main 1002))
+            $detailsOrder = @($search, $tree)
+            $copyEdit = ById $main 1121
+            if ($copyEdit -and $copyEdit.Current.IsEnabled) { $detailsOrder += $copyEdit }
+            $detailsOrder += @($username, $url, $reveal, $password, (ById $main 1011), (ById $main 1002))
+            Check-TabOrder $detailsOrder
             Invoke-Button $reveal
             [void](Await-State { Test-Concealed } 'Conceal did not clear and disable the password field')
             Check-TabOrder @($reveal, (ById $main 1011), (ById $main 1002))
@@ -162,6 +166,9 @@ try {
         $open = Await-State { $b = ById $main 1002; if ($b.Current.IsEnabled) { $b } } 'Open button unavailable'
         [void][BrowseFocus]::PostMessage($main.Current.NativeWindowHandle, 0x111, 1002, $open.Current.NativeWindowHandle)
         Write-Output "Testing $attempt"
+        $manager = Await-State { ByName $main 'Open a vault' } 'Saved-name manager missing'
+        [void](Await-State { ByName $manager 'Open file once...' } 'Open once action missing')
+        Invoke-DialogCommand $manager 1
         $picker = Await-State { ByName $main 'Open' } 'File picker missing'
         $edit = Await-State { Find-Control -parent $picker -Property ([Windows.Automation.AutomationElement]::ClassNameProperty) -Value 'Edit' } 'Filename edit missing'
         Set-Edit $edit $file
