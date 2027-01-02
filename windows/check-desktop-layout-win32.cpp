@@ -289,9 +289,22 @@ bool verifyPaneAdapter(HWND dialog,TreeItems items) {
     return actual(dialog);
 }
 
+bool verifyReadKeyRouting(HWND tree) {
+    const auto initialEnter=SendMessageW(tree,WM_GETDLGCODE,VK_RETURN,0);
+    const auto initialTab=SendMessageW(tree,WM_GETDLGCODE,VK_TAB,0);
+    const auto initialEscape=SendMessageW(tree,WM_GETDLGCODE,VK_ESCAPE,0);
+    if (!desktop_layout::installEntryReadKeys(tree)) return false;
+    const auto enter=SendMessageW(tree,WM_GETDLGCODE,VK_RETURN,0);
+    const bool unchanged=SendMessageW(tree,WM_GETDLGCODE,VK_TAB,0)==initialTab &&
+        SendMessageW(tree,WM_GETDLGCODE,VK_ESCAPE,0)==initialEscape;
+    RemoveWindowSubclass(tree,desktop_layout::entryReadKeys,3);
+    std::cout << "Native Enter routing flags " << initialEnter << " -> " << enter << '\n';
+    return enter==(initialEnter | DLGC_WANTMESSAGE) && unchanged;
+}
+
 bool probe(HWND dialog, HFONT heading) {
     const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
-    if (!populateList(dialog,heading)) return false;
+    if (!verifyReadKeyRouting(tree) || !populateList(dialog,heading)) return false;
     const auto items = populateTree(tree);
     if (!items.root || !items.child) return false;
     if (!verifyPaneAdapter(dialog,items)) { std::cerr << "FAIL actual native pane adapter\n"; return false; }
