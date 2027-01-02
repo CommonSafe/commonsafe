@@ -30,7 +30,8 @@ swiftlint lint --no-cache --strict --quiet --only-rule function_body_length \
     Tests/CreatedImportHeadless.swift Tests/CreatedRecoveryHeadless.swift
 # Keep UI test discovery and its workflow helpers within the same size rules.
 swiftlint lint --no-cache --strict --quiet --only-rule function_body_length --only-rule type_body_length \
-    Tests/VaultSmoke.swift Tests/CreatedVaultMobileSmoke.swift
+    Tests/VaultSmoke.swift Tests/CreatedVaultMobileSmoke.swift \
+    Tests/OrdinaryRegistrationSmoke.swift Tests/OrdinaryRegistrationMobileSmoke.swift
 # The isolated experimental panels and fixture presentation fit both size limits.
 swiftlint lint --no-cache --strict --quiet --only-rule file_length --only-rule type_body_length \
     App/CreatedVaultView.swift App/CreatedVaultEntryFields.swift App/CreatedVaultLocalReviews.swift \
