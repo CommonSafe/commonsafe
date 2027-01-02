@@ -123,7 +123,9 @@ enum OrdinaryMobilePicker {
         let stem = (filename as NSString).deletingPathExtension
         let predicate = NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label == %@",
                                     filename, filename + ",", stem)
-        return app.descendants(matching: .any).matching(predicate)
+        // A search token can share the naked filename stem but is not a file.
+        // Select the actual Files cell, never its search token or decorative label.
+        return app.descendants(matching: .cell).matching(predicate)
     }
 
     private static func availableFile(_ files: XCUIElementQuery, timeout: TimeInterval) -> XCUIElement? {
@@ -139,11 +141,24 @@ enum OrdinaryMobilePicker {
             // Files can virtualize a crowded grid or retain an old provider listing.
             // Search for the unique fictional filename through the actual native picker.
             let search = app.searchFields["Search"].firstMatch
+            if !search.exists {
+                // Compact iPad Files presents the search icon as a button first.
+                let revealSearch = app.buttons["Search"].firstMatch
+                if revealSearch.waitForExistence(timeout: 5), revealSearch.isHittable { revealSearch.tap() }
+            }
             guard search.waitForExistence(timeout: 5), search.isHittable else {
+                XCTFail("Native Files search could not be opened.")
                 throw CocoaError(.fileReadNoSuchFile)
             }
             search.tap()
-            search.typeText((filename as NSString).deletingPathExtension)
+            let stem = (filename as NSString).deletingPathExtension
+            search.typeText(stem)
+            // The compact iPad picker offers the typed filename as a search token.
+            // Select that exact token when offered; then wait for the real file row.
+            let suggestion = app.buttons.matching(NSPredicate(
+                format: "label BEGINSWITH %@ AND label CONTAINS %@", "Name Contains", stem
+            )).firstMatch
+            if suggestion.waitForExistence(timeout: 3), suggestion.isHittable { suggestion.tap() }
         }
         guard let file = availableFile(files, timeout: 10) else {
             XCTFail("Expected fictional ciphertext row was not visible in the requested folder.")

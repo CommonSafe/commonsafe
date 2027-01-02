@@ -154,6 +154,21 @@ def xml_model(element):
     return element.tag, sorted(element.attrib.items()), element.text or "", children
 
 
+def group_entry_order(vault):
+    """Preserve meaningful sibling order rather than XML field serialization order."""
+    return [
+        (
+            group.uuid,
+            [
+                (child.tag, child.findtext("UUID"))
+                for child in group._element
+                if child.tag in ("Group", "Entry")
+            ],
+        )
+        for group in vault.groups
+    ]
+
+
 def verify_add_pair(
     before_path: Path, after_path: Path, title: str, *, empty: bool
 ) -> None:
@@ -184,6 +199,8 @@ def verify_add_pair(
     if entry.group != after.root_group:
         raise ValueError("New fictional entry was not placed in the root group")
     entry._element.getparent().remove(entry._element)
+    if group_entry_order(before) != group_entry_order(after):
+        raise ValueError("Add Entry changed existing fictional group or entry order")
     if before.binaries != after.binaries or xml_model(
         before.tree.getroot()
     ) != xml_model(after.tree.getroot()):
