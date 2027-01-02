@@ -172,7 +172,7 @@ function Test-DuplicateEntry($main, $search, $tree) {
     }
     Select-TreeItem $treeHandle $group
     if (-not (Test-ClearDetail $details)) { throw 'Group selection exposed details' }
-    Test-DuplicateRowSelection -main $main -search $search -tree $tree -treeHandle $treeHandle -details $details -first $first -second $second
+    Test-DuplicateRowSelection -main $main -search $search -tree $tree -treeHandle $treeHandle -details $details -First $first -second $second
     Test-FilteredAndLockedDetail -main $main -search $search -treeHandle $treeHandle -details $details -group $group -second $second
     'PASS: identical native rows resolve distinct username, URL and password; reveal, conceal, selection change, filtering and lock while visible'
 }
