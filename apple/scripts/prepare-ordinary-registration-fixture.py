@@ -6,6 +6,7 @@ import hashlib
 import json
 import plistlib
 import subprocess
+import time
 import uuid
 from pathlib import Path
 
@@ -38,8 +39,26 @@ def fixture_device(udid: str) -> Path:
     )
 
 
+class LocalProviderNotReady(ValueError):
+    """The fresh simulator has not finished creating its local Files storage."""
+
+
+def local_provider_root(device: Path) -> Path:
+    try:
+        root = (device / "Containers/Shared/AppGroup").resolve(strict=True)
+    except FileNotFoundError:
+        raise LocalProviderNotReady(
+            "Local Files app-group directory not initialized"
+        ) from None
+    if device.resolve(strict=True) not in root.parents:
+        raise ValueError(
+            "Local Files app-group directory must remain inside the simulator"
+        )
+    return root
+
+
 def local_download_candidates(device: Path) -> list[Path]:
-    root = (device / "Containers/Shared/AppGroup").resolve(strict=True)
+    root = local_provider_root(device)
     providers = []
     for metadata in root.glob("*/.com.apple.mobile_container_manager.metadata.plist"):
         if metadata.is_symlink() or root not in metadata.resolve(strict=True).parents:
@@ -47,16 +66,37 @@ def local_download_candidates(device: Path) -> list[Path]:
         with metadata.open("rb") as handle:
             identity = plistlib.load(handle).get("MCMMetadataIdentifier")
         if identity == LOCAL_PROVIDER:
-            storage = (metadata.parent / "File Provider Storage").resolve(strict=True)
-            if root not in storage.parents or not storage.is_dir():
-                raise ValueError(
-                    "Local provider must remain inside the dedicated simulator"
-                )
-            providers.append(storage)
+            providers.append(metadata.parent / "File Provider Storage")
+    if not providers:
+        raise LocalProviderNotReady("Local Files provider metadata not initialized")
     if len(providers) != 1:
         raise ValueError("Expected exactly one initialized local Files provider")
-    provider = providers[0]
+    try:
+        provider = providers[0].resolve(strict=True)
+    except FileNotFoundError:
+        if providers[0].is_symlink():
+            raise ValueError(
+                "Local Files provider storage must exist inside the simulator"
+            ) from None
+        raise LocalProviderNotReady(
+            "Local Files provider storage not initialized"
+        ) from None
+    if root not in provider.parents or not provider.is_dir():
+        raise ValueError("Local provider must remain inside the dedicated simulator")
     return [provider / FILENAME, provider / "Downloads" / FILENAME]
+
+
+def wait_for_local_download_candidates(device: Path, timeout: float = 30) -> list[Path]:
+    """Wait only for the fresh Files provider's witnessed initialization race."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return local_download_candidates(device)
+        except LocalProviderNotReady:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(0.5, remaining))
 
 
 def prepare_folders(parent: Path, args: argparse.Namespace) -> None:
@@ -245,7 +285,12 @@ def main() -> None:
         / "fixtures/compatibility-v1/4.1-aes-argon2id.kdbx"
     )
     fixture = source.read_bytes()
-    candidates = local_download_candidates(fixture_device(args.udid))
+    device = fixture_device(args.udid)
+    candidates = (
+        local_download_candidates(device)
+        if args.check_only
+        else wait_for_local_download_candidates(device)
+    )
     prepare_folders(candidates[0].parent, args)
     if args.check_only:
         output_folder = candidates[0].parent / "CS82-creation-destination"
