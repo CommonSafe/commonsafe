@@ -88,6 +88,14 @@ def main() -> None:
     fixture = source.read_bytes()
     candidates = local_download_candidates(fixture_device(args.udid))
     prepare_folders(candidates[0].parent, args)
+    if args.check_only:
+        output_folder = candidates[0].parent / "CS82-creation-destination"
+        if output_folder.is_symlink():
+            raise ValueError("Refusing a linked dedicated output folder")
+        if output_folder.is_dir() and any(output_folder.glob("CS82-rejected-*")):
+            raise ValueError(
+                "Rejected ordinary creation unexpectedly published an output"
+            )
     existing = [path for path in candidates if path.exists() or path.is_symlink()]
     if len(existing) > 1:
         raise ValueError(

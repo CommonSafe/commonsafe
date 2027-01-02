@@ -95,21 +95,42 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         password.tap()
         password.typeText(publicCorpusKey)
         confirmation.tap()
-        let mismatched = "wrong"
-        confirmation.typeText(mismatched + "\n")
+        confirmation.typeText(publicCorpusKey + "\n")
         let submit = app.buttons["Create vault"]
-        // Dismiss the software keyboard before checking the visible mismatch and action.
-        // The secure field's accessibility value is masked; check only its length, never its contents.
-        XCTAssertEqual((confirmation.value as? String)?.count, mismatched.count)
+        XCTAssertTrue(submit.waitForExistence(timeout: 15) && submit.isEnabled)
+        submit.tap()
+    }
+
+    func testOrdinaryCreationRejectsMismatchedConfirmation() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        let label = "CS82-rejected-" + String(UUID().uuidString.prefix(8))
+        try chooseCreationFolder(app)
+        let name = app.textFields["newVaultName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText(label)
+        XCTAssertEqual(name.value as? String, label)
+        let password = app.secureTextFields["newVaultPassword"]
+        password.tap()
+        password.typeText(publicCorpusKey)
+        let confirmation = app.secureTextFields["newVaultConfirmation"]
+        confirmation.tap()
+        // One distinct character is sufficient. The hosted runtime masks secure values
+        // differently from the local simulator, so judge the actual validation state.
+        confirmation.typeText("x\n")
         XCTAssertTrue(app.descendants(matching: .any)["creationPasswordMismatch"].firstMatch
-            .waitForExistence(timeout: 10))
+            .waitForExistence(timeout: 15))
+        let submit = app.buttons["Create vault"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 10))
         let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: submit)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed)
-        confirmation.tap()
-        confirmation.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: mismatched.count))
-        confirmation.typeText(publicCorpusKey + "\n")
-        XCTAssertTrue(submit.waitForExistence(timeout: 5) && submit.isEnabled)
-        submit.tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Create new vault…"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Choose file for " + label))
+            .firstMatch.exists)
     }
 
     func testOrdinaryRegistrationCancelReselectAndForget() throws {

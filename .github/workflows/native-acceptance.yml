@@ -170,5 +170,5 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/commonsafe-mobile-ordinary.xcresult" test
           xcrun xcresulttool get test-results summary \
             --path "$RUNNER_TEMP/commonsafe-mobile-ordinary.xcresult" --format json | \
-            python3 ci/native-runner-study/check_test_results.py 4
+            python3 ci/native-runner-study/check_test_results.py 5
           python3 apple/scripts/prepare-ordinary-registration-fixture.py "$device" --check-only
