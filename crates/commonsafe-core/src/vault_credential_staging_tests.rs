@@ -152,7 +152,7 @@ fn credential_staging_refuses_stale_locked_read_only_or_cancelled_reviews() -> s
     let (mut editor, _cleanup) = workspace()?;
     assert!(CredentialStage::bind(&editor).is_none());
     editor.save()?;
-    let binding = CredentialStage::bind(&editor).fixture("Bind synthetic fixture")?;
+    let binding = CredentialStage::bind(&editor).fixture("Bind saved synthetic fixture")?;
     let first = editor
         .workspace
         .load()
@@ -193,14 +193,16 @@ fn credential_staging_refuses_stale_locked_read_only_or_cancelled_reviews() -> s
         .seal_candidate(&editor, ORIGINAL, REPLACEMENT, |_| false)
         .is_none());
 
-    let bound_again = CredentialStage::bind(&editor).fixture("Bind synthetic fixture")?;
+    let bound_again =
+        CredentialStage::bind(&editor).fixture("Bind synthetic fixture after read-only reopen")?;
     assert_eq!(editor.add("Uncommitted synthetic edit"), 0);
     assert!(bound_again
         .seal_candidate(&editor, ORIGINAL, REPLACEMENT, |_| false)
         .is_none());
     editor.lock();
     assert_ne!(editor.resume_editing(ORIGINAL), 0);
-    let bound_again = CredentialStage::bind(&editor).fixture("Bind synthetic fixture")?;
+    let bound_again = CredentialStage::bind(&editor)
+        .fixture("Bind synthetic fixture after discarding unsaved edit")?;
     let concurrent =
         std::sync::Mutex::new(CreatedVault::open_owned(editor.workspace.id(), ORIGINAL)?);
     let competing_result = std::sync::Mutex::new(None);
