@@ -3,7 +3,8 @@ import SwiftUI
 
 // From apple/, compile only the ordinary presentation helpers and this test:
 // swiftc -swift-version 6 -strict-concurrency=complete -warnings-as-errors App/DesktopWorkspaceLayout.swift \
-//   App/MobileEntryRow.swift Tests/DesktopListContrastHeadless.swift -o "$TMPDIR/list-contrast"
+//   App/DesktopPalette.swift App/MobileEntryRow.swift \
+//   Tests/DesktopListContrastHeadless.swift -o "$TMPDIR/list-contrast"
 // "$TMPDIR/list-contrast"
 @main
 @MainActor

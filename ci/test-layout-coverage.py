@@ -24,20 +24,22 @@ class LayoutCoverageTest(unittest.TestCase):
         self.components = set()
         self.harnesses = set()
         self.files = []
-        for n in range(1, 7):
+        for n in range(1, 8):
             component = Path(f"Views/Example{n}.swift")
             harness = Path(f"Tests/Example{n}.swift")
             self.components.add(component)
-            self.harnesses.add(harness)
-            self.files.extend([file_row(harness, 100), file_row(component, n)])
+            if n <= 6:
+                self.harnesses.add(harness)
+                self.files.append(file_row(harness, 100))
+            self.files.append(file_row(component, n))
 
     def test_sums_only_components_by_path(self):
         self.assertEqual(
             summarize(self.files, self.components, self.harnesses),
-            "regions 21/33, functions 6/6, lines 15/42",
+            "regions 28/42, functions 7/7, lines 21/56",
         )
 
-    def test_requires_six_distinct_paths_in_each_group(self):
+    def test_requires_seven_component_paths_and_six_harnesses(self):
         component = Path(self.files[1]["filename"])
         harness = Path(self.files[0]["filename"])
         for components, harnesses in (
