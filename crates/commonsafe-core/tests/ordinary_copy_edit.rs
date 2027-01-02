@@ -80,7 +80,14 @@ fn ordinary_copy_edit_refuses_stale_wrong_cancelled_or_unqualified_sources() -> 
         Err(CopyEditError::Cancelled)
     );
     assert!(reader
-        .edit_copy(source, "wrong", id, EntryField::Title, UPDATED, || false)
+        .edit_copy(
+            source,
+            &Uuid::new_v4().to_string(),
+            id,
+            EntryField::Title,
+            UPDATED,
+            || false
+        )
         .is_err());
     assert!(reader
         .edit_copy(other, MASTER, id, EntryField::Title, UPDATED, || false)

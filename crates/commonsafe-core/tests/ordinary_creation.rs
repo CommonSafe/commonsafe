@@ -4,12 +4,15 @@ use keepass::{
     Database, DatabaseKey,
 };
 
-const CORPUS_KEY: &str = "commonsafe-corpus";
+fn test_password() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
 
 #[test]
 fn new_snapshot_is_empty_encrypted_and_read_only_on_normal_reopen() -> std::io::Result<()> {
+    let fixture_password = test_password();
     let create = || {
-        Vault::create_empty(CORPUS_KEY, || false)
+        Vault::create_empty(&fixture_password, || false)
             .map_err(|err| std::io::Error::other(format!("create fixture: {err:?}")))
     };
     let first = create()?;
@@ -18,14 +21,15 @@ fn new_snapshot_is_empty_encrypted_and_read_only_on_normal_reopen() -> std::io::
         first, second,
         "independent creation must randomize ciphertext"
     );
-    assert!(Vault::open(&first, "wrong").is_err());
-    let db =
-        Database::parse(&first, DatabaseKey::new().with_password(CORPUS_KEY)).map_err(|error| {
+    assert!(Vault::open(&first, &test_password()).is_err());
+    let db = Database::parse(&first, DatabaseKey::new().with_password(&fixture_password)).map_err(
+        |error| {
             std::io::Error::other(format!(
                 "empty snapshot parse failed: {:?}",
                 std::mem::discriminant(&error)
             ))
-        })?;
+        },
+    )?;
     assert_eq!(db.config.version, DatabaseVersion::KDB4(1));
     assert!(matches!(
         db.config.kdf_config,
@@ -37,30 +41,33 @@ fn new_snapshot_is_empty_encrypted_and_read_only_on_normal_reopen() -> std::io::
         }
     ));
     assert_eq!(db.iter_all_entries().count(), 0);
-    let ordinary = Vault::open(&first, CORPUS_KEY)
+    let ordinary = Vault::open(&first, &fixture_password)
         .map_err(|err| std::io::Error::other(format!("ordinary reopen failed: {err:?}")))?;
     assert_eq!(ordinary.entries().count(), 0);
-    assert_eq!(ordinary.serialize(CORPUS_KEY), Err(Error::ReadOnly));
+    assert_eq!(ordinary.serialize(&fixture_password), Err(Error::ReadOnly));
     Ok(())
 }
 
 #[test]
 fn creation_refuses_invalid_password_or_cancellation() {
+    let fixture_password = test_password();
+    let invalid_empty = String::new();
+    let invalid_oversized = fixture_password.repeat(4097 / fixture_password.len() + 1);
     assert_eq!(
-        Vault::create_empty("", || false),
+        Vault::create_empty(&invalid_empty, || false),
         Err(CreationError::InvalidPassword)
     );
     assert_eq!(
-        Vault::create_empty(&"a".repeat(4097), || false),
+        Vault::create_empty(&invalid_oversized, || false),
         Err(CreationError::InvalidPassword)
     );
     assert_eq!(
-        Vault::create_empty(CORPUS_KEY, || true),
+        Vault::create_empty(&fixture_password, || true),
         Err(CreationError::Cancelled)
     );
     let mut boundary = 0;
     assert_eq!(
-        Vault::create_empty(CORPUS_KEY, || {
+        Vault::create_empty(&fixture_password, || {
             boundary += 1;
             boundary > 1
         }),
@@ -70,6 +77,7 @@ fn creation_refuses_invalid_password_or_cancellation() {
 
 #[test]
 fn creation_abi_returns_ciphertext_once_and_never_on_rejection() {
+    let fixture_password = test_password();
     use commonsafe_core::commonsafe_create_empty;
     use std::ffi::c_void;
 
@@ -98,12 +106,12 @@ fn creation_abi_returns_ciphertext_once_and_never_on_rejection() {
             )
         }
     };
-    assert_ne!(create(b"", None), 0);
-    assert_ne!(create(&[0xff], None), 0);
-    assert_ne!(create(CORPUS_KEY.as_bytes(), Some(cancel)), 0);
-    assert_eq!(create(CORPUS_KEY.as_bytes(), None), 0);
+    assert_ne!(create(&Vec::new(), None), 0);
+    assert_ne!(create(&[u8::MAX], None), 0);
+    assert_ne!(create(fixture_password.as_bytes(), Some(cancel)), 0);
+    assert_eq!(create(fixture_password.as_bytes(), None), 0);
     assert_eq!(snapshots.len(), 1);
     assert!(snapshots
         .first()
-        .is_some_and(|bytes| Vault::open(bytes, CORPUS_KEY).is_ok()));
+        .is_some_and(|bytes| Vault::open(bytes, &fixture_password).is_ok()));
 }
