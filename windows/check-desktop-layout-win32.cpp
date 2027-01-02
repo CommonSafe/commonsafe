@@ -1,4 +1,5 @@
 #include "desktop-layout-win32.h"
+#include "desktop-appearance-win32.h"
 #include <windowsx.h>
 #include <CommCtrl.h>
 #include <string>
@@ -302,11 +303,127 @@ bool verifyReadKeyRouting(HWND tree) {
     return enter==(initialEnter | DLGC_WANTMESSAGE) && unchanged;
 }
 
-bool probe(HWND dialog, HFONT heading) {
+struct AppearanceProbeControls {
+    HWND dialog;
+    HDC dc;
+    HWND search = GetDlgItem(dialog,IDC_SEARCH);
+    HWND tree = GetDlgItem(dialog,IDC_ENTRIES);
+    HWND list = GetDlgItem(dialog,IDC_GROUP_NAV);
+    HWND title = GetDlgItem(dialog,IDC_WORKSPACE_TITLE);
+    LRESULT caret = SendMessageW(list,LB_GETCARETINDEX,0,0);
+    COLORREF defaultBackground = TreeView_GetBkColor(tree);
+    COLORREF defaultText = TreeView_GetTextColor(tree);
+    TreeItems items;
+
+    bool intact() const {
+        std::array<wchar_t,64> query{};
+        return SendMessageW(list,LB_GETCARETINDEX,0,0) == caret && !IsWindowVisible(dialog) &&
+            GetWindowTextW(search,query.data(),static_cast<int>(query.size())) &&
+            !lstrcmpW(query.data(),queryText) && TreeView_GetSelection(tree) == items.child &&
+            ListBox_GetCurSel(list) == 1;
+    }
+
+    bool defaultsRestored() const {
+        return TreeView_GetBkColor(tree) == defaultBackground && TreeView_GetTextColor(tree) == defaultText;
+    }
+
+    INT_PTR response(desktop_appearance::Theme mode, UINT message, HWND child) const {
+        return desktop_appearance::paint(mode,message,std::bit_cast<WPARAM>(dc),std::bit_cast<LPARAM>(child));
+    }
+};
+
+bool verifyRealAppearanceRefresh(const AppearanceProbeControls& controls,
+                                 const desktop_appearance::UiThreadAppearance& appearance) {
+    using namespace desktop_appearance;
+    bool passed = true;
+    // Real UISettings calls, not injected colors. The old apartment teardown
+    // crashed on the second query, including across consecutive fixture dialogs.
+    Theme observed = Theme::system;
+    int fallbackCount = 0;
+    for (int pass = 0; pass < 32; ++pass) {
+        appearance.refresh(controls.dialog,observed);
+        if (observed == Theme::system) ++fallbackCount;
+        HIGHCONTRASTW contrast{};
+        contrast.cbSize = sizeof(contrast);
+        if (SystemParametersInfoW(SPI_GETHIGHCONTRAST,contrast.cbSize,&contrast,0) &&
+            (contrast.dwFlags & HCF_HIGHCONTRASTON) && observed != Theme::system) passed = false;
+        if (!controls.intact()) passed = false;
+        const auto pair = colors(observed,IDC_ENTRIES,true);
+        if (pair) {
+            if (TreeView_GetBkColor(controls.tree) != colorRef(pair->background) ||
+                TreeView_GetTextColor(controls.tree) != colorRef(pair->foreground)) passed = false;
+        } else if (!controls.defaultsRestored()) passed = false;
+    }
+    std::cout << "32 real appearance refreshes, system fallback count " << fallbackCount << '\n';
+    return passed;
+}
+
+bool verifyModeColors(const AppearanceProbeControls& controls, desktop_appearance::Theme mode) {
+    using namespace desktop_appearance;
+    const auto& palette = mode == Theme::dark ? darkPalette : lightPalette;
+    if (mode == Theme::system) {
+        return !controls.response(mode,WM_CTLCOLORDLG,controls.dialog) &&
+            !controls.response(mode,WM_CTLCOLOREDIT,controls.search) &&
+            !controls.response(mode,WM_CTLCOLORSTATIC,controls.title) &&
+            !controls.response(mode,WM_CTLCOLORLISTBOX,controls.list) && controls.defaultsRestored();
+    }
+    return controls.response(mode,WM_CTLCOLORDLG,controls.dialog) &&
+        GetDCBrushColor(controls.dc) == colorRef(palette.frame) &&
+        controls.response(mode,WM_CTLCOLORLISTBOX,controls.list) &&
+        GetTextColor(controls.dc) == colorRef(palette.text) && GetBkColor(controls.dc) == colorRef(palette.frame) &&
+        GetDCBrushColor(controls.dc) == colorRef(palette.frame) &&
+        TreeView_GetBkColor(controls.tree) == colorRef(palette.entries) &&
+        TreeView_GetTextColor(controls.tree) == colorRef(palette.text) &&
+        controls.response(mode,WM_CTLCOLORSTATIC,controls.title) &&
+        GetTextColor(controls.dc) == colorRef(palette.emphasis) &&
+        controls.response(mode,WM_CTLCOLOREDIT,controls.search) &&
+        GetTextColor(controls.dc) == colorRef(palette.text) && GetBkColor(controls.dc) == colorRef(palette.input) &&
+        GetDCBrushColor(controls.dc) == colorRef(palette.input);
+}
+
+bool verifyModeControls(const AppearanceProbeControls& controls, desktop_appearance::Theme mode) {
+    using namespace desktop_appearance;
+    updateEntries(controls.dialog,mode);
+    bool passed = verifyModeColors(controls,mode);
+    if (controls.response(mode,WM_CTLCOLORLISTBOX,controls.search) ||
+        controls.response(mode,WM_CTLCOLORSTATIC,controls.list) ||
+        controls.response(mode,WM_CTLCOLORSTATIC,controls.tree) || !controls.intact()) passed = false;
+    EnableWindow(controls.tree,FALSE);
+    EnableWindow(controls.list,FALSE);
+    updateEntries(controls.dialog,mode);
+    if (!controls.defaultsRestored() || controls.response(mode,WM_CTLCOLORLISTBOX,controls.list) ||
+        !controls.intact()) passed = false;
+    EnableWindow(controls.tree,TRUE);
+    EnableWindow(controls.list,TRUE);
+    updateEntries(controls.dialog,mode);
+    if (!controls.intact()) passed = false;
+    return passed;
+}
+
+// Probe the production color response on inert controls without changing OS preferences.
+bool appearanceProbe(HWND dialog, TreeItems items, const desktop_appearance::UiThreadAppearance& appearance) {
+    using namespace desktop_appearance;
+    using enum Theme;
+    if (!changed(WM_THEMECHANGED) || !changed(WM_SYSCOLORCHANGE) ||
+        !changed(WM_SETTINGCHANGE) || changed(WM_SIZE)) return false;
+    const auto dc = CreateCompatibleDC(nullptr);
+    if (!dc) return false;
+    const AppearanceProbeControls controls{.dialog=dialog,.dc=dc,.items=items};
+    bool passed = !(GetWindowLongPtrW(controls.list,GWL_STYLE) & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE));
+    if (!verifyRealAppearanceRefresh(controls,appearance)) passed = false;
+    for (auto mode : {light,dark,system,light}) {
+        if (!verifyModeControls(controls,mode)) passed = false;
+    }
+    DeleteDC(dc);
+    return passed;
+}
+
+bool probe(HWND dialog, HFONT heading, const desktop_appearance::UiThreadAppearance& appearance) {
     const auto tree = GetDlgItem(dialog,IDC_ENTRIES);
     if (!verifyReadKeyRouting(tree) || !populateList(dialog,heading)) return false;
     const auto items = populateTree(tree);
     if (!items.root || !items.child) return false;
+    if (!appearanceProbe(dialog,items,appearance)) { std::cerr << "FAIL native color transitions\n"; return false; }
     if (!verifyPaneAdapter(dialog,items)) { std::cerr << "FAIL actual native pane adapter\n"; return false; }
     bool passed = true;
     for (int width : requestedWidths) {
@@ -320,7 +437,7 @@ bool probe(HWND dialog, HFONT heading) {
     return passed;
 }
 
-bool readability(int resource) {
+bool readability(int resource, const desktop_appearance::UiThreadAppearance& appearance) {
     const auto dialog = CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(resource),
         nullptr,studyProc,0);
     if (!dialog) return false;
@@ -333,7 +450,7 @@ bool readability(int resource) {
     font.lfWeight = FW_SEMIBOLD;
     font.lfHeight = MulDiv(font.lfHeight,11,9);
     const auto heading = CreateFontIndirectW(&font);
-    const bool ok = heading && probe(dialog,heading);
+    const bool ok = heading && probe(dialog,heading,appearance);
     DestroyWindow(dialog);
     if (heading) DeleteObject(heading);
     return ok;
@@ -372,6 +489,7 @@ int study(int resource, RECT& units) {
 }
 }
 int main() {
+    const desktop_appearance::UiThreadAppearance appearance;
     RECT normal{};
     RECT large{};
     if (study(layoutStudyId,normal) || study(largeStudyId,large)) return 1;
@@ -384,8 +502,9 @@ int main() {
         !InitCommonControlsEx(&controls)) return 1;
     bool ok = true;
     for (int resource : {3110,3111,3112,3113}) {
-        if (!readability(resource)) ok = false;
+        if (!readability(resource,appearance)) ok = false;
     }
     if (!ok) return 1;
+    std::cout << "PASS inert workspace brush, text and system fallback transitions at four font sizes\n";
     std::cout << "PASS native group and selected tree rows, captions and query at four font sizes\n";
 }

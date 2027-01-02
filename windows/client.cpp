@@ -22,6 +22,7 @@
 #include "vault.h"
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
 #include "desktop-layout-win32.h"
+#include "desktop-appearance-win32.h"
 #include "vault-registration.h"
 #include "vault-file-creation.h"
 #endif
@@ -105,6 +106,7 @@ struct UnlockRequest {
 
 struct DialogState {
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    desktop_appearance::UiThreadAppearance appearanceThread;
     std::unique_ptr<std::remove_pointer_t<HFONT>, decltype(&DeleteObject)> headingFont{nullptr, DeleteObject};
 #endif
     std::unique_ptr<Vault> vault = std::make_unique<Vault>();
@@ -113,6 +115,7 @@ struct DialogState {
     HWND passwordPrompt = nullptr;
     bool protectionReady = false;
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    desktop_appearance::Theme appearance = desktop_appearance::Theme::system;
     bool copyEditing = false;
     bool addingEntry = false;
     desktop_layout::ordinary::Pane ordinaryPane = desktop_layout::ordinary::Pane::entries;
@@ -635,6 +638,7 @@ static void SaveCopyEdit(HWND dialog,DialogState& state)
     EnableWindow(GetDlgItem(dialog,IDC_COPY_EDIT),FALSE);
     EnableWindow(GetDlgItem(dialog,IDC_ADD_ENTRY),FALSE);
     EnableWindow(GetDlgItem(dialog,IDC_ENTRIES),FALSE);
+    desktop_appearance::updateEntries(dialog,state.appearance);
     EnableWindow(GetDlgItem(dialog,IDC_GROUP_NAV),FALSE);
     EnableWindow(GetDlgItem(dialog,IDC_GO_TO_GROUP),FALSE);
     SetDlgItemTextW(dialog,IDC_STATUS,L"Authenticating and saving separate encrypted copy...");
@@ -986,6 +990,7 @@ static void LockVault(HWND dialog, DialogState& state)
     SetDlgItemTextW(dialog, IDC_OPEN, L"&Open vault...");
     EnableWindow(GetDlgItem(dialog, IDC_OPEN), state.protectionReady && !state.pending);
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    desktop_appearance::updateEntries(dialog,state.appearance);
     // If a host constrains the window below the supported client size, retain the
     // original safe layout rather than leaving the locked dialog's Open action hidden.
     if (!LayoutOrdinaryPane(dialog,state)) {
@@ -2564,6 +2569,7 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         UpdateDraftControls(dialog, state);
 #else
         StyleWorkspace(dialog, state);
+        state.appearanceThread.refresh(dialog,state.appearance);
         if (!desktop_layout::installEntryReadKeys(GetDlgItem(dialog,IDC_ENTRIES)))
             SetDlgItemTextW(dialog,IDC_STATUS,L"Entry keyboard navigation unavailable.");
         if (!LayoutOrdinaryPane(dialog,state)) state.protectionReady=false;
@@ -2604,6 +2610,8 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         LockVault(dialog, *state);
     }
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    if (desktop_appearance::changed(message)) state->appearanceThread.refresh(dialog,state->appearance);
+    if (const auto brush = desktop_appearance::paint(state->appearance,message,wParam,lParam)) return brush;
     if (message == WM_SIZE && (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED)) {
         if (!LayoutOrdinaryPane(dialog,*state)) { LockVault(dialog,*state); return TRUE; }
         if (state->copyEditing && !PlaceCopyControls(dialog,state->addingEntry)) LockVault(dialog,*state);
@@ -2719,6 +2727,9 @@ static INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
             SetDlgItemTextW(dialog, IDC_OPEN, L"&Lock vault");
             EnableWindow(GetDlgItem(dialog, IDC_SEARCH), TRUE);
             EnableWindow(GetDlgItem(dialog, IDC_ENTRIES), TRUE);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+            desktop_appearance::updateEntries(dialog,state->appearance);
+#endif
             RefreshEntries(dialog, *state);
 #ifdef COMMONSAFE_PERSISTENT_DRAFT
             if (work->draftAction == DraftAction::Create) DraftChanged(*state);

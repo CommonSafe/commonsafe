@@ -103,8 +103,33 @@ final class OrdinaryCopyEditMacSmoke: XCTestCase {
         search.typeKey(.delete, modifierFlags: [])
         let entry = app.buttons["entry-00000000-0000-0000-0000-00000000000B"]
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        entry.click()
-        XCTAssertTrue(app.buttons["Edit a copy"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["All entries"].waitForExistence(timeout: 5))
+        try verifyGroupSelection(app, entry: entry)
+        entry.doubleClick()
+        let edit = app.buttons["Edit a copy"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertTrue(edit.isEnabled && search.isEnabled)
+        XCTAssertTrue(app.staticTexts["Café & 雪"].exists)
+        XCTAssertFalse(app.buttons["Choose copy folder…"].exists)
+        XCTAssertFalse(app.textFields["copyEditValue"].exists)
+        XCTAssertFalse(app.sheets.firstMatch.exists)
+        XCTAssertFalse(app.windows.containing(.button, identifier: "Cancel").firstMatch.exists)
+    }
+
+    private func verifyGroupSelection(_ app: XCUIApplication, entry: XCUIElement) throws {
+        let window = app.windows.firstMatch
+        let width = window.frame.width
+        // Use the sidebar at the same compact width as the existing draft resize test.
+        if width < 720 { try resize(window, to: 780) }
+        let path = "Compatibility / Équipe / 深い"
+        let group = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", path, path))
+            .firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        group.click()
+        XCTAssertTrue(app.staticTexts["Entries"].waitForExistence(timeout: 5))
+        XCTAssertTrue(entry.isHittable)
+        if width < 720 { try resize(window, to: width) }
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
     }
 
     private func beginEdit(_ app: XCUIApplication, folder: URL) throws {
