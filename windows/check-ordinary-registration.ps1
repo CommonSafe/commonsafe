@@ -19,6 +19,15 @@ public static class OrdinaryNamesTest {
     [DllImport("user32",EntryPoint="SendMessageW")]
     public static extern IntPtr Query(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
     [DllImport("user32")]
+    public static extern IntPtr GetNextDlgTabItem(IntPtr parent,IntPtr control,bool previous);
+    [DllImport("user32",EntryPoint="SendMessageW",CharSet=CharSet.Unicode)]
+    private static extern IntPtr ReadText(IntPtr hwnd,uint msg,IntPtr size,System.Text.StringBuilder text);
+    public static string Text(IntPtr hwnd) {
+        var buffer = new System.Text.StringBuilder(Query(hwnd,14,IntPtr.Zero,IntPtr.Zero).ToInt32()+1);
+        ReadText(hwnd,13,(IntPtr)buffer.Capacity,buffer);
+        return buffer.ToString();
+    }
+    [DllImport("user32")]
     public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32")]
     public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
@@ -387,15 +396,27 @@ function Select-OrdinaryEntry($Title) {
     Invoke-Edit -Element (Wait-Control -Parent $root -Id 1005 -Class 'Edit') -Value $Title
     $tree = Wait-Control -Parent $root -Id 1006 -Class 'SysTreeView32'
     $handle = $tree.Current.NativeWindowHandle
-    [void](Wait-Condition -Description 'single matching entry' -Check {
-        [OrdinaryNamesTest]::Query($handle,0x1105,0,0).ToInt32() -eq 2
+    $expectedCount = if ($Title -ceq 'Café & 雪') { 3 } else { 2 }
+    [void](Wait-Condition -Description "expected fictional tree count $expectedCount" -Check {
+        [OrdinaryNamesTest]::Query($handle,0x1105,0,0).ToInt32() -eq $expectedCount
     })
     $group = [OrdinaryNamesTest]::Query($handle,0x110A,0,0)
     $row = [OrdinaryNamesTest]::Query($handle,0x110A,4,$group)
-    if (!$row.ToInt64()) { throw 'Ordinary search did not return an entry' }
-    [void][OrdinaryNamesTest]::Query($handle,0x110B,9,$row)
-    if ([OrdinaryNamesTest]::Query($handle,0x110A,9,0) -ne $row) { throw 'Ordinary entry selection failed' }
-    [void](Wait-Control -Parent $root -Id 1121 -Class 'Button')
+    $found = $false
+    while ($row.ToInt64()) {
+        [void][OrdinaryNamesTest]::Query($handle,0x110B,9,$row)
+        if ([OrdinaryNamesTest]::Query($handle,0x110A,9,0) -ne $row) { throw 'Ordinary entry selection failed' }
+        $user = Wait-Control -Parent $root -Id 1007 -Class 'Edit'
+        if ([OrdinaryNamesTest]::Text($user.Current.NativeWindowHandle) -ceq ' first <user> ') {
+            $found = $true
+            break
+        }
+        $row = [OrdinaryNamesTest]::Query($handle,0x110A,1,$row)
+    }
+    if (!$found) { throw 'Expected fictional entry identity not found among duplicate titles' }
+    $edit = Wait-Control -Parent $root -Id 1121 -Class 'Button'
+    if ([OrdinaryNamesTest]::GetNextDlgTabItem($root.Current.NativeWindowHandle,$handle,$false) -ne
+        $edit.Current.NativeWindowHandle) { throw 'Edit copy action missing from native tab order' }
 }
 function Start-CopyDraft($Title,$Name,$Folder,$Password) {
     $root = Get-AppRoot
@@ -423,6 +444,30 @@ try {
     if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Cancelled edit left a file' }
     Assert-Unchanged
     Write-Output 'PASS ordinary native edit cancel leaves original and destination unchanged'
+    Start-CopyDraft -Title 'Locked draft' -Name $label -Folder $editFolder -Password $publicCorpusKey
+    Invoke-Lock
+    if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Lock published a draft' }
+    $root = Get-AppRoot
+    foreach ($id in 1125,1131) {
+        $control = [OrdinaryNamesTest]::GetDlgItem($root.Current.NativeWindowHandle,$id)
+        if ([OrdinaryNamesTest]::IsWindowVisible($control) -or [OrdinaryNamesTest]::Text($control)) {
+            throw 'Lock did not clear and hide draft controls'
+        }
+    }
+    $manager = Open-Manager
+    Invoke-ControlButton -Parent $manager -Id 1
+    Invoke-Picker
+    Select-OrdinaryEntry -Title 'Café & 雪'
+    Start-CopyDraft -Title 'Wrong master key' -Name $label -Folder $editFolder -Password ([guid]::NewGuid().ToString())
+    Invoke-ControlButton -Parent (Get-AppRoot) -Id 1132
+    Wait-Status -Text 'Could not save copy. Original unchanged.'
+    if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Wrong master key published output' }
+    Assert-Unchanged
+    $manager = Open-Manager
+    Invoke-ControlButton -Parent $manager -Id 1
+    Invoke-Picker
+    Select-OrdinaryEntry -Title 'Café & 雪'
+    Write-Output 'PASS actual ordinary edit lock clears draft, wrong key refuses publication, valid reopen permits retry'
     Start-CopyDraft -Title 'Garden updated' -Name $label -Folder $editFolder -Password $publicCorpusKey
     Invoke-ControlButton -Parent (Get-AppRoot) -Id 1132
     Wait-Status -Text 'Encrypted copy saved. Reopen its name to verify.'

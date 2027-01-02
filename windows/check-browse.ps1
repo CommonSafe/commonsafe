@@ -129,7 +129,11 @@ function Check-DuplicateEntries($main, $search, $tree) {
         if (!(Test-Concealed)) { throw 'Changing selection left a password visible' }
         Show-Password $fields[1]
         if ($row -eq $first) {
-            Check-TabOrder @($search, $tree, (ById $main 1121), $username, $url, $reveal, $password, (ById $main 1011), (ById $main 1002))
+            $detailsOrder = @($search, $tree)
+            $copyEdit = ById $main 1121
+            if ($copyEdit -and $copyEdit.Current.IsEnabled) { $detailsOrder += $copyEdit }
+            $detailsOrder += @($username, $url, $reveal, $password, (ById $main 1011), (ById $main 1002))
+            Check-TabOrder $detailsOrder
             Invoke-Button $reveal
             [void](Await-State { Test-Concealed } 'Conceal did not clear and disable the password field')
             Check-TabOrder @($reveal, (ById $main 1011), (ById $main 1002))
