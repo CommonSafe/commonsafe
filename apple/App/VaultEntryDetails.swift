@@ -30,6 +30,11 @@ struct BrowseResult {
     }
 }
 
+enum MobileListPosition: Hashable {
+    case group(String)
+    case entry(UUID)
+}
+
 // Native browse presentation; the parent owns the selection, activity, and request identity.
 struct VaultBrowser: View {
     @Binding var query: String
@@ -50,13 +55,13 @@ struct VaultBrowser: View {
     }
 
     @ViewBuilder
-    func entryList(selectedID: UUID?) -> some View {
+    func entryList(selectedID: UUID?, position: Binding<MobileListPosition?> = .constant(nil)) -> some View {
         if matchesRequest, let groups {
             if groups.isEmpty {
                 Text(query.isEmpty ? "No entries" : "No matching titles")
                     .modifier(EmptyEntryListStyle())
             } else {
-                VaultEntryList(groups: groups, group: group, selectedID: selectedID, select: select)
+                VaultEntryList(groups: groups, group: group, selectedID: selectedID, select: select, position: position)
                     .frame(minHeight: 80)
             }
         } else if matchesRequest {
@@ -73,6 +78,8 @@ struct VaultEntryList: View {
     let selectedID: UUID?
     let select: (EntrySummary) -> Void
 
+    let position: Binding<MobileListPosition?>
+
     var visiblePaths: [String] {
         guard let group else { return groups.keys.sorted() }
         return groups[group] == nil ? [] : [group]
@@ -86,6 +93,9 @@ struct VaultEntryList: View {
                         Section {
                             ForEach(entries) { entry in
                                 entryButton(entry)
+                                    #if os(iOS)
+                                    .id(MobileListPosition.entry(entry.id))
+                                    #endif
                             }
                         } header: {
                             Text(path)
@@ -93,6 +103,7 @@ struct VaultEntryList: View {
                                 .modifier(DesktopGroupHeading())
                                 #else
                                 .modifier(MobileGroupHeadingStyle())
+                                .id(MobileListPosition.group(path))
                                 #endif
                                 .accessibilityAddTraits(.isHeader)
                                 .accessibilityIdentifier("groupBreadcrumb")
@@ -101,7 +112,13 @@ struct VaultEntryList: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(iOS)
+            .scrollTargetLayout()
+            #endif
         }
+        #if os(iOS)
+        .scrollPosition(id: position)
+        #endif
     }
 
     private func entryButton(_ entry: EntrySummary) -> some View {

@@ -9,6 +9,7 @@ struct MobileWorkspace<Details: View>: View {
     let details: Details?
     @State private var group: String?
     @State private var lastRead: UUID?
+    @State private var position: MobileListPosition?
     @State private var panel: Panel?
     @FocusState private var searching: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -27,12 +28,8 @@ struct MobileWorkspace<Details: View>: View {
     var body: some View {
         let results = browser(group)
         ZStack {
-            // Keep the scroll view mounted for Back. Only the front pane receives interaction.
-            list(results)
-                .opacity(details == nil ? 1 : 0)
-                .disabled(details != nil || panel != nil)
-                .accessibilityHidden(details != nil || panel != nil)
-                .allowsHitTesting(details == nil && panel == nil)
+            // A covered TextField can still appear in UIKit's accessibility tree.
+            // Mount only the active surface and keep navigation state above it.
             if let details {
                 VStack(alignment: .leading, spacing: 8) {
                     lockButton.frame(maxWidth: .infinity, alignment: .trailing)
@@ -41,10 +38,13 @@ struct MobileWorkspace<Details: View>: View {
                 .padding(.horizontal, 16)
             } else if let panel {
                 overlay(panel, groups: results.matchesRequest ? results.groups : nil)
+            } else {
+                list(results)
             }
         }
         .onChange(of: query) { _, _ in
             group = nil
+            position = nil
             lastRead = nil
             results.activity()
         }
@@ -73,7 +73,7 @@ struct MobileWorkspace<Details: View>: View {
                 summary(groups).padding(.horizontal, 16)
             }
             Divider()
-            results.entryList(selectedID: lastRead)
+            results.entryList(selectedID: lastRead, position: $position)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Color(uiColor: .systemBackground))
         }
@@ -188,7 +188,10 @@ struct MobileWorkspace<Details: View>: View {
     private func groupButton(_ path: String?) -> some View {
         let title = path ?? (query.isEmpty ? "All entries" : "All results")
         return Button {
-            if group != path { lastRead = nil }
+            if group != path {
+                lastRead = nil
+                position = nil
+            }
             group = path
             panel = nil
         } label: {

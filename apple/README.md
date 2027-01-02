@@ -13,7 +13,7 @@ For a universal Mac release, also install `x86_64-apple-darwin`. For an Intel si
 
 ## Compact mobile workspace
 
-The Groups drawer lists paths from the current title results. Clearing search restores all entries. Back keeps the list mounted and marks the last read entry until the group or query changes. The active vault button shows the source name. **Lock and manage vaults** locks through the existing lock-all action before returning to the chooser. New entry and Edit a copy require the existing separate-copy capability. Saving always targets a new encrypted file.
+The Groups drawer lists paths from the current title results. Clearing search restores all entries. Only the active pane is mounted. Back restores the list using the visible group or entry and marks the last read entry until the group or query changes. The active vault button shows the source name. **Lock and manage vaults** locks through the existing lock-all action before returning to the chooser. New entry and Edit a copy require the existing separate-copy capability. Saving always targets a new encrypted file.
 
 Batch selection and batch actions remain a separate requirement. The ordinary vault has no qualified batch operation. The compact workspace also leaves the landscape iPad split view to #33.
 

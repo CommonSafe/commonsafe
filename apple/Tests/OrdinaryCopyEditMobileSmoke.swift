@@ -54,12 +54,16 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         let search = app.textFields["titleSearch"]
         let entry = app.buttons["entry-00000000-0000-0000-0000-00000000000B"]
         XCTAssertFalse(add.exists)
+        XCTAssertFalse(search.exists)
+        XCTAssertFalse(app.buttons["Groups"].exists)
         XCTAssertFalse(app.buttons["Choose copy folder…"].exists)
         back.tap()
         XCTAssertTrue(add.waitForExistence(timeout: 5) && add.isHittable)
         app.buttons["Active vault"].tap()
         XCTAssertTrue(app.buttons["Lock and manage vaults"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[filename].exists)
+        XCTAssertFalse(search.exists)
+        XCTAssertFalse(add.exists)
         app.buttons["Close"].tap()
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         XCTAssertEqual(search.label, "Search titles")
@@ -70,6 +74,8 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         app.buttons["Groups"].tap()
         let group = app.buttons["Compatibility / Équipe / 深い"]
         XCTAssertTrue(group.waitForExistence(timeout: 5))
+        XCTAssertFalse(search.exists)
+        XCTAssertFalse(add.exists)
         group.tap()
         XCTAssertEqual(search.value as? String, "Caf")
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
