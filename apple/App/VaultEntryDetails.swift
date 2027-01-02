@@ -148,6 +148,10 @@ struct VaultEntryDetails: View {
                 Button("Back to entries", systemImage: "chevron.left") { act(.back) }
                     .controlSize(.large)
             }
+            if editContext != nil {
+                Button("Edit a copy") { act(.beginCopyEdit); editing = true }
+                    .padding(.horizontal, 24)
+            }
             #else
             Button("Back to entries") { act(.back) }
             #endif
@@ -165,9 +169,11 @@ struct VaultEntryDetails: View {
                     #endif
                     codeControls
                     passwordControls
+                    #if os(iOS)
                     if editContext != nil {
                         Button("Edit a copy") { act(.beginCopyEdit); editing = true }
                     }
+                    #endif
                     if let copyStatus {
                         Text(copyStatus).font(.footnote).foregroundStyle(.secondary)
                     }
