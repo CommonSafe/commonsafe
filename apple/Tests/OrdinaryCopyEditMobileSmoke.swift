@@ -29,18 +29,62 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         }
         try OrdinaryMobilePicker.chooseFile(app, choose: choose, filename: filename)
         try unlockEntry(app, title: "Café & 雪")
+        verifyCompactNavigation(app)
         try beginEditCopy(app)
         let draft = app.textFields["copyEditValue"]
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
         draft.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         draft.typeText(" discarded")
+        XCTAssertFalse(app.buttons["Groups"].exists)
+        XCTAssertFalse(app.buttons["Add entry to a copy"].exists)
+        XCTAssertTrue(app.buttons["Lock vault"].isEnabled)
         app.buttons["Cancel"].tap()
+        XCTAssertFalse(draft.exists)
         XCTAssertTrue(app.staticTexts["Café & 雪"].waitForExistence(timeout: 5))
         try beginEditCopy(app)
         try saveDraft(app)
         XCTAssertTrue(app.staticTexts["Café & 雪"].waitForExistence(timeout: 5))
         app.buttons["Lock vault"].tap()
         try reopenSavedCopy(app)
+    }
+
+    private func verifyCompactNavigation(_ app: XCUIApplication) {
+        let add = app.buttons["Add entry to a copy"]
+        let back = app.buttons["Back to entries"]
+        let search = app.textFields["titleSearch"]
+        let entry = app.buttons["entry-00000000-0000-0000-0000-00000000000B"]
+        XCTAssertFalse(add.exists)
+        XCTAssertFalse(app.buttons["Choose copy folder…"].exists)
+        back.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 5) && add.isHittable)
+        app.buttons["Active vault"].tap()
+        XCTAssertTrue(app.buttons["Lock and manage vaults"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[filename].exists)
+        app.buttons["Close"].tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertEqual(search.label, "Search titles")
+        search.tap()
+        search.typeText("Caf")
+        XCTAssertTrue(app.staticTexts["Search results"].waitForExistence(timeout: 5))
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        app.buttons["Groups"].tap()
+        let group = app.buttons["Compatibility / Équipe / 深い"]
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        group.tap()
+        XCTAssertEqual(search.value as? String, "Caf")
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        XCTAssertTrue(app.buttons["Edit a copy"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["copyEditValue"].exists)
+        back.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, "Caf")
+        XCTAssertTrue(entry.isSelected)
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(app.staticTexts["All entries"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Clear search"].exists)
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
     }
 
     private func unlockEntry(_ app: XCUIApplication, title: String) throws {

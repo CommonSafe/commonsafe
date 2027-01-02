@@ -28,5 +28,26 @@ struct MobileSearchFieldChromeHeadless {
             }
         }
         print("PASS 16 native search chrome geometry cases with fictional text")
+        for width: CGFloat in [240, 296, 366, 744] {
+            for query in ["", "Fictional garden appointments"] {
+                for size: CGFloat in [17, 36] {
+                    let pill = Pill(query: query).font(.system(size: size)).frame(width: width)
+                    let light = NSHostingView(rootView: pill.environment(\.colorScheme, .light)).fittingSize
+                    let dark = NSHostingView(rootView: pill.environment(\.colorScheme, .dark)).fittingSize
+                    precondition(light == dark && light.width == width && light.height >= 56)
+                }
+            }
+        }
+        print("PASS 16 compact search pill layouts with groups, active vault and optional clear control")
+    }
+
+    private struct Pill: View {
+        let query: String
+        @FocusState private var searching: Bool
+
+        var body: some View {
+            MobileSearchPill(filename: "Garden.kdbx", query: .constant(query),
+                             searching: $searching, groups: {}, vault: {})
+        }
     }
 }

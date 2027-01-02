@@ -44,29 +44,25 @@ struct VaultBrowser: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            #if os(iOS)
-            TextField("Search titles", text: $query)
-                .accessibilityIdentifier("titleSearch")
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .onChange(of: query) { _, _ in activity() }
-                .modifier(MobileSearchFieldChrome())
-            #endif
             if canAdd { Button("Add entry to a copy", action: add) }
-            if matchesRequest, let groups {
-                if groups.isEmpty {
-                    Text(query.isEmpty ? "No entries" : "No matching titles")
-                        .modifier(EmptyEntryListStyle())
-                } else {
-                    VaultEntryList(groups: groups, group: group, selectedID: selectedID, select: select)
-                        .frame(minHeight: 80)
-                }
-            } else if matchesRequest {
-                Text("Search exceeded the supported limit. Try a narrower search.").foregroundStyle(.red)
+            entryList(selectedID: selectedID)
+        }
+    }
+
+    @ViewBuilder
+    func entryList(selectedID: UUID?) -> some View {
+        if matchesRequest, let groups {
+            if groups.isEmpty {
+                Text(query.isEmpty ? "No entries" : "No matching titles")
+                    .modifier(EmptyEntryListStyle())
             } else {
-                ProgressView()
+                VaultEntryList(groups: groups, group: group, selectedID: selectedID, select: select)
+                    .frame(minHeight: 80)
             }
+        } else if matchesRequest {
+            Text("Search exceeded the supported limit. Try a narrower search.").foregroundStyle(.red)
+        } else {
+            ProgressView()
         }
     }
 }
@@ -77,14 +73,6 @@ struct VaultEntryList: View {
     let selectedID: UUID?
     let select: (EntrySummary) -> Void
 
-    private var rowSpacing: CGFloat {
-        #if os(macOS)
-        0
-        #else
-        16
-        #endif
-    }
-
     var visiblePaths: [String] {
         guard let group else { return groups.keys.sorted() }
         return groups[group] == nil ? [] : [group]
@@ -92,7 +80,7 @@ struct VaultEntryList: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: rowSpacing) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(visiblePaths, id: \.self) { path in
                     if let entries = groups[path] {
                         Section {
@@ -131,9 +119,10 @@ struct VaultEntryList: View {
         Button {
             select(entry)
         } label: {
-            MobileEntryRow(title: entry.displayTitle)
+            MobileEntryRow(title: entry.displayTitle, selected: selectedID == entry.id)
         }
         .accessibilityIdentifier("entry-\(entry.id.uuidString)")
+        .accessibilityAddTraits(selectedID == entry.id ? .isSelected : [])
         #endif
     }
 }
@@ -175,7 +164,10 @@ struct VaultEntryDetails: View {
                                       edit: editContext != nil ? { act(.beginCopyEdit) } : nil)
             }
             #else
-            Button("Back to entries") { act(.back) }
+            ViewThatFits(in: .horizontal) {
+                HStack { mobileCommands }
+                VStack(alignment: .leading) { mobileCommands }
+            }
             #endif
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -184,18 +176,13 @@ struct VaultEntryDetails: View {
                     ordinaryField("Username", value: selection.details.username)
                     ordinaryField("URL", value: selection.details.url)
                     #else
-                    Text(selection.entry.displayTitle).font(.title2)
-                        .accessibilityAddTraits(.isHeader)
-                    LabeledContent("Username", value: selection.details.username)
-                    LabeledContent("URL", value: selection.details.url)
+                    Text(selection.entry.displayTitle).font(.title2.bold())
+                        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                    mobileField("Username", value: selection.details.username)
+                    mobileField("URL", value: selection.details.url)
                     #endif
                     codeControls
                     passwordControls
-                    #if os(iOS)
-                    if editContext != nil {
-                        Button("Edit a copy") { act(.beginCopyEdit) }
-                    }
-                    #endif
                     if let copyStatus {
                         Text(copyStatus).font(.footnote).foregroundStyle(.secondary)
                     }
@@ -209,7 +196,24 @@ struct VaultEntryDetails: View {
         }
     }
 
-    #if os(macOS)
+    #if os(iOS)
+    @ViewBuilder private var mobileCommands: some View {
+        Button { act(.back) } label: {
+            Label("Back to entries", systemImage: "chevron.left").frame(minHeight: 44)
+        }
+        if editContext != nil {
+            Button("Edit a copy") { act(.beginCopyEdit) }.buttonStyle(.bordered).controlSize(.large)
+        }
+    }
+
+    private func mobileField(_ title: LocalizedStringKey, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold))
+            Text(value).fixedSize(horizontal: false, vertical: true)
+            Divider()
+        }
+    }
+    #else
     private func ordinaryField(_ title: LocalizedStringKey, value: String) -> some View {
         DesktopField(title: title, value: value)
     }
