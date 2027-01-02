@@ -27,7 +27,8 @@ final class VaultSmoke: XCTestCase {
         activate(password)
         password.typeText("commonsafe-test")
         activate(app.buttons["Unlock vault"])
-        XCTAssertTrue(app.staticTexts["Vault unlocked"].waitForExistence(timeout: 10))
+        let unlockedIndicator = sampleUnlockedIndicator(app)
+        XCTAssertTrue(unlockedIndicator.waitForExistence(timeout: 10))
         let title = app.buttons["Interop"]
         let group = app.descendants(matching: .any)["groupBreadcrumb"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -43,7 +44,7 @@ final class VaultSmoke: XCTestCase {
         search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
         activate(app.buttons["Lock vault"])
         XCTAssertTrue(password.exists)
-        XCTAssertFalse(app.staticTexts["Vault unlocked"].exists)
+        XCTAssertFalse(unlockedIndicator.exists)
         XCTAssertFalse(search.exists)
         XCTAssertFalse(title.exists)
         XCTAssertFalse(group.exists)
@@ -55,6 +56,14 @@ final class VaultSmoke: XCTestCase {
         XCTAssertTrue(group.exists)
         #if os(iOS)
         verifySampleManager(app, search: search, password: password)
+        #endif
+    }
+
+    private func sampleUnlockedIndicator(_ app: XCUIApplication) -> XCUIElement {
+        #if os(macOS)
+        app.buttons["desktopVaultSelector"]
+        #else
+        app.staticTexts["Vault unlocked"]
         #endif
     }
 
