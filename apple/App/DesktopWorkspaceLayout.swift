@@ -196,6 +196,41 @@ struct DesktopVaultIdentity: View {
     }
 }
 
+// Switching is deliberately the existing lock operation followed by the chooser.
+// It never opens another vault directly or carries its authentication state forward.
+struct DesktopVaultSelector: View {
+    let filename: String
+    let compact: Bool
+    let switchVault: () -> Void
+    @Environment(\.desktopPalette) private var palette
+
+    var body: some View {
+        Button(action: switchVault) {
+            if compact {
+                Label("Switch vault", systemImage: "folder")
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 34, minHeight: 34)
+                    .contentShape(Rectangle())
+            } else {
+                HStack(spacing: 6) {
+                    DesktopVaultIdentity(filename: filename)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .foregroundStyle(palette.supporting)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .controlSize(.large)
+        .accessibilityIdentifier("desktopVaultSelector")
+        .accessibilityLabel("Switch vault")
+        .accessibilityValue(filename)
+        .accessibilityHint("Locks the current vault and opens the vault chooser.")
+        .help("Switch vault (locks the current vault)")
+    }
+}
+
 struct DesktopNavigationLabel: View {
     let title: String
     let symbol: String

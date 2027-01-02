@@ -36,6 +36,7 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
                 .autocorrectionDisabled()
                 .modifier(DesktopSearchChrome())
             if layout == .narrow {
+                DesktopVaultSelector(filename: filename, compact: true, switchVault: lockVault)
                 Button("Lock vault", systemImage: "lock") { lockVault() }
                     .labelStyle(.iconOnly)
                     .accessibilityLabel("Lock vault")
@@ -55,7 +56,7 @@ struct DesktopWorkspace<Browser: View, Details: View>: View {
     private func sidebar(width: CGFloat, navigationEnabled: Bool) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                DesktopVaultIdentity(filename: filename)
+                DesktopVaultSelector(filename: filename, compact: false, switchVault: lockVault)
                 separator
                 DesktopSectionTitle(title: "Views")
                 groupButton(nil).disabled(!navigationEnabled)

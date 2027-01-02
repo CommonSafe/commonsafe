@@ -32,6 +32,8 @@ struct DesktopWorkspaceLayoutHeadless {
         for scheme: ColorScheme in [.light, .dark] {
             for width: CGFloat in [165, 195, 230] {
                 checkGrowth(DesktopVaultIdentity(filename: long + ".kdbx"), width, scheme)
+                checkGrowth(DesktopVaultSelector(filename: long + ".kdbx", compact: false, switchVault: {}),
+                            width, scheme)
                 for selected in [false, true] {
                     let label = DesktopNavigationLabel(title: long, symbol: "folder", count: 123456, selected: selected)
                     checkGrowth(label, width, scheme)
@@ -95,6 +97,9 @@ struct DesktopWorkspaceLayoutHeadless {
             precondition(image.width > 0 && image.width <= Int(proposedWidth) && image.height > 0)
             return CGSize(width: image.width, height: image.height)
         }
+        let compactSelector = size(DesktopVaultSelector(filename: "Fictional.kdbx", compact: true, switchVault: {}),
+                                   at: 36)
+        precondition(compactSelector.width >= 34 && compactSelector.height >= 34)
         let title = "Community garden membership and weekend volunteer schedules"
         let search = size(Text("Search titles").modifier(DesktopSearchChrome()), at: width)
         precondition(search.width == width && search.height >= 42)
