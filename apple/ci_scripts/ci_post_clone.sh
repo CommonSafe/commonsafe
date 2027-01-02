@@ -26,8 +26,15 @@ if ! command -v rustup >/dev/null 2>&1; then
     chmod 700 "$installer_dir/rustup-init"
     "$installer_dir/rustup-init" -y --no-modify-path --default-toolchain none
 fi
+# Choose the exact pilot targets; do not provision other products implicitly.
+case "${CI_XCODE_SCHEME:-}" in
+    CommonsafeMobileCloudPilot)
+        targets=(--target aarch64-apple-ios --target aarch64-apple-ios-sim --target x86_64-apple-ios) ;;
+    CommonsafeMacCloudPilot)
+        targets=(--target aarch64-apple-darwin --target x86_64-apple-darwin) ;;
+    *) printf 'Unrecognized pilot scheme.\n' >&2; exit 1 ;;
+esac
 # The host LLVM tools library is required by rust-objcopy during release stripping.
-rustup toolchain install 1.100.0 --profile minimal --component llvm-tools \
-    --target aarch64-apple-ios --target aarch64-apple-ios-sim --target x86_64-apple-ios
+rustup toolchain install 1.100.0 --profile minimal --component llvm-tools "${targets[@]}"
 rustup run 1.100.0 cargo fetch --locked
 rustup run 1.100.0 rustc --version
