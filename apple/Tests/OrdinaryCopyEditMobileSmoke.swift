@@ -14,11 +14,20 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         defer { app.terminate() }
         let choose = app.buttons["Choose vault…"]
         if UIDevice.current.userInterfaceIdiom == .phone {
-            try OrdinaryMobilePicker.chooseFileBySearch(app, choose: choose, filename: filename)
-        } else {
-            // iPad exposes the stable native grid directly in its larger picker.
-            try OrdinaryMobilePicker.chooseFile(app, choose: choose, filename: filename)
+            // Exercise an explicit native cancel and reselection before editing. The first
+            // Files presentation on fresh hosted simulators has intermittently failed to
+            // deliver a grid selection; use the already qualified cancellation workflow.
+            XCTAssertTrue(choose.waitForExistence(timeout: 10) && choose.isHittable)
+            choose.tap()
+            try OrdinaryMobilePicker.cancel(app)
+            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                choose.exists && choose.isHittable
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+            XCTAssertFalse(app.secureTextFields["masterPassword"].exists)
+            XCTAssertFalse(app.staticTexts[filename].exists)
         }
+        try OrdinaryMobilePicker.chooseFile(app, choose: choose, filename: filename)
         try unlockEntry(app, title: "Café & 雪")
         try beginEditCopy(app)
         let draft = app.textFields["copyEditValue"]
