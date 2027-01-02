@@ -29,12 +29,13 @@ stop='simctl terminate dedicated com.apple.DocumentsApp'
 start='simctl launch dedicated com.apple.DocumentsApp'
 
 check_restart() {
-    local actual=0
+    local actual=0 stop_status=$1 diagnostic=$2 start_status=$3
+    local expected_status=$4 expected_trace=$5 case_name=$6
     : > "$TRACE"
-    STOP_STATUS=$1 DIAGNOSTIC=$2 START_STATUS=$3 bash ci/restart-files.sh dedicated \
+    STOP_STATUS=$stop_status DIAGNOSTIC=$diagnostic START_STATUS=$start_status bash ci/restart-files.sh dedicated \
         > "$scratch/output" 2>&1 || actual=$?
-    if [[ $actual != "$4" || $(cat "$TRACE") != "$5" ]]; then
-        echo "Unexpected restart result for case $6 (exit $actual)" >&2
+    if [[ $actual != "$expected_status" || $(cat "$TRACE") != "$expected_trace" ]]; then
+        echo "Unexpected restart result for case $case_name (exit $actual)" >&2
         exit 1
     fi
 }
