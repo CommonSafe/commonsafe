@@ -27,8 +27,17 @@ final class OrdinaryCopyEditMacSmoke: XCTestCase {
         try unlockEntry(app, title: "Café & 雪")
         try beginEdit(app, folder: folder)
         try replaceDraft(app, with: "Discarded change")
+        let search = app.textFields["titleSearch"]
+        XCTAssertTrue(search.exists && !search.isEnabled)
+        let entry = app.buttons["entry-00000000-0000-0000-0000-00000000000B"]
+        if entry.exists { XCTAssertFalse(entry.isEnabled) }
+        let add = app.buttons["Add entry to a copy"]
+        if add.exists { XCTAssertFalse(add.isEnabled) }
+        XCTAssertTrue(app.buttons["Lock vault"].isEnabled)
+        try verifyDraftAcrossResize(app, expected: "Discarded change")
         app.buttons["Cancel"].click()
         XCTAssertTrue(app.staticTexts["Café & 雪"].waitForExistence(timeout: 5))
+        XCTAssertTrue(search.isEnabled)
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
         try beginEdit(app, folder: folder)
         try saveDraft(app, label: label)
@@ -90,6 +99,36 @@ final class OrdinaryCopyEditMacSmoke: XCTestCase {
         XCTAssertTrue(choose.waitForExistence(timeout: 5))
         choose.click()
         try OrdinaryMacPicker.selectFolder(app, folder: folder)
+    }
+
+    private func verifyDraftAcrossResize(_ app: XCUIApplication, expected: String) throws {
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        let originalWidth = window.frame.width
+        let targetWidth: CGFloat = originalWidth > 700 ? 560 : 780
+        for width in [targetWidth, originalWidth] {
+            try resize(window, to: width)
+            let draft = app.textFields["copyEditValue"]
+            XCTAssertTrue(draft.waitForExistence(timeout: 5))
+            XCTAssertEqual(draft.value as? String, expected)
+            XCTAssertFalse(app.textFields["titleSearch"].isEnabled)
+            XCTAssertTrue(app.buttons["Lock vault"].isEnabled)
+        }
+    }
+
+    private func resize(_ window: XCUIElement, to width: CGFloat) throws {
+        let delta = width - window.frame.width
+        guard abs(delta) > 3 else { return }
+        let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+            .withOffset(CGVector(dx: -3, dy: -3))
+        let end = corner.withOffset(CGVector(dx: delta, dy: 0))
+        corner.click(forDuration: 0.1, thenDragTo: end)
+        let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            abs(window.frame.width - width) < 24
+        }, object: nil)
+        guard XCTWaiter.wait(for: [resized], timeout: 5) == .completed else {
+            throw CocoaError(.featureUnsupported)
+        }
     }
 
     private func replaceDraft(_ app: XCUIApplication, with text: String) throws {

@@ -108,6 +108,12 @@ struct DesktopWorkspaceLayoutHeadless {
         precondition(size(DesktopEntryLabel(title: title, selected: true), at: width) == row)
         let bar = size(DesktopDetailBar { EmptyView() }, at: width)
         precondition(bar.height == 64 && bar.width == width)
+        for editable in [false, true] {
+            let actions = DesktopDetailBar {
+                DesktopDetailCommands(back: {}, edit: editable ? {} : nil)
+            }
+            precondition(size(actions, at: width) == bar)
+        }
         let short = size(DesktopDetailTitle(title: "Garden"), at: width - 48)
         precondition(size(DesktopDetailTitle(title: title + title), at: width - 48).height > short.height)
         for rail: CGFloat in [185, 215, 250] {

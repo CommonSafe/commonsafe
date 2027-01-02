@@ -372,6 +372,29 @@ struct DesktopDetailBar<Actions: View>: View {
     }
 }
 
+struct DesktopDetailCommands: View {
+    let back: () -> Void
+    let edit: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button("Back to entries", systemImage: "chevron.left", action: back)
+                .controlSize(.large)
+            if let edit {
+                Button(action: edit) {
+                    Label("Edit a copy", systemImage: "square.and.pencil")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 34, minHeight: 34)
+                        .contentShape(Rectangle())
+                }
+                .controlSize(.large)
+                .accessibilityLabel("Edit a copy")
+                .help("Edit a separate copy; the original stays read-only")
+            }
+        }
+    }
+}
+
 struct DesktopField: View {
     let title: LocalizedStringKey
     let value: String
