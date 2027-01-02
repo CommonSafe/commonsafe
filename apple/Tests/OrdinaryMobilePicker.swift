@@ -4,24 +4,41 @@ import XCTest
 enum OrdinaryMobilePicker {
     static func navigateFolder(_ app: XCUIApplication,
                                destination: String = "CS82-creation-destination") throws {
-        let folder = app.cells.matching(NSPredicate(format: "identifier == %@ OR identifier == %@",
-                                                   destination, destination + ", Folder")).firstMatch
+        let predicate = NSPredicate(format: "identifier == %@ OR identifier == %@ OR label == %@ OR label == %@",
+                                    destination, destination + ", Folder", destination, destination + ", Folder")
+        let folders = app.cells.matching(predicate)
         let title = app.staticTexts[destination].firstMatch
-        if !folder.exists && title.exists { return }
-        if !folder.waitForExistence(timeout: 3) {
-            let browse = app.buttons["Browse"].firstMatch
-            if browse.exists && browse.isHittable { browse.tap() }
-            let local = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label == %@ OR label == %@", "On My iPhone", "On My iPad"))
-                .firstMatch
-            if local.waitForExistence(timeout: 3), local.isHittable { local.tap() }
+        let navigation = app.navigationBars[destination].firstMatch
+        let root = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "DOC.browsingRoot", "Title: " + destination
+        )).firstMatch
+        let actionMenu = app.buttons[destination + ", Actions Menu"].firstMatch
+        func arrived() -> Bool {
+            if root.exists || (actionMenu.exists && actionMenu.isHittable) || navigation.exists { return true }
+            return !folders.firstMatch.exists && title.exists && title.isHittable
         }
-        guard folder.waitForExistence(timeout: 10), folder.isHittable else {
+        if arrived() { return }
+        if visible(folders, timeout: 5) == nil { browseLocal(app) }
+        if arrived() { return }
+        guard let folder = visible(folders, timeout: 10) else {
+            let cancel = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Cancel"))
+            XCTFail("Fictional folder row unavailable: picker=\(cancel.firstMatch.exists), title=\(title.exists)")
             throw CocoaError(.fileReadNoSuchFile)
         }
         folder.tap()
-        let entered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: folder)
-        XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 5), .completed)
+        if waitForFolder(arrived) { return }
+        // Folder-selection presentations can initially select a row rather than enter it.
+        // Only double-tap the same still-visible folder; never accept the parent by mistake.
+        if let selected = visible(folders, timeout: 2) { selected.doubleTap() }
+        guard waitForFolder(arrived) else {
+            XCTFail("Native picker never entered the requested fictional folder.")
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+    }
+
+    private static func waitForFolder(_ arrived: @escaping () -> Bool) -> Bool {
+        let entered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in arrived() }, object: nil)
+        return XCTWaiter.wait(for: [entered], timeout: 5) == .completed
     }
 
     static func cancel(_ app: XCUIApplication) throws {
@@ -66,25 +83,46 @@ enum OrdinaryMobilePicker {
         XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 5))
     }
 
+    private static func visible(_ query: XCUIElementQuery, timeout: TimeInterval) -> XCUIElement? {
+        guard query.firstMatch.waitForExistence(timeout: timeout) else { return nil }
+        return query.allElementsBoundByIndex.first(where: { $0.isHittable })
+    }
+
+    private static func browseLocal(_ app: XCUIApplication) {
+        let cancel = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Cancel"))
+        _ = cancel.firstMatch.waitForExistence(timeout: 10)
+        let browse = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Browse"))
+        visible(browse, timeout: 3)?.tap()
+        let local = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ OR label == %@", "On My iPhone", "On My iPad"))
+        visible(local, timeout: 5)?.tap()
+    }
+
     static func chooseFile(_ app: XCUIApplication, choose: XCUIElement,
                            filename: String) throws {
         guard choose.waitForExistence(timeout: 5), choose.isHittable else { throw CocoaError(.fileReadUnknown) }
         choose.tap()
         let stem = (filename as NSString).deletingPathExtension
-        let predicate = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", filename, stem)
-        let file = app.descendants(matching: .any).matching(predicate).firstMatch
-        if !file.waitForExistence(timeout: 5) {
-            let browse = app.buttons["Browse"].firstMatch
-            if browse.exists && browse.isHittable { browse.tap() }
-            let localPredicate = NSPredicate(format: "label == %@ OR label == %@", "On My iPhone", "On My iPad")
-            let local = app.descendants(matching: .any).matching(localPredicate).firstMatch
-            if local.waitForExistence(timeout: 3), local.isHittable { local.tap() }
-            if !file.waitForExistence(timeout: 5) {
-                let downloads = app.descendants(matching: .any)["Downloads"].firstMatch
-                if downloads.waitForExistence(timeout: 5), downloads.isHittable { downloads.tap() }
-            }
+        let predicate = NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label == %@",
+                                    filename, filename + ",", stem)
+        let files = app.descendants(matching: .any).matching(predicate)
+        if let file = visible(files, timeout: 5) {
+            file.tap()
+            try finishFileSelection(app, filename: filename)
+            return
         }
-        guard file.waitForExistence(timeout: 10), file.isHittable else { throw CocoaError(.fileReadNoSuchFile) }
+        browseLocal(app)
+        if visible(files, timeout: 5) == nil {
+            let downloads = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Downloads"))
+            visible(downloads, timeout: 5)?.tap()
+        }
+        guard let file = visible(files, timeout: 10) else {
+            let chooserAvailable = choose.exists && choose.isEnabled
+            let cancel = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Cancel"))
+            let pickerVisible = cancel.firstMatch.exists
+            XCTFail("Fictional file row unavailable: chooser=\(chooserAvailable), picker=\(pickerVisible)")
+            throw CocoaError(.fileReadNoSuchFile)
+        }
         file.tap()
         try finishFileSelection(app, filename: filename)
     }

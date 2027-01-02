@@ -4,7 +4,7 @@ import XCTest
 final class OrdinaryCopyEditMobileSmoke: XCTestCase {
     private let publicCorpusKey = "commonsafe-corpus"
     private let filename = "CS82-ordinary-corpus-20270101-native.kdbx"
-    private let label = "CS82-edited-copy-v1"
+    private let label = "CS82-edited-copy-" + String(UUID().uuidString.prefix(8))
 
     func testOrdinaryReadFirstEditCancelAndSaveSeparateCopy() throws {
         continueAfterFailure = false
@@ -50,6 +50,8 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         let open = app.buttons["Open"].firstMatch
         XCTAssertTrue(open.waitForExistence(timeout: 5) && open.isHittable)
         open.tap()
+        XCTAssertTrue(app.staticTexts["Copy folder: CS82-edit-destination"].waitForExistence(timeout: 10),
+                      "The native picker must select the requested copy folder, not its parent.")
     }
 
     private func saveDraft(_ app: XCUIApplication) throws {

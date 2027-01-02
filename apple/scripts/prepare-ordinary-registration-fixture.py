@@ -74,10 +74,83 @@ def prepare_folders(parent: Path, args: argparse.Namespace) -> None:
             print(f"Verified empty dedicated folder: {folder}")
 
 
+def verify_created_output(parent: Path) -> None:
+    """Independently authenticate the single fictional creation in a fresh test run."""
+    from pykeepass import PyKeePass
+    from pykeepass.exceptions import CredentialsError
+
+    folder = parent / "CS82-creation-destination"
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("Dedicated creation folder unavailable")
+    files = list(folder.glob("CS82-created-*.kdbx"))
+    if len(files) != 1:
+        raise ValueError(f"Expected one fictional created file, found {len(files)}")
+    output = files[0]
+    if output.is_symlink() or not output.is_file() or output.stat().st_size > 1048576:
+        raise ValueError("Fictional created file is not an ordinary bounded local file")
+    public_corpus_key = "commonsafe-corpus"
+    try:
+        opened = PyKeePass(str(output), password=public_corpus_key)
+    except CredentialsError:
+        raise ValueError(
+            "Fictional created file rejected the expected corpus key"
+        ) from None
+    if opened.entries:
+        raise ValueError("Fictional newly created vault is not empty")
+    print(
+        "PASS independent reader authenticated the created fictional vault; it is empty"
+    )
+
+
+def verify_edited_output(parent: Path, source: Path) -> None:
+    """Authenticate and check the single fictional edit copy from a fresh test run."""
+    from pykeepass import PyKeePass
+
+    folder = parent / "CS82-edit-destination"
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("Dedicated edit folder unavailable")
+    files = list(folder.glob("CS82-edited-copy-*.kdbx"))
+    if len(files) != 1:
+        raise ValueError(f"Expected one fictional edited file, found {len(files)}")
+    output = files[0]
+    if output.is_symlink() or not output.is_file() or output.stat().st_size > 1048576:
+        raise ValueError("Fictional edited file is not an ordinary bounded local file")
+    public_corpus_key = "commonsafe-corpus"
+    before = PyKeePass(str(source), password=public_corpus_key)
+    after = PyKeePass(str(output), password=public_corpus_key)
+    original = {entry.uuid: entry for entry in before.entries}
+    edited = {entry.uuid: entry for entry in after.entries}
+    if original.keys() != edited.keys():
+        raise ValueError("Fictional copy changed existing entry identities")
+    changed = [
+        identity
+        for identity, entry in original.items()
+        if entry.title != edited[identity].title
+    ]
+    if changed != [uuid.UUID("00000000-0000-0000-0000-00000000000b")]:
+        raise ValueError(
+            "Fictional copy did not change exactly the intended entry title"
+        )
+    if edited[changed[0]].title != "Café & 雪 updated":
+        raise ValueError("Fictional copy did not retain the intended edited title")
+    print(
+        "PASS independent reader authenticated the fictional edit copy and verified entry identities and title"
+    )
+
+
+def verify_outputs(args: argparse.Namespace, parent: Path, source: Path) -> None:
+    if args.verify_created:
+        verify_created_output(parent)
+    if args.verify_edited:
+        verify_edited_output(parent, source)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("udid", type=lambda value: str(uuid.UUID(value)))
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--verify-created", action="store_true")
+    parser.add_argument("--verify-edited", action="store_true")
     parser.add_argument("--prepare-creation-folder", action="store_true")
     parser.add_argument("--prepare-edit-folder", action="store_true")
     args = parser.parse_args()
@@ -118,6 +191,7 @@ def main() -> None:
     if destination.read_bytes() != fixture:
         raise ValueError("Staged fixture bytes differ")
     print(f"Verified {FILENAME}: SHA256 {hashlib.sha256(fixture).hexdigest()}")
+    verify_outputs(args, candidates[0].parent, destination)
 
 
 if __name__ == "__main__":

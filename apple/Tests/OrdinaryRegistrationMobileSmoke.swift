@@ -57,11 +57,12 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         try OrdinaryMobilePicker.finishFileSelection(app, filename: filename)
         let password = app.secureTextFields["masterPassword"]
         XCTAssertTrue(password.waitForExistence(timeout: 5))
-        password.tap()
-        password.typeText(publicCorpusKey)
+        try enterCreationKey(password)
         app.buttons["Unlock vault"].tap()
         let lock = app.buttons["Lock vault"]
-        XCTAssertTrue(lock.waitForExistence(timeout: 10))
+        let unlocked = lock.waitForExistence(timeout: 15)
+        let rejected = app.staticTexts["Could not unlock this vault."].exists
+        XCTAssertTrue(unlocked, "Created vault reopen did not unlock. Authentication rejected: \(rejected).")
         XCTAssertFalse(app.buttons["Edit"].exists)
         lock.tap()
         let forget = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + label)).firstMatch
@@ -82,6 +83,8 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         let open = app.buttons["Open"].firstMatch
         XCTAssertTrue(open.waitForExistence(timeout: 5) && open.isHittable)
         open.tap()
+        XCTAssertTrue(app.staticTexts["Folder: CS82-creation-destination"].waitForExistence(timeout: 10),
+                      "The native picker must select the requested creation folder, not its parent.")
     }
 
     private func fillCreationForm(_ app: XCUIApplication, label: String) throws {
