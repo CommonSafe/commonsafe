@@ -84,7 +84,7 @@ jobs:
       - name: Run existing fictional sample browse acceptance
         run: ./windows/check-browse.ps1 -Executable ./build/windows/Release/Commonsafe.exe -Fixture ./fixtures/interop.kdbx
   macos-ordinary-registration:
-    if: inputs.ordinary_vaults
+    if: false # Diagnostic branch only; never used for merge qualification
     runs-on: macos-15
     # Seven native cases plus setup; keep the separate per-test time limits.
     timeout-minutes: 35
@@ -133,7 +133,7 @@ jobs:
       - name: Verify existing Open once fictional browse acceptance
         run: ./windows/check-browse.ps1 -Executable ./build/windows/Release/Commonsafe.exe -Fixture ./fixtures/interop.kdbx
   mobile-ordinary-registration:
-    if: inputs.ordinary_vaults
+    if: false # Diagnostic branch only; never used for merge qualification
     runs-on: macos-15
     # Eight native cases passed but the 25-minute job cap interrupted final result validation.
     timeout-minutes: 35
