@@ -45,14 +45,14 @@ jobs:
           "sha256=$sha" >> $env:GITHUB_OUTPUT
           "Provisioning including input and binary checks took $($timer.ElapsedMilliseconds) ms. $version SHA-256 $sha" >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Retain only the experimental executable for one day
+      - name: Retain only the experimental executable for 30 days
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: experimental-cargo-audit-${{ github.run_attempt }}
           path: tool/bin/cargo-audit.exe
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
 
   attest:
     needs: build
