@@ -86,7 +86,8 @@ jobs:
   macos-ordinary-registration:
     if: inputs.ordinary_vaults
     runs-on: macos-15
-    timeout-minutes: 25
+    # Seven native cases plus setup; keep the separate per-test time limits.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,7 +108,7 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/commonsafe-ordinary-registration.xcresult" test
           xcrun xcresulttool get test-results summary \
             --path "$RUNNER_TEMP/commonsafe-ordinary-registration.xcresult" --format json | \
-            python3 ci/native-runner-study/check_test_results.py 6
+            python3 ci/native-runner-study/check_test_results.py 7
   windows-ordinary-registration:
     if: inputs.ordinary_vaults
     runs-on: windows-2022
@@ -134,7 +135,8 @@ jobs:
   mobile-ordinary-registration:
     if: inputs.ordinary_vaults
     runs-on: macos-15
-    timeout-minutes: 25
+    # Eight native cases passed but the 25-minute job cap interrupted final result validation.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:

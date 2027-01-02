@@ -99,7 +99,7 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fixture), original)
     }
 
-    func testNewOrdinaryVaultAcceptsFirstEntryAndRejectsUnsafeAdd() throws {
+    func testNewOrdinaryVaultRejectsCancelledLockedAndWrongKeyAdd() throws {
         continueAfterFailure = false
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("CS83-add-" + UUID().uuidString, isDirectory: true)
@@ -139,6 +139,34 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         XCTAssertTrue(app.staticTexts[rejected].waitForExistence(timeout: 15))
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
         app.buttons["Back to read-only vault"].click()
+        XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
+        XCTAssertEqual(try Data(contentsOf: original), source)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count, 1)
+        app.buttons["Lock vault"].click()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + originalName)).firstMatch.click()
+    }
+
+    func testNewOrdinaryVaultAcceptsFirstEntryAndRejectsCollision() throws {
+        continueAfterFailure = false
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CS83-add-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let originalName = "CS83-empty-" + String(UUID().uuidString.prefix(8))
+        let copyName = "CS83-populated-" + String(UUID().uuidString.prefix(8))
+        let original = directory.appendingPathComponent(originalName + ".kdbx")
+        let copy = directory.appendingPathComponent(copyName + ".kdbx")
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        try createVault(app, folder: directory, label: originalName)
+        XCTAssertTrue(app.staticTexts["New local vault created. Choose its file by name to unlock."]
+            .waitForExistence(timeout: 15))
+        let source = try Data(contentsOf: original)
+        app.buttons["Back to vault chooser"].click()
+        try openOrdinary(app, label: originalName, file: original)
+        XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
         try beginAdd(app, folder: directory)
         try fillAdd(app, name: copyName, key: publicCorpusKey)
         let notice = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
@@ -154,7 +182,7 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: copy), encrypted)
         app.buttons["Lock vault"].click()
         try openOrdinary(app, label: copyName, file: copy)
-        XCTAssertTrue(app.staticTexts["First fictional entry"].waitForExistence(timeout: 10))
+        try selectOnlyOrdinaryEntry(app, title: "First fictional entry")
         app.buttons["Lock vault"].click()
         try openOrdinary(app, label: originalName, file: original)
         XCTAssertTrue(app.staticTexts["No entries"].waitForExistence(timeout: 10))
@@ -206,9 +234,8 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         let search = app.textFields["titleSearch"]
         search.click()
         search.typeText(title)
-        let added = app.staticTexts[title]
-        XCTAssertTrue(added.waitForExistence(timeout: 10))
-        added.click()
+        XCTAssertEqual(search.value as? String, title)
+        try selectOnlyOrdinaryEntry(app, title: title)
         for value in ["fictional-user", try fictionalURL()] {
             XCTAssertTrue(app.staticTexts[value].waitForExistence(timeout: 5))
         }
@@ -217,6 +244,19 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), before)
         XCTAssertEqual(try Data(contentsOf: corpus), before)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 2)
+    }
+
+    private func selectOnlyOrdinaryEntry(_ app: XCUIApplication, title: String) throws {
+        // The desktop row is an accessible Button, not necessarily a separate StaticText.
+        let entries = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "entry-"))
+        let onlyEntry = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            entries.count == 1
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [onlyEntry], timeout: 10), .completed)
+        let entry = entries.firstMatch
+        XCTAssertTrue(entry.isHittable)
+        entry.click()
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
     }
 
     private func openOrdinary(_ app: XCUIApplication, label: String, file: URL) throws {
@@ -246,6 +286,7 @@ final class OrdinaryRegistrationSmoke: XCTestCase {
         for (identifier, value) in fields {
             app.textFields[identifier].click()
             app.textFields[identifier].typeText(value)
+            XCTAssertEqual(app.textFields[identifier].value as? String, value)
         }
         app.secureTextFields["addEntryPassword"].click()
         app.secureTextFields["addEntryPassword"].typeText(UUID().uuidString)
