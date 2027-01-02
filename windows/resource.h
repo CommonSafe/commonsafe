@@ -117,6 +117,31 @@
 #define IDC_WORKSPACE_PASSWORD_LABEL 1109
 #define IDC_WORKSPACE_FIELD_SEPARATOR 1110
 #define IDC_WORKSPACE_FOOTER_SEPARATOR 1111
+#define IDD_NAMES 103
+#define IDC_NAMES_LIST 1112
+#define IDC_NAMES_EDIT 1113
+#define IDC_NAMES_ADD 1114
+#define IDC_NAMES_REOPEN 1115
+#define IDC_NAMES_FORGET 1116
+#define IDC_NAMES_STATUS 1117
+#define IDD_CREATE_PASSWORD 104
+#define IDC_NAMES_CREATE 1118
+#define IDC_PASSWORD_CONFIRM 1119
+#define IDC_CREATE_STATUS 1120
+#define IDC_COPY_EDIT 1121
+#define IDC_COPY_FIELD_LABEL 1122
+#define IDC_COPY_FIELD 1123
+#define IDC_COPY_VALUE_LABEL 1124
+#define IDC_COPY_VALUE 1125
+#define IDC_COPY_FOLDER_LABEL 1126
+#define IDC_COPY_FOLDER 1127
+#define IDC_COPY_NAME_LABEL 1128
+#define IDC_COPY_NAME 1129
+#define IDC_COPY_MASTER_LABEL 1130
+#define IDC_COPY_MASTER 1131
+#define IDC_COPY_SAVE 1132
+#define IDC_COPY_CANCEL 1133
+#define IDC_COPY_NOTICE 1134
 #else
 inline constexpr int IDD_MAIN = 101;
 inline constexpr int IDC_STATUS = 1001;
@@ -231,6 +256,31 @@ inline constexpr int IDC_WORKSPACE_URL_LABEL = 1108;
 inline constexpr int IDC_WORKSPACE_PASSWORD_LABEL = 1109;
 inline constexpr int IDC_WORKSPACE_FIELD_SEPARATOR = 1110;
 inline constexpr int IDC_WORKSPACE_FOOTER_SEPARATOR = 1111;
+inline constexpr int IDD_NAMES = 103;
+inline constexpr int IDC_NAMES_LIST = 1112;
+inline constexpr int IDC_NAMES_EDIT = 1113;
+inline constexpr int IDC_NAMES_ADD = 1114;
+inline constexpr int IDC_NAMES_REOPEN = 1115;
+inline constexpr int IDC_NAMES_FORGET = 1116;
+inline constexpr int IDC_NAMES_STATUS = 1117;
+inline constexpr int IDD_CREATE_PASSWORD = 104;
+inline constexpr int IDC_NAMES_CREATE = 1118;
+inline constexpr int IDC_PASSWORD_CONFIRM = 1119;
+inline constexpr int IDC_CREATE_STATUS = 1120;
+inline constexpr int IDC_COPY_EDIT = 1121;
+inline constexpr int IDC_COPY_FIELD_LABEL = 1122;
+inline constexpr int IDC_COPY_FIELD = 1123;
+inline constexpr int IDC_COPY_VALUE_LABEL = 1124;
+inline constexpr int IDC_COPY_VALUE = 1125;
+inline constexpr int IDC_COPY_FOLDER_LABEL = 1126;
+inline constexpr int IDC_COPY_FOLDER = 1127;
+inline constexpr int IDC_COPY_NAME_LABEL = 1128;
+inline constexpr int IDC_COPY_NAME = 1129;
+inline constexpr int IDC_COPY_MASTER_LABEL = 1130;
+inline constexpr int IDC_COPY_MASTER = 1131;
+inline constexpr int IDC_COPY_SAVE = 1132;
+inline constexpr int IDC_COPY_CANCEL = 1133;
+inline constexpr int IDC_COPY_NOTICE = 1134;
 #endif
 
 #endif

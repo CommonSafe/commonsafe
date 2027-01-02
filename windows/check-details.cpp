@@ -13,6 +13,7 @@ const uint8_t fixtureURL[] = "https://fixture.invalid";
 
 extern "C" size_t commonsafe_max_database_bytes() { return 16 * 1024 * 1024; }
 extern "C" void commonsafe_lock(uint64_t) {}
+extern "C" int32_t commonsafe_can_edit(uint64_t) { return 0; }
 extern "C" int32_t commonsafe_open_cancellable(
     const uint8_t*, size_t, const uint8_t*, size_t, void*, commonsafe_cancel_check, uint64_t* session)
 {

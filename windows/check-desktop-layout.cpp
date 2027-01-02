@@ -69,7 +69,7 @@ bool verifyCompact(int w, int h) {
     return groups.x==entries.x && groups.w==entries.w &&
         groups.y+groups.h<go.y && go.y+go.h<entries.y &&
         entries.x+entries.w<detail.x && entries.h>=75 &&
-        detail.w>=260 && search.x+search.w<open.x &&
+        p.at(index(Part::userField)).w>=260 && search.x+search.w<open.x &&
         open.x+open.w<close.x && close.x+close.w==w-12;
 }
 namespace {
@@ -88,7 +88,7 @@ bool separate(const Placement& a, const Rect& b) {
     return a.x+a.w <= b.x || b.x+b.w <= a.x || a.y+a.h <= b.y || b.y+b.h <= a.y;
 }
 
-bool disjoint(const std::array<Placement,26>& grid, int w, int h) {
+bool disjoint(const std::array<Placement,27>& grid, int w, int h) {
     for (const auto& item : grid) {
         if (!inside(item,w,h)) return false;
         for (const auto& other : grid) {
@@ -109,14 +109,16 @@ bool verifyLiveGrid(int w, int h) {
     const auto& group = grid.at(index(groupList));
     const auto& user = grid.at(index(userField));
     const auto& heading = grid.at(index(detailHeading));
+    const auto& edit = grid.at(index(editCopy));
+    if (heading.x+heading.w+4 != edit.x || edit.x+edit.w != user.x+user.w || edit.w != 62) return false;
     if (action.x != w-122 || second.x != action.x || action.w != 110 || second.w != 110 ||
         list.y+list.h != h-28 || list.h < 64 || group.h < 56 ||
         user.x+user.w != w-12 || user.w < 114 || field.w < 152) return false;
     if (group.w < 96 || list.w < 134 || user.x != heading.x) return false;
     if (w < 462) return field.y > grid.at(index(open)).y+grid.at(index(open)).h && field.x+field.w == w-12 &&
         group.x == list.x && group.w == list.w && list.x+list.w < heading.x;
-    return user.w == heading.w &&
-        (w < 554 || list.w*5 >= heading.w*4);
+    return user.w == heading.w + 4 + edit.w &&
+        (w < 554 || list.w*5 >= user.w*4);
 }
 
 bool validParts(const Workspace& view, int w, int h, Pane pane) {
@@ -267,7 +269,7 @@ bool verifyShortFrames() {
             }
         }
     }
-    std::cout << "PASS 62478 short client sizes with 26 disjoint controls and two full rows per list\n";
+    std::cout << "PASS 62478 short client sizes with 27 disjoint controls and two full rows per list\n";
     return true;
 }
 
@@ -323,5 +325,5 @@ int main() {
             return 1;
         }
     }
-    std::cout << "PASS 32 product-resource geometry cases, 26 placements per size\n";
+    std::cout << "PASS 32 product-resource geometry cases, 27 placements per size\n";
 }
