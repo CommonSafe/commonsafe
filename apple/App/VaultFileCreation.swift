@@ -1,6 +1,30 @@
 import Darwin
 import Foundation
 
+// Only generic publication outcomes cross a lock boundary: never names, paths or keys.
+enum OrdinaryLatePublicationNotice: Equatable {
+    case saved, uncertain
+
+    var text: String {
+        switch self {
+        case .saved: "A new encrypted file was saved. Choose it explicitly to add its name."
+        case .uncertain: "A file save could not be confirmed. Check the chosen folder before trying again."
+        }
+    }
+}
+
+enum OrdinaryPublicationDisposition: Equatable { case register, unregistered, late }
+
+struct OrdinaryPublicationScope {
+    let stillCurrent: () -> Bool
+    let recordLate: (OrdinaryLatePublicationNotice) -> Void
+
+    func disposition(cancelled: Bool) -> OrdinaryPublicationDisposition {
+        guard stillCurrent() else { return .late }
+        return cancelled ? .unregistered : .register
+    }
+}
+
 // Local, explicitly selected directories only. A fresh verified ciphertext is staged and published
 // with exclusive rename; a collision, cancellation or staging failure never replaces a file.
 enum VaultFileCreation {

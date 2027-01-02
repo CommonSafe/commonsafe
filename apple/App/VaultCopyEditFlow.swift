@@ -14,6 +14,21 @@ struct OrdinaryCopyContext {
     }
 }
 
+struct OrdinaryPublicationNoticeView: View {
+    @Binding var notice: OrdinaryLatePublicationNotice?
+
+    var body: some View {
+        if let notice {
+            HStack(alignment: .firstTextBaseline) {
+                Text(notice.text).font(.footnote)
+                    .accessibilityIdentifier("ordinaryLatePublicationNotice")
+                Spacer(minLength: 8)
+                Button("Dismiss") { self.notice = nil }
+            }
+        }
+    }
+}
+
 struct VaultCopyEditFlow: View {
     let context: OrdinaryCopyContext
     let entry: EntrySummary
@@ -21,6 +36,7 @@ struct VaultCopyEditFlow: View {
     @Binding var folder: VaultCreationFolderSelection?
     @Binding var snapshot: Data
     let available: Bool
+    let publication: OrdinaryPublicationScope
     let lockGeneration: UUID
     let chooseFolder: () -> Void
     let activity: () -> Void
@@ -119,8 +135,9 @@ struct VaultCopyEditFlow: View {
     }
 
     private func save(in directory: URL) {
-        guard canSave, let operation = context.session.prepareCopyEdit(source: context.source, id: entry.id,
-                                                                        field: field, value: draft, password: password)
+        guard canSave, publication.stillCurrent(),
+              let operation = context.session.prepareCopyEdit(source: context.source, id: entry.id,
+                                                               field: field, value: draft, password: password)
         else { message = "Could not prepare the separate copy."; return }
         let name = copyName
         clearDraft()
@@ -137,14 +154,21 @@ struct VaultCopyEditFlow: View {
             }
             do {
                 _ = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                if !Task.isCancelled && available { registerCopy(name) } else {
+                switch publication.disposition(cancelled: Task.isCancelled) {
+                case .register:
+                    registerCopy(name)
+                case .unregistered:
+                    publication.recordLate(.saved)
                     message = "A new copy was saved. Add it as an existing vault when ready."
+                case .late:
+                    publication.recordLate(.saved)
                 }
             } catch VaultFileCreation.Failure.collision {
                 message = "A file with that name exists. The original and existing file were not changed."
             } catch VaultFileCreation.Failure.cancelled {
                 message = "Edit cancelled. No new copy saved."
             } catch VaultFileCreation.Failure.uncertain {
+                publication.recordLate(.uncertain)
                 message = "Copy publication could not be confirmed. Check the chosen folder before trying again."
             } catch {
                 message = "Could not verify and save a separate copy. Check the password and supported vault format."
@@ -159,6 +183,7 @@ struct VaultCopyEditFlow: View {
             snapshot = try catalog.encoded()
             message = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
         } catch {
+            publication.recordLate(.saved)
             message = "Separate copy saved; its name could not be registered. Add it as an existing vault."
         }
     }

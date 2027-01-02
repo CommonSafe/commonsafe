@@ -68,6 +68,7 @@ struct VaultCreationFlow: View {
     @Binding var snapshot: Data
     @Binding var folder: VaultCreationFolderSelection?
     let available: Bool
+    let publication: OrdinaryPublicationScope
     let lockGeneration: UUID
     let chooseFolder: () -> Void
     let done: () -> Void
@@ -108,7 +109,7 @@ struct VaultCreationFlow: View {
     }
 
     private func create(name: String, password: String) {
-        guard case .chosen(let directory) = folder, available, work == nil,
+        guard case .chosen(let directory) = folder, available, publication.stillCurrent(), work == nil,
               let catalog = try? VaultRegistrationCatalog.read(snapshot), !catalog.isFull,
               VaultFileCreation.validName(name), let operation = VaultSession.prepareCreation(password: password)
         else { message = "Could not prepare the new vault."; return }
@@ -123,16 +124,21 @@ struct VaultCreationFlow: View {
             }
             do {
                 _ = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                if !Task.isCancelled && available {
+                switch publication.disposition(cancelled: Task.isCancelled) {
+                case .register:
                     registerCreatedName(name)
-                } else {
+                case .unregistered:
+                    publication.recordLate(.saved)
                     message = "New file created; add it as an existing vault when ready."
+                case .late:
+                    publication.recordLate(.saved)
                 }
             } catch VaultFileCreation.Failure.collision {
                 message = "A vault with that filename already exists. It was not changed."
             } catch VaultFileCreation.Failure.cancelled {
                 message = "Creation cancelled. No name was saved."
             } catch VaultFileCreation.Failure.uncertain {
+                publication.recordLate(.uncertain)
                 message = "Creation could not be confirmed. Check the chosen folder before trying again."
             } catch {
                 message = "Could not create a local vault. Choose another local folder."
@@ -147,6 +153,7 @@ struct VaultCreationFlow: View {
             snapshot = try catalog.encoded()
             message = "New local vault created. Choose its file by name to unlock."
         } catch {
+            publication.recordLate(.saved)
             message = "New file created, but its name could not be saved. Add it as an existing vault."
         }
     }

@@ -14,6 +14,18 @@ struct OrdinaryVaultMatrixHeadless {
             ["aes", "argon2d", "argon2id"].map { "4.1-\(cipher)-\($0)" }
         }
         checkExactConfirmation()
+        var current = true
+        var notices: [OrdinaryLatePublicationNotice] = []
+        let publication = OrdinaryPublicationScope(stillCurrent: { current }, recordLate: { notices.append($0) })
+        precondition(publication.disposition(cancelled: false) == .register)
+        precondition(publication.disposition(cancelled: true) == .unregistered)
+        current = false
+        precondition(publication.disposition(cancelled: false) == .late)
+        precondition(publication.disposition(cancelled: true) == .late)
+        publication.recordLate(.saved)
+        publication.recordLate(.uncertain)
+        precondition(notices == [.saved, .uncertain])
+        print("PASS late publication remains acknowledged without registering into a locked or changed window")
         try checkCreation()
         try checkCreationPublication()
         try checkEditCopy()
@@ -96,6 +108,18 @@ struct OrdinaryVaultMatrixHeadless {
         guard let reader = VaultSession.prepareUnlock(password: publicCorpusKey)?(reopened),
               let groups = reader.entriesByGroup(matching: "") else { throw CocoaError(.fileReadCorruptFile) }
         precondition(groups.isEmpty && commonsafe_can_edit(reader.handle) == 0)
+        var generation = UUID()
+        let originalGeneration = generation
+        var lateNotice: OrdinaryLatePublicationNotice?
+        let scope = OrdinaryPublicationScope(stillCurrent: { generation == originalGeneration },
+                                             recordLate: { lateNotice = $0 })
+        let lateFile = try VaultFileCreation.publish(different, named: "Late", in: directory)
+        generation = UUID() // Model lock after exclusive publication but before completion is delivered.
+        precondition(scope.disposition(cancelled: true) == .late)
+        scope.recordLate(.saved)
+        let lateBytes = try Data(contentsOf: lateFile)
+        precondition(lateBytes == different && lateNotice == .saved)
+        print("PASS encrypted publication surviving late lock is acknowledged without a registration grant")
         print("PASS new local file publication, no replacement, cancellation, clean directory and reopen")
     }
 

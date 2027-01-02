@@ -124,6 +124,7 @@ struct VaultEntryDetails: View {
     @Binding var folder: VaultCreationFolderSelection?
     @Binding var snapshot: Data
     let available: Bool
+    let publication: OrdinaryPublicationScope
     let lockGeneration: UUID
     let chooseFolder: () -> Void
     let activity: () -> Void
@@ -133,7 +134,7 @@ struct VaultEntryDetails: View {
     var body: some View {
         if editing, let editContext {
             VaultCopyEditFlow(context: editContext, entry: selection.entry, details: selection.details,
-                              folder: $folder, snapshot: $snapshot, available: available,
+                              folder: $folder, snapshot: $snapshot, available: available, publication: publication,
                               lockGeneration: lockGeneration, chooseFolder: chooseFolder, activity: activity,
                               done: { editing = false })
         } else {

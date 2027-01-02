@@ -26,6 +26,7 @@ struct VaultView: View {
     @State private var selection: EntrySelection?
     @State private var error: String?
     @State private var copyStatus: String?
+    @State private var latePublicationNotice: OrdinaryLatePublicationNotice?
     @State private var importing = false
     @State private var lockGeneration = UUID()
     @State private var creationFolder: VaultCreationFolderSelection?
@@ -50,11 +51,16 @@ struct VaultView: View {
         #endif
     }
 
+    private func publicationScope(selectionID: UUID? = nil) -> OrdinaryPublicationScope {
+        OrdinaryPublicationScope(stillCurrent: { [generation = lockGeneration] in
+            canShowVault && lockGeneration == generation &&
+                (selectionID == nil || selection?.entry.id == selectionID)
+        }, recordLate: { latePublicationNotice = $0 })
+    }
     private var browseRequest: BrowseRequest? {
         guard let session else { return nil }
         return BrowseRequest(session: session.handle, query: query)
     }
-
     var body: some View {
         #if DEBUG && COMMONSAFE_EXPERIMENTAL_VAULT_LIBRARY
         if showingCreatedLibrary {
@@ -66,7 +72,6 @@ struct VaultView: View {
         vaultChooser
         #endif
     }
-
     private var chooserContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -81,28 +86,25 @@ struct VaultView: View {
                 #endif
                 LockedVaultChooser(file: file, password: $password, snapshot: $registrationData,
                                   unlock: unlock, cancel: cancelChoice, choose: choose, loadSample: loadSample,
-                                  available: canShowVault, lockGeneration: lockGeneration,
-                                  creationFolder: $creationFolder,
+                                  available: canShowVault, publication: publicationScope(),
+                                  lockGeneration: lockGeneration, creationFolder: $creationFolder,
                                   chooseFolder: { creationFolder = .pending; importing = true })
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .disabled(pendingWork != nil || importing)
         }
     }
-
     private func choose(_ intent: VaultRegistrationIntent) {
         guard session == nil, pendingWork == nil, canShowVault, !importing else { return }
         lock()
         file.begin(intent)
         importing = true
     }
-
     private func cancelChoice() {
         lock()
         file = VaultRegistrationSelection()
         error = "Selection cancelled. No name was saved."
     }
-
     private var vaultChooser: some View {
         VStack(alignment: .leading, spacing: 16) {
             if session == nil {
@@ -123,6 +125,7 @@ struct VaultView: View {
             }
             if pendingWork != nil { Button("Cancel") { cancelChoice() } }
             if let error { Text(error).foregroundStyle(.red) }
+            OrdinaryPublicationNoticeView(notice: $latePublicationNotice)
         }
         #if os(macOS)
         .padding(session == nil ? 24 : 0)
@@ -192,11 +195,11 @@ extension VaultView {
                      matchesRequest: browseResult?.request == browseRequest, groups: browseResult?.groups,
                      select: select, activity: { _ = recordActivity() })
     }
-
     private func entryDetails(_ selection: EntrySelection) -> some View {
         VaultEntryDetails(selection: selection, copyStatus: copyStatus,
                           editContext: OrdinaryCopyContext(file: file, session: session),
                           folder: $creationFolder, snapshot: $registrationData, available: canShowVault,
+                          publication: publicationScope(selectionID: selection.entry.id),
                           lockGeneration: lockGeneration, chooseFolder: { creationFolder = .pending; importing = true },
                           activity: { _ = recordActivity() }, act: { action in
             switch action {
@@ -228,7 +231,6 @@ extension VaultView {
             self.selection?.oneTimeCode = nil
         }
     }
-
     private func select(_ entry: EntrySummary) {
         clearDetails()
         guard recordActivity() else { return }
@@ -238,7 +240,6 @@ extension VaultView {
         }
         selection = EntrySelection(entry: entry, details: details)
     }
-
     private func revealPassword() {
         guard recordActivity(), let id = selection?.entry.id else { return }
         guard let password = session?.password(for: id) else {
@@ -276,7 +277,6 @@ extension VaultView {
             }
         }
     }
-
     private func clearDetails() {
         selection = nil
         error = nil

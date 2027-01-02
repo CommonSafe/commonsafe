@@ -529,9 +529,39 @@ try {
     Invoke-ControlButton -Parent $confirm -Id 6
     [void](Wait-Condition -Description 'copy name forgotten' -Check { (Get-NameCount -Manager $manager) -eq 0 })
     Invoke-ControlButton -Parent $manager -Id 2
-    Invoke-Close
     if ((Get-FileHash -LiteralPath $editedFile -Algorithm SHA256).Hash -ne $copyHash) { throw 'Copy changed after Forget' }
     Write-Output 'PASS ordinary edit collision, verified source unchanged, confirmed Forget leaves copy unchanged'
+    # Queue Close directly behind Save. Lock remains immediate, but the window
+    # must survive until the actual result can be accurately reported.
+    $closeFolder = Join-Path $env:RUNNER_TEMP ('commonsafe-close-' + [guid]::NewGuid().ToString('N'))
+    [void](New-Item -ItemType Directory -Path $closeFolder -ErrorAction Stop)
+    $manager = Open-Manager
+    Invoke-ControlButton -Parent $manager -Id 1
+    Invoke-Picker
+    Select-OrdinaryEntry -Title $originalCorpusTitle
+    Invoke-CopyDraft -Title 'Close during save' -Name $label -Folder $closeFolder -FixtureKey $publicCorpusKey
+    $root = Get-AppRoot
+    $window = $root.Current.NativeWindowHandle
+    Invoke-ControlButton -Parent $root -Id 1132
+    if (-not [OrdinaryNamesTest]::PostMessage($window,0x0010,0,0)) { throw 'Could not request close' }
+    $savedMessage = 'Encrypted copy saved. Add its existing file when ready.'
+    $outcome = Wait-Condition -Description 'locked copy result after Close' -Check {
+        $status = Find-ControlId -Parent (Get-AppRoot) -Id 1001
+        if ($status -and $status.Current.Name -cin @('Copy cancelled. Original unchanged.', $savedMessage)) {
+            $status.Current.Name
+        }
+    }
+    $published = Test-Path -LiteralPath (Join-Path $closeFolder ($label + '.kdbx')) -PathType Leaf
+    if ($published -ne ($outcome -ceq $savedMessage) -or
+        @(Get-ChildItem -LiteralPath $closeFolder -Force).Count -ne [int]$published) {
+        throw 'Close result disagreed with actual publication'
+    }
+    Assert-Unchanged
+    Invoke-Close
+    if ((Get-FileHash -LiteralPath $editedFile -Algorithm SHA256).Hash -ne $copyHash) {
+        throw 'Verified copy changed after Forget and normal close'
+    }
+    Write-Output 'PASS actual native close locks and reports the ordinary copy outcome before dismissal'
 } finally {
     if (-not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
     $app.Dispose()

@@ -868,6 +868,14 @@ static void RequestWindowClose(HWND dialog, DialogState& state)
     }
 #endif
     LockVault(dialog, state);
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+    // Publication may already have won the race with cancellation. Keep the
+    // locked dialog alive until the timer reports even a finished worker's result.
+    if (state.pending && (state.pending->copyEditRequested || state.pending->creationRequested)) {
+        SetDlgItemTextW(dialog, IDC_STATUS, L"Vault locked. Wait for the save result before closing.");
+        return;
+    }
+#endif
     EndDialog(dialog, 0);
 }
 

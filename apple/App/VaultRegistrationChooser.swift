@@ -80,6 +80,7 @@ struct LockedVaultChooser: View {
     let choose: (VaultRegistrationIntent) -> Void
     let loadSample: (String) -> Void
     let available: Bool
+    let publication: OrdinaryPublicationScope
     let lockGeneration: UUID
     @Binding var creationFolder: VaultCreationFolderSelection?
     let chooseFolder: () -> Void
@@ -88,7 +89,7 @@ struct LockedVaultChooser: View {
     var body: some View {
         if showingCreation {
             VaultCreationFlow(snapshot: $snapshot, folder: $creationFolder, available: available,
-                              lockGeneration: lockGeneration, chooseFolder: chooseFolder) {
+                              publication: publication, lockGeneration: lockGeneration, chooseFolder: chooseFolder) {
                 showingCreation = false
             }
         } else {
