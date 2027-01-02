@@ -102,6 +102,47 @@ private final class VaultUnlockKey: @unchecked Sendable {
     }
 }
 
+struct OrdinaryEntryInput: Sendable {
+    let title: String
+    let username: String
+    let url: String
+    let password: String
+}
+
+private struct VaultAddEntryKeys: Sendable {
+    let title: VaultUnlockKey
+    let username: VaultUnlockKey
+    let url: VaultUnlockKey
+    let protectedValue: VaultUnlockKey
+
+    init?(_ entry: OrdinaryEntryInput) {
+        guard let title = VaultUnlockKey(entry.title), let username = VaultUnlockKey(entry.username),
+              let url = VaultUnlockKey(entry.url),
+              let protectedValue = VaultUnlockKey(entry.password) else { return nil }
+        self.title = title
+        self.username = username
+        self.url = url
+        self.protectedValue = protectedValue
+    }
+
+    func withInput<Result>(_ call: (UnsafePointer<commonsafe_ordinary_entry_draft>) -> Result) -> Result {
+        title.withBytes { titleBytes in
+            username.withBytes { userBytes in
+                url.withBytes { urlBytes in
+                    protectedValue.withBytes { passwordBytes in
+                        var input = commonsafe_ordinary_entry_draft(
+                            title: commonsafe_utf8_input(data: titleBytes, length: title.count),
+                            username: commonsafe_utf8_input(data: userBytes, length: username.count),
+                            url: commonsafe_utf8_input(data: urlBytes, length: url.count),
+                            password: commonsafe_utf8_input(data: passwordBytes, length: protectedValue.count))
+                        return withUnsafePointer(to: &input, call)
+                    }
+                }
+            }
+        }
+    }
+}
+
 final class VaultSession: Sendable {
     let handle: UInt64
     private let ownsHandle: Bool
@@ -157,6 +198,29 @@ final class VaultSession: Sendable {
                                                      field.rawValue, value, edit.count,
                                                      nil, { _ in Task.isCancelled ? 1 : 0 }, output, receiveCiphertext)
                             }
+                        }
+                    }
+                }
+            }
+            return status == 0 && !Task.isCancelled ? snapshot.result ?? nil : nil
+        }
+    }
+
+    // Each borrowed field is bounded and wiped by its last owner, including the entry password.
+    func prepareAddEntryCopy(source: Data, entry: OrdinaryEntryInput,
+                             password: String) -> (@Sendable () -> Data?)? {
+        guard let key = VaultUnlockKey(password), key.count > 0,
+              let fields = VaultAddEntryKeys(entry) else { return nil }
+        return { [self] in
+            guard !Task.isCancelled else { return nil }
+            var snapshot = ValidatedOutput<Data?>(nil)
+            let status = withUnsafeMutablePointer(to: &snapshot) { output in
+                source.withUnsafeBytes { database in
+                    key.withBytes { master in
+                        fields.withInput { input in
+                            commonsafe_add_entry_copy(handle, database.bindMemory(to: UInt8.self).baseAddress,
+                                                      database.count, master, key.count, input,
+                                                      nil, { _ in Task.isCancelled ? 1 : 0 }, output, receiveCiphertext)
                         }
                     }
                 }

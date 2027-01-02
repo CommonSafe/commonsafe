@@ -34,7 +34,9 @@ jobs:
       - name: Run strict shell and workflow lint
         run: sh ci/check-shell-workflows.sh
       - name: Test disposable Files restart handling
-        run: bash ci/test-restart-files.sh
+        run: |
+          bash ci/test-restart-files.sh
+          python3 -B ci/test-local-files-provider.py
       - name: Run strict configuration lint
         shell: bash
         run: |

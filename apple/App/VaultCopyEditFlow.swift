@@ -14,6 +14,31 @@ struct OrdinaryCopyContext {
     }
 }
 
+// Both ordinary mutation flows publish only a verified encrypted snapshot, never the source.
+enum OrdinaryCopyPublication {
+    static func save(_ operation: @escaping @Sendable () -> Data?, named name: String, in directory: URL) async throws {
+        let worker = Task.detached(priority: .userInitiated) {
+            guard let encrypted = operation() else {
+                throw Task.isCancelled ? VaultFileCreation.Failure.cancelled : VaultFileCreation.Failure.invalidSnapshot
+            }
+            return try VaultFileCreation.publish(encrypted, named: name, in: directory)
+        }
+        _ = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
+
+    static func register(_ name: String, in snapshot: Binding<Data>, unregistered: () -> Void) -> String {
+        do {
+            var catalog = try VaultRegistrationCatalog.read(snapshot.wrappedValue)
+            try catalog.register(id: UUID(), name: name)
+            snapshot.wrappedValue = try catalog.encoded()
+            return "Separate copy saved. The original vault was not changed. Open the new copy by its name."
+        } catch {
+            unregistered()
+            return "Separate copy saved; its name could not be registered. Add it as an existing vault."
+        }
+    }
+}
+
 struct OrdinaryPublicationNoticeView: View {
     @Binding var notice: OrdinaryLatePublicationNotice?
 
@@ -145,18 +170,11 @@ struct VaultCopyEditFlow: View {
         activity()
         work = Task { @MainActor in
             defer { work = nil }
-            let worker = Task.detached(priority: .userInitiated) {
-                guard let encrypted = operation() else {
-                    throw Task.isCancelled ? VaultFileCreation.Failure.cancelled :
-                        VaultFileCreation.Failure.invalidSnapshot
-                }
-                return try VaultFileCreation.publish(encrypted, named: name, in: directory)
-            }
             do {
-                _ = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                try await OrdinaryCopyPublication.save(operation, named: name, in: directory)
                 switch publication.disposition(cancelled: Task.isCancelled) {
                 case .register:
-                    registerCopy(name)
+                    message = OrdinaryCopyPublication.register(name, in: $snapshot) { publication.recordLate(.saved) }
                 case .unregistered:
                     publication.recordLate(.saved)
                     message = "A new copy was saved. Add it as an existing vault when ready."
@@ -176,15 +194,128 @@ struct VaultCopyEditFlow: View {
         }
     }
 
-    private func registerCopy(_ name: String) {
-        do {
-            var catalog = try VaultRegistrationCatalog.read(snapshot)
-            try catalog.register(id: UUID(), name: name)
-            snapshot = try catalog.encoded()
-            message = "Separate copy saved. The original vault was not changed. Open the new copy by its name."
-        } catch {
-            publication.recordLate(.saved)
-            message = "Separate copy saved; its name could not be registered. Add it as an existing vault."
+}
+
+struct VaultAddEntryFlow: View {
+    let context: OrdinaryCopyContext
+    @Binding var folder: VaultCreationFolderSelection?
+    @Binding var snapshot: Data
+    let available: Bool
+    let publication: OrdinaryPublicationScope
+    let chooseFolder: () -> Void
+    let activity: () -> Void
+    let done: () -> Void
+    @State private var title = ""
+    @State private var username = ""
+    @State private var url = ""
+    @State private var entryPassword = ""
+    @State private var vaultPassword = ""
+    @State private var copyName = ""
+    @State private var work: Task<Void, Never>?
+    @State private var message: String?
+    #if os(iOS)
+    @FocusState private var vaultPasswordFocused: Bool
+    #endif
+
+    private var canSave: Bool {
+        available && VaultFileCreation.validName(copyName) && !vaultPassword.isEmpty &&
+            !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            [title, username, url, entryPassword, vaultPassword].allSatisfy { $0.utf8.count <= 4096 }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Add entry to a separate copy").font(.headline)
+                Text("Your original vault stays read-only. A new encrypted file will contain the entry.")
+                    .font(.footnote)
+                if work != nil {
+                    Text("Verifying and saving encrypted copy…")
+                    Button("Cancel") { work?.cancel() }
+                } else if let message {
+                    Text(message).font(.footnote)
+                    Button("Back to read-only vault", action: done)
+                } else if case .chosen(let directory) = folder, available {
+                    form(directory)
+                } else {
+                    Button("Choose copy folder…", action: chooseFolder)
+                    Button("Cancel", action: done)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+        }
+        .onChange(of: folder) { _, new in
+            if new == .cancelled { folder = nil }
+            if new == .unavailable { folder = nil; message = "Folder unavailable. No copy saved." }
+            if case .chosen = new { activity() }
+        }
+        .onDisappear { clearDraft(); work?.cancel(); folder = nil }
+    }
+
+    private func form(_ directory: URL) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Copy folder: \(directory.lastPathComponent)").font(.footnote)
+            TextField("Title", text: $title).accessibilityIdentifier("addEntryTitle")
+            TextField("Username", text: $username).accessibilityIdentifier("addEntryUsername")
+            TextField("Website", text: $url).accessibilityIdentifier("addEntryURL")
+            SecureField("Entry password", text: $entryPassword).accessibilityIdentifier("addEntryPassword")
+            TextField("New copy name", text: $copyName).accessibilityIdentifier("addEntryName").autocorrectionDisabled()
+            SecureField("Confirm vault master password", text: $vaultPassword).accessibilityIdentifier("addEntryMaster")
+                #if os(iOS)
+                .focused($vaultPasswordFocused)
+                .submitLabel(.done)
+                .onSubmit { vaultPasswordFocused = false }
+                #endif
+            Button("Save separate copy") { save(in: directory) }.disabled(!canSave)
+            Button("Cancel") { clearDraft(); folder = nil; done() }
+        }
+        .textFieldStyle(.roundedBorder)
+        .onChange(of: title) { _, _ in activity() }
+        .onChange(of: username) { _, _ in activity() }
+        .onChange(of: url) { _, _ in activity() }
+        .onChange(of: entryPassword) { _, _ in activity() }
+        .onChange(of: copyName) { _, _ in activity() }
+        .onChange(of: vaultPassword) { _, _ in activity() }
+    }
+
+    private func clearDraft() {
+        title = ""; username = ""; url = ""; entryPassword = ""; vaultPassword = ""
+    }
+
+    private func save(in directory: URL) {
+        let entry = OrdinaryEntryInput(title: title, username: username, url: url, password: entryPassword)
+        guard canSave, publication.stillCurrent(),
+              let operation = context.session.prepareAddEntryCopy(source: context.source, entry: entry,
+                                                                   password: vaultPassword)
+        else { message = "Could not prepare the separate copy."; return }
+        let name = copyName
+        clearDraft()
+        folder = nil
+        activity()
+        work = Task { @MainActor in
+            defer { work = nil }
+            do {
+                try await OrdinaryCopyPublication.save(operation, named: name, in: directory)
+                switch publication.disposition(cancelled: Task.isCancelled) {
+                case .register:
+                    message = OrdinaryCopyPublication.register(name, in: $snapshot) { publication.recordLate(.saved) }
+                case .unregistered:
+                    publication.recordLate(.saved)
+                    message = "A new copy was saved. Add it as an existing vault when ready."
+                case .late:
+                    publication.recordLate(.saved)
+                }
+            } catch VaultFileCreation.Failure.collision {
+                message = "A file with that name exists. The original and existing file were not changed."
+            } catch VaultFileCreation.Failure.cancelled {
+                message = "Add entry cancelled. No new copy saved."
+            } catch VaultFileCreation.Failure.uncertain {
+                publication.recordLate(.uncertain)
+                message = "Copy publication could not be confirmed. Check the chosen folder before trying again."
+            } catch {
+                message = "Could not verify and save a separate copy. Check the password and supported vault format."
+            }
         }
     }
 }

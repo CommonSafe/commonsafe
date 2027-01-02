@@ -8,6 +8,15 @@ struct EntrySelection {
     var oneTimeCode: OneTimeCode?
 }
 
+struct BrowseRequest: Equatable {
+    let session: UInt64
+    let query: String
+}
+struct BrowseResult {
+    let request: BrowseRequest
+    let groups: [String: [EntrySummary]]?
+}
+
 // Native browse presentation; the parent owns the selection, activity, and request identity.
 struct VaultBrowser: View {
     @Binding var query: String
@@ -17,6 +26,8 @@ struct VaultBrowser: View {
     let groups: [String: [EntrySummary]]?
     let select: (EntrySummary) -> Void
     let activity: () -> Void
+    let canAdd: Bool
+    let add: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -29,6 +40,7 @@ struct VaultBrowser: View {
                 .onChange(of: query) { _, _ in activity() }
                 .modifier(MobileSearchFieldChrome())
             #endif
+            if canAdd { Button("Add entry to a copy", action: add) }
             if matchesRequest, let groups {
                 if groups.isEmpty {
                     Text(query.isEmpty ? "No entries" : "No matching titles")

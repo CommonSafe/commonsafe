@@ -44,7 +44,7 @@ bool captionFits(HWND dialog, int id, const wchar_t* sample = nullptr) {
 }
 bool captionsFit(HWND dialog) {
     for (const int id : {IDC_SEARCH_LABEL, IDC_WORKSPACE_TITLE, IDC_GROUPS_HEADING,
-                         IDC_ENTRIES_HEADING, IDC_DETAILS_HEADING, IDC_COPY_EDIT}) {
+                         IDC_ENTRIES_HEADING, IDC_DETAILS_HEADING, IDC_COPY_EDIT, IDC_ADD_ENTRY}) {
         if (!captionFits(dialog,id)) return false;
     }
     return true;
@@ -175,7 +175,7 @@ bool populatedCaptionsFit(HWND dialog, HWND tree, HWND list, TreeItems items) {
     bool passed = true;
     for (int id : {IDC_SEARCH_LABEL,IDC_WORKSPACE_TITLE,IDC_GROUPS_HEADING,IDC_ENTRIES_HEADING,
                    IDC_DETAILS_HEADING,IDC_WORKSPACE_USER_LABEL,IDC_WORKSPACE_URL_LABEL,
-                   IDC_GO_TO_GROUP,IDC_OPEN,IDCANCEL,IDC_STATUS,IDC_COPY_EDIT}) {
+                   IDC_GO_TO_GROUP,IDC_OPEN,IDCANCEL,IDC_STATUS,IDC_COPY_EDIT,IDC_ADD_ENTRY}) {
         if (!captionFits(dialog,id)) passed = false;
     }
     if (!captionFits(dialog,IDC_SEARCH)) passed = false;
@@ -301,7 +301,7 @@ int main() {
         std::cerr << "FAIL larger font did not increase dialog base units\n";
         return 1;
     }
-    std::cout << "PASS 14 native adapter transitions per font, 6 captions fit, all 27 positions and fictional state preserved\n";
+    std::cout << "PASS 14 native adapter transitions per font, 7 captions fit, all 28 positions and fictional state preserved\n";
     if (const INITCOMMONCONTROLSEX controls{sizeof(INITCOMMONCONTROLSEX),ICC_TREEVIEW_CLASSES};
         !InitCommonControlsEx(&controls)) return 1;
     bool ok = true;

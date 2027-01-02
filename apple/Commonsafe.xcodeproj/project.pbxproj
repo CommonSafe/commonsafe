@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0202777CE041645FBE6E704C /* OrdinaryMobileFixtureInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = C080BA5F0135B0EE2B551659 /* OrdinaryMobileFixtureInput.swift */; };
 		02C5E8B93520B4EA3F5FD89F /* VaultEntryDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2F66A3D94F17EB83C3AD55C /* VaultEntryDetails.swift */; };
 		061A16EB84D76078881BE6EE /* VaultSourcePresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32330E7ECB9F5A86C213639F /* VaultSourcePresentation.swift */; };
 		088814BFF21F4B9FA85C42B0 /* totp.kdbx in Resources */ = {isa = PBXBuildFile; fileRef = 1E6B780A103FDAE596E3C34B /* totp.kdbx */; };
@@ -105,6 +106,7 @@
 		C220D408552600440D4B05EE /* CheckupPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E81A4097875E76DE472C8C /* CheckupPresentation.swift */; };
 		C26925A5973D645DE55C0575 /* CreatedVaultReviewValues.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B52BD519C24EB1D22706A7 /* CreatedVaultReviewValues.swift */; };
 		C4A3B97AC7D8680D610D97B9 /* VaultCreationForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 320489EA6EB091DFA070DC14 /* VaultCreationForm.swift */; };
+		C4C183859EF1DB8443342DB7 /* OrdinaryMobileFixtureInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = C080BA5F0135B0EE2B551659 /* OrdinaryMobileFixtureInput.swift */; };
 		C7ED87E6326E9F9C4DE7EC07 /* CreatedVaultMobileSmoke.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0541B01658EB81087BB65AB0 /* CreatedVaultMobileSmoke.swift */; };
 		CA7E2F51F10CAD14CAF20B40 /* CreatedVaultFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480BE20DF2B2F5E0A4B3FE /* CreatedVaultFields.swift */; };
 		CB79A27FF4BB4ABDF56AA824 /* CreatedVaultReviewValues.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B52BD519C24EB1D22706A7 /* CreatedVaultReviewValues.swift */; };
@@ -179,6 +181,7 @@
 		B4E81A4097875E76DE472C8C /* CheckupPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckupPresentation.swift; sourceTree = "<group>"; };
 		BE2B1E51ACBF73117EDEEFC8 /* VaultWindowProtection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultWindowProtection.swift; sourceTree = "<group>"; };
 		C04448C097FA7FB670DDDCC1 /* duplicates.kdbx */ = {isa = PBXFileReference; path = duplicates.kdbx; sourceTree = "<group>"; };
+		C080BA5F0135B0EE2B551659 /* OrdinaryMobileFixtureInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrdinaryMobileFixtureInput.swift; sourceTree = "<group>"; };
 		C13A01996FE0970D2A1E96A1 /* CreatedVaultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatedVaultView.swift; sourceTree = "<group>"; };
 		C25BF8E4BA798A4567D8D023 /* MacSmoke.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MacSmoke.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C61409867B6AA4ACE8F2372D /* VaultFileCreation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultFileCreation.swift; sourceTree = "<group>"; };
@@ -269,6 +272,7 @@
 				9D37782B69BDCF70B42EC038 /* OrdinaryCopyEditMacSmoke.swift */,
 				DD1DBB7F2D3B52FB3C2DACBD /* OrdinaryCopyEditMobileSmoke.swift */,
 				E619DB31B8915FCCA4420EC6 /* OrdinaryMacPicker.swift */,
+				C080BA5F0135B0EE2B551659 /* OrdinaryMobileFixtureInput.swift */,
 				9B777961EA364FE94D549199 /* OrdinaryMobilePicker.swift */,
 				CC9085EE7A848A675AE9B911 /* OrdinaryRegistrationMobileSmoke.swift */,
 				7608D9E9D64E0245056F2FAE /* OrdinaryRegistrationSmoke.swift */,
@@ -535,6 +539,7 @@
 				6FE2B9EEEBDC4AB6DEB565DA /* OrdinaryCopyEditMacSmoke.swift in Sources */,
 				B2AC995D8F6CF69A2857F60A /* OrdinaryCopyEditMobileSmoke.swift in Sources */,
 				D4A99F80CCDCB271279A7FCF /* OrdinaryMacPicker.swift in Sources */,
+				0202777CE041645FBE6E704C /* OrdinaryMobileFixtureInput.swift in Sources */,
 				8B63418A14034A9B563DAF53 /* OrdinaryMobilePicker.swift in Sources */,
 				A4D7A787CA638FA2CF028CBD /* OrdinaryRegistrationMobileSmoke.swift in Sources */,
 				08E024409C56D3A0D7C7ABC5 /* OrdinaryRegistrationSmoke.swift in Sources */,
@@ -624,6 +629,7 @@
 				8E8EC4CFF63AE0F54999CC4A /* OrdinaryCopyEditMacSmoke.swift in Sources */,
 				23071DC8A9037A63519A6CD2 /* OrdinaryCopyEditMobileSmoke.swift in Sources */,
 				439BE899EC6521907C81BC88 /* OrdinaryMacPicker.swift in Sources */,
+				C4C183859EF1DB8443342DB7 /* OrdinaryMobileFixtureInput.swift in Sources */,
 				4FC7D643F7096EAAC3231110 /* OrdinaryMobilePicker.swift in Sources */,
 				B2B4BC4461E29C842E21FBE7 /* OrdinaryRegistrationMobileSmoke.swift in Sources */,
 				971907BAE8ABF4D23497938D /* OrdinaryRegistrationSmoke.swift in Sources */,

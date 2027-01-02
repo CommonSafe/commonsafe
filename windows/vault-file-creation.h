@@ -26,5 +26,13 @@ struct CopyEditRequest {
 };
 Result editCopy(const std::filesystem::path& directory, std::wstring_view name,
                 const CopyEditRequest& request, std::atomic_bool* cancelled);
+struct AddEntryRequest {
+    const VaultCopySource& source;
+    const commonsafe_ordinary_entry_draft& draft;
+    const uint8_t* password;
+    size_t passwordLength;
+};
+Result addEntryCopy(const std::filesystem::path& directory, std::wstring_view name,
+                    const AddEntryRequest& request, std::atomic_bool* cancelled);
 std::optional<std::filesystem::path> chooseDirectory(HWND owner);
 }

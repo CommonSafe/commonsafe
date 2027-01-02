@@ -1,4 +1,5 @@
 #if os(iOS)
+import UIKit
 import XCTest
 
 final class OrdinaryCopyEditMobileSmoke: XCTestCase {
@@ -11,7 +12,22 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         defer { app.terminate() }
-        try OrdinaryMobilePicker.chooseFile(app, choose: app.buttons["Choose vault…"], filename: filename)
+        let choose = app.buttons["Choose vault…"]
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            // Exercise an explicit native cancel and reselection before editing. The first
+            // Files presentation on fresh hosted simulators has intermittently failed to
+            // deliver a grid selection; use the already qualified cancellation workflow.
+            XCTAssertTrue(choose.waitForExistence(timeout: 10) && choose.isHittable)
+            choose.tap()
+            try OrdinaryMobilePicker.cancel(app)
+            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                choose.exists && choose.isHittable
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+            XCTAssertFalse(app.secureTextFields["masterPassword"].exists)
+            XCTAssertFalse(app.staticTexts[filename].exists)
+        }
+        try OrdinaryMobilePicker.chooseFile(app, choose: choose, filename: filename)
         try unlockEntry(app, title: "Café & 雪")
         try beginEditCopy(app)
         let draft = app.textFields["copyEditValue"]
@@ -79,13 +95,8 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
             .firstMatch
         XCTAssertTrue(registration.waitForExistence(timeout: 10))
         registration.tap()
-        try OrdinaryMobilePicker.navigateFolder(app, destination: "CS82-edit-destination")
-        let copyFilename = label + ".kdbx"
-        let copy = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH %@", copyFilename)).firstMatch
-        XCTAssertTrue(copy.waitForExistence(timeout: 10) && copy.isHittable)
-        copy.tap()
-        try OrdinaryMobilePicker.finishFileSelection(app, filename: copyFilename)
+        try OrdinaryMobilePicker.selectFileFromFolder(app, filename: label + ".kdbx",
+                                                       destination: "CS82-edit-destination")
         try unlockEntry(app, title: "Café & 雪 updated")
         app.buttons["Lock vault"].tap()
         let forget = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + label)).firstMatch

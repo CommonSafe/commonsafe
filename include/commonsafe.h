@@ -120,6 +120,26 @@ int32_t commonsafe_edit_copy(uint64_t session, const uint8_t *source, size_t sou
                              const uint8_t *id16, uint32_t field, const uint8_t *value, size_t value_len,
                              void *cancel_context, commonsafe_cancel_check check,
                              void *context, void (*receive)(void *, const uint8_t *, size_t));
+/* Explicit fields for a new ordinary root-group entry. Values are bounded UTF-8
+   spans borrowed for the call only; blank title is refused. A zero length may
+   have a NULL pointer. The exact authenticated source and active read-only session
+   are required. The receiver gets verified ciphertext for a NEW file only, not
+   a writable handle. The same cancellation and callback rules as edit_copy apply. */
+typedef struct commonsafe_utf8_input {
+    const uint8_t *data;
+    size_t length;
+} commonsafe_utf8_input;
+typedef struct commonsafe_ordinary_entry_draft {
+    commonsafe_utf8_input title;
+    commonsafe_utf8_input username;
+    commonsafe_utf8_input url;
+    commonsafe_utf8_input password;
+} commonsafe_ordinary_entry_draft;
+int32_t commonsafe_add_entry_copy(uint64_t session, const uint8_t *source, size_t source_len,
+                                  const uint8_t *password, size_t password_len,
+                                  const commonsafe_ordinary_entry_draft *draft,
+                                  void *cancel_context, commonsafe_cancel_check check,
+                                  void *context, void (*receive)(void *, const uint8_t *, size_t));
 /* Uses the session's original key to serialize a complete encrypted snapshot.
    The core performs no file I/O. The callback borrows bytes only until it
    returns. Copy them to staging memory, then use them only after a zero

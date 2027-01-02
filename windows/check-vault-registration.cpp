@@ -50,6 +50,7 @@ struct Scratch {
         std::filesystem::remove(root / L"VaultDisplayNames.lock",error);
         std::filesystem::remove(root / L"Garden.kdbx",error);
         std::filesystem::remove(root / L"Edited.kdbx",error);
+        std::filesystem::remove(root / L"Populated.kdbx",error);
         std::filesystem::remove(root,error);
     }
 };
@@ -85,10 +86,36 @@ void checkCreation() {
     require(reader.readOnlyRegistration(),"ordinary creation does not grant writer");
     std::vector<EntrySummary> entries;
     require(reader.browse("",entries) && entries.empty(),"new vault empty");
+    const auto source=reader.copySource();
+    require(source.has_value(),"empty ordinary source retained");
+    constexpr std::string_view titleText="First fictional entry";
+    constexpr std::string_view userText="fictional-user";
+    const std::vector<uint8_t> title(titleText.begin(),titleText.end());
+    const std::vector<uint8_t> user(userText.begin(),userText.end());
+    const commonsafe_ordinary_entry_draft draft{{title.data(),title.size()},{user.data(),user.size()},{}, {}};
+    const auto populated=scratch.root / L"Populated.kdbx";
+    require(creation::addEntryCopy(scratch.root,L"Populated",{*source,draft,key.data(),key.size()},&cancelled)==
+        creation::Result::cancelled,"cancelled add refused");
+    require(!std::filesystem::exists(populated),"cancel leaves no output");
+    require(creation::addEntryCopy(scratch.root,L"Populated",{*source,draft,key.data(),key.size()},nullptr)==
+        creation::Result::created,"first ordinary entry added to separate copy");
+    const auto encrypted=bytes(populated);
+    require(creation::addEntryCopy(scratch.root,L"Populated",{*source,draft,key.data(),key.size()},nullptr)==
+        creation::Result::collision,"add collision refused");
+    require(bytes(populated)==encrypted && bytes(output)==before,"add collision preserved both encrypted files");
+    Vault reopened;
+    require(reopened.open(populated,key.data(),key.size()) && reopened.readOnlyRegistration(),"populated read-only reopen");
+    require(reopened.browse("",entries) && entries.size()==1 && entries.front().title==titleText,"new title persisted");
+    EntryDetails details;
+    require(reopened.details(entries.front().id,details) && details.username==userText,"new username persisted");
+    require(reader.browse("",entries) && entries.empty(),"original remains empty");
     reader.lock();
+    require(creation::addEntryCopy(scratch.root,L"Stale",{*source,draft,key.data(),key.size()},nullptr)!=
+        creation::Result::created,"locked add refused");
+    require(!std::filesystem::exists(scratch.root / L"Stale.kdbx"),"no locked output");
     require(bytes(output) == before,"ordinary reopen unchanged");
     require(std::distance(std::filesystem::directory_iterator(scratch.root),
-                          std::filesystem::directory_iterator{}) == 1,"no staging debris");
+                          std::filesystem::directory_iterator{}) == 2,"no staging debris");
 }
 void checkCopyEdit(const std::filesystem::path& ordinary) {
     Scratch scratch;

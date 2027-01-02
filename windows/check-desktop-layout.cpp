@@ -88,7 +88,7 @@ bool separate(const Placement& a, const Rect& b) {
     return a.x+a.w <= b.x || b.x+b.w <= a.x || a.y+a.h <= b.y || b.y+b.h <= a.y;
 }
 
-bool disjoint(const std::array<Placement,27>& grid, int w, int h) {
+bool disjoint(const std::array<Placement,28>& grid, int w, int h) {
     for (const auto& item : grid) {
         if (!inside(item,w,h)) return false;
         for (const auto& other : grid) {
@@ -269,7 +269,7 @@ bool verifyShortFrames() {
             }
         }
     }
-    std::cout << "PASS 62478 short client sizes with 27 disjoint controls and two full rows per list\n";
+    std::cout << "PASS 62478 short client sizes with 28 disjoint controls and two full rows per list\n";
     return true;
 }
 
@@ -325,5 +325,5 @@ int main() {
             return 1;
         }
     }
-    std::cout << "PASS 32 product-resource geometry cases, 27 placements per size\n";
+    std::cout << "PASS 32 product-resource geometry cases, 28 placements per size\n";
 }

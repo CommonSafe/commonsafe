@@ -142,6 +142,13 @@
 #define IDC_COPY_SAVE 1132
 #define IDC_COPY_CANCEL 1133
 #define IDC_COPY_NOTICE 1134
+#define IDC_ADD_ENTRY 1135
+#define IDC_ADD_USERNAME_LABEL 1136
+#define IDC_ADD_USERNAME 1137
+#define IDC_ADD_URL_LABEL 1138
+#define IDC_ADD_URL 1139
+#define IDC_ADD_PASSWORD_LABEL 1140
+#define IDC_ADD_PASSWORD 1141
 #else
 inline constexpr int IDD_MAIN = 101;
 inline constexpr int IDC_STATUS = 1001;
@@ -281,6 +288,13 @@ inline constexpr int IDC_COPY_MASTER = 1131;
 inline constexpr int IDC_COPY_SAVE = 1132;
 inline constexpr int IDC_COPY_CANCEL = 1133;
 inline constexpr int IDC_COPY_NOTICE = 1134;
+inline constexpr int IDC_ADD_ENTRY = 1135;
+inline constexpr int IDC_ADD_USERNAME_LABEL = 1136;
+inline constexpr int IDC_ADD_USERNAME = 1137;
+inline constexpr int IDC_ADD_URL_LABEL = 1138;
+inline constexpr int IDC_ADD_URL = 1139;
+inline constexpr int IDC_ADD_PASSWORD_LABEL = 1140;
+inline constexpr int IDC_ADD_PASSWORD = 1141;
 #endif
 
 #endif
