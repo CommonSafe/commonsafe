@@ -14,18 +14,20 @@ enum OrdinaryMobilePicker {
         let roots = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@", rootPrefix
         ))
+        let targetRoot = roots.matching(NSPredicate(
+            format: "identifier ENDSWITH %@", "Title: " + destination
+        )).firstMatch
+        let otherRoot = roots.matching(NSPredicate(
+            format: "NOT (identifier ENDSWITH %@)", "Title: " + destination
+        )).firstMatch
         let actionMenu = app.buttons[destination + ", Actions Menu"].firstMatch
         func arrived() -> Bool {
-            // The parent grid itself contains a static text with the folder name.
-            // Only the active native browsing root (or its navigation action) proves entry.
-            if folders.allElementsBoundByIndex.contains(where: { $0.isHittable }) { return false }
-            let browsingRoots = roots.allElementsBoundByIndex
-            let activeRoots = browsingRoots.filter { $0.isHittable }
-            let currentRoots = activeRoots.isEmpty ? browsingRoots : activeRoots
-            if !currentRoots.isEmpty {
-                return currentRoots.allSatisfy { $0.identifier.hasSuffix("Title: " + destination) }
-            }
-            return actionMenu.exists && actionMenu.isHittable
+            // Resolve fresh predicates rather than enumerating and resolving remote
+            // AX elements during a Files transition. Confirm the named browsing root,
+            // never a decorative folder label in the parent grid.
+            if targetRoot.exists && !otherRoot.exists { return true }
+            if targetRoot.exists && actionMenu.exists { return true }
+            return !roots.firstMatch.exists && actionMenu.exists
         }
         if arrived(), waitForFolder(arrived) { return }
         if visible(folders, timeout: 5) == nil { browseLocal(app) }
@@ -124,7 +126,7 @@ enum OrdinaryMobilePicker {
         let stem = (filename as NSString).deletingPathExtension
         let predicate = NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label == %@",
                                     filename, filename + ",", stem)
-        let files = app.descendants(matching: .any).matching(predicate)
+        let files = app.descendants(matching: .cell).matching(predicate)
         if let file = visible(files, timeout: 5) {
             file.tap()
             try finishFileSelection(app, filename: filename)
