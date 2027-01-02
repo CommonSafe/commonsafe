@@ -182,8 +182,11 @@ function Invoke-Picker($Cancel = $false, $Path = $fixture, $ExpectedEntries = $t
     $password = Wait-Control -Parent $unlock -Id 1003 -Class 'Edit'
     Invoke-Edit -Element $password -Value $publicCorpusKey
     Invoke-ControlButton -Parent $unlock -Id 1
-    Wait-Status -Text 'Vault unlocked'
+    $expectedStatus = if ($ExpectedEntries) { 'Vault unlocked' } else { 'No entries' }
+    Wait-Status -Text $expectedStatus
     $root = Get-AppRoot
+    $lockButton = Wait-Control -Parent $root -Id 1002 -Class 'Button'
+    if ($lockButton.Current.Name.Replace('&','') -cne 'Lock vault') { throw 'Vault did not unlock' }
     $tree = Find-ControlId -Parent $root -Id 1006
     if (!$tree -or !$tree.Current.IsEnabled) { throw 'Actual ordinary entry tree was unavailable' }
     $count = [OrdinaryNamesTest]::SendMessage($tree.Current.NativeWindowHandle,0x1105,0,$null).ToInt64()
