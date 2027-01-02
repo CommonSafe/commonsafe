@@ -101,22 +101,21 @@ struct MobileWorkspace<Details: View>: View {
             if editing {
                 Label("Editing a copy", systemImage: "pencil")
                     .font(.headline).frame(minHeight: 56).padding(.horizontal, 16)
+                Text("Save or cancel before navigating.").font(.callout).padding(.horizontal, 16)
             } else {
                 MobileSearchPill(filename: filename, query: $query, searching: $searching,
                                  groups: { show(.groups) }, vault: { show(.vault) })
                     .padding(.horizontal, 12)
-            }
-            if editing {
-                Text("Save or cancel before navigating.").font(.callout).padding(.horizontal, 16)
-            } else if heightClass == .compact || (typeSize.isAccessibilitySize && searching) {
-                HStack {
-                    Text("Vault unlocked").font(.footnote)
-                    Spacer()
-                    lockButton
+                if heightClass == .compact || (typeSize.isAccessibilitySize && searching) {
+                    HStack {
+                        Text("Vault unlocked").font(.footnote)
+                        Spacer()
+                        lockButton
+                    }
+                    .padding(.horizontal, 16)
+                } else {
+                    summary(groups).padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
-            } else {
-                summary(groups).padding(.horizontal, 16)
             }
             Divider()
             results.entryList(selectedID: results.selectedID ?? lastRead, position: $position)
