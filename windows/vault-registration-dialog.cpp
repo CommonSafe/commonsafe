@@ -3,7 +3,7 @@
 #include "resource.h"
 #include <array>
 #include <bit>
-#include <commctrl.h>
+#include <CommCtrl.h>
 
 namespace registration {
 namespace {
@@ -63,6 +63,64 @@ void refresh(HWND dialog, ManagerState& state) {
     controls(dialog,state);
 }
 
+void reportUnavailable(HWND dialog) {
+    status(dialog,L"Saved names unavailable. Cancel and try again.");
+    for (int id : {IDC_NAMES_EDIT,IDC_NAMES_LIST,IDC_NAMES_ADD,IDC_NAMES_REOPEN,IDC_NAMES_FORGET,IDC_NAMES_CREATE})
+        EnableWindow(GetDlgItem(dialog,id),FALSE);
+}
+
+void forgetSelected(HWND dialog, ManagerState& state) {
+    const auto row = selected(dialog,state);
+    if (!row.has_value() || !state.store) return;
+    const auto registrationId = state.catalog->rows().at(*row).id;
+    if (MessageBoxW(dialog,L"Forget this saved name only? The vault file will not be changed.",
+        L"Forget vault name",MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    const bool removed = state.store->forget(registrationId);
+    refresh(dialog,state);
+    status(dialog,removed ? L"Forgot the name. The vault file was not changed."
+                          : L"Could not forget the saved name.");
+}
+
+bool chooseNamed(HWND dialog, ManagerState& state, Kind kind) {
+    const auto name = label(dialog);
+    if (!state.catalog || state.catalog->rows().size() >= Catalog::capacity || !name) {
+        status(dialog,L"Enter a display name without paths or line breaks.");
+        return false;
+    }
+    if (kind == Kind::create && !creation::validName(*name)) {
+        status(dialog,L"Enter a valid new vault name.");
+        return false;
+    }
+    state.choice = Intent{kind,*name};
+    return true;
+}
+
+INT_PTR buttonCommand(HWND dialog, ManagerState& state, int id) {
+    switch (id) {
+    case IDOK:
+        state.choice = Intent{};
+        break;
+    case IDC_NAMES_ADD:
+        if (!chooseNamed(dialog,state,Kind::add)) return TRUE;
+        break;
+    case IDC_NAMES_CREATE:
+        if (!chooseNamed(dialog,state,Kind::create)) return TRUE;
+        break;
+    case IDC_NAMES_REOPEN:
+        if (const auto row = selected(dialog,state); row.has_value()) {
+            state.choice = Intent{Kind::reopen,state.catalog->rows().at(*row).id};
+        } else return TRUE;
+        break;
+    case IDC_NAMES_FORGET:
+        forgetSelected(dialog,state);
+        return TRUE;
+    default:
+        return FALSE;
+    }
+    EndDialog(dialog,IDOK);
+    return TRUE;
+}
+
 INT_PTR CALLBACK ManagerProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
     try {
         if (message == WM_INITDIALOG) {
@@ -85,46 +143,15 @@ INT_PTR CALLBACK ManagerProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lP
             controls(dialog,*state);
             return TRUE;
         }
-        if (HIWORD(wParam) != BN_CLICKED) return FALSE;
-        if (id == IDOK) {
-            state->choice = Intent{};
-        } else if (id == IDC_NAMES_ADD) {
-            const auto name = label(dialog);
-            if (!state->catalog || state->catalog->rows().size() >= Catalog::capacity || !name) {
-                status(dialog,L"Enter a display name without paths or line breaks.");
-                return TRUE;
-            }
-            state->choice = Intent{Kind::add,*name};
-        } else if (id == IDC_NAMES_CREATE) {
-            const auto name = label(dialog);
-            if (!state->catalog || state->catalog->rows().size() >= Catalog::capacity || !name ||
-                !creation::validName(*name)) { status(dialog,L"Enter a valid new vault name."); return TRUE; }
-            state->choice = Intent{Kind::create,*name};
-        } else if (id == IDC_NAMES_REOPEN) {
-            const auto row = selected(dialog,*state);
-            if (!row) return TRUE;
-            state->choice = Intent{Kind::reopen,state->catalog->rows().at(*row).id};
-        } else if (id == IDC_NAMES_FORGET) {
-            const auto row = selected(dialog,*state);
-            if (!row || !state->store) return TRUE;
-            const auto registrationId = state->catalog->rows().at(*row).id;
-            if (MessageBoxW(dialog,L"Forget this saved name only? The vault file will not be changed.",
-                L"Forget vault name",MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
-                const bool removed = state->store->forget(registrationId);
-                refresh(dialog,*state);
-                status(dialog,removed ? L"Forgot the name. The vault file was not changed."
-                                      : L"Could not forget the saved name.");
-            }
-            return TRUE;
-        } else return FALSE;
-        EndDialog(dialog,IDOK);
-        return TRUE;
-    } catch (...) {
-        status(dialog,L"Saved names unavailable. Cancel and try again.");
-        for (int id : {IDC_NAMES_EDIT,IDC_NAMES_LIST,IDC_NAMES_ADD,IDC_NAMES_REOPEN,IDC_NAMES_FORGET,IDC_NAMES_CREATE})
-            EnableWindow(GetDlgItem(dialog,id),FALSE);
-        return TRUE;
+        return HIWORD(wParam) == BN_CLICKED ? buttonCommand(dialog,*state,id) : FALSE;
+    } catch (const std::bad_alloc&) {
+        reportUnavailable(dialog);
+    } catch (const std::filesystem::filesystem_error&) {
+        reportUnavailable(dialog);
+    } catch (const std::length_error&) {
+        reportUnavailable(dialog);
     }
+    return TRUE;
 }
 }
 
@@ -134,7 +161,11 @@ std::optional<Intent> choose(HWND owner) {
         const auto result = DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_NAMES),
             owner,ManagerProc,std::bit_cast<LPARAM>(&state));
         if (result == IDOK) return state.choice;
-    } catch (...) {
+    } catch (const std::bad_alloc&) {
+        MessageBoxW(owner,L"Saved names could not be opened.",L"CommonSafe",MB_ICONERROR);
+    } catch (const std::filesystem::filesystem_error&) {
+        MessageBoxW(owner,L"Saved names could not be opened.",L"CommonSafe",MB_ICONERROR);
+    } catch (const std::length_error&) {
         MessageBoxW(owner,L"Saved names could not be opened.",L"CommonSafe",MB_ICONERROR);
     }
     return {};
@@ -146,7 +177,11 @@ bool finish(const Intent& intent, bool readOnly) {
         if (!readOnly) return false;
         const auto store = Store::appData();
         return store && store->finish(intent,readOnly);
-    } catch (...) {
+    } catch (const std::bad_alloc&) {
+        return false;
+    } catch (const std::filesystem::filesystem_error&) {
+        return false;
+    } catch (const std::length_error&) {
         return false;
     }
 }

@@ -57,6 +57,7 @@ $label = 'CS82-ordinary-' + [guid]::NewGuid().ToString('N').Substring(0,8)
 $catalog = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'CommonSafe/VaultDisplayNames.v1'
 if (Test-Path -LiteralPath $catalog) { throw 'Expected fresh hosted registration state' }
 $publicCorpusKey = 'commonsafe-corpus'
+$originalCorpusTitle = 'Caf' + [char]0x00e9 + ' & ' + [char]0x96ea
 
 function Assert-Unchanged {
     if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne $hash) {
@@ -75,12 +76,12 @@ function Wait-Condition($Check, $Description) {
 }
 function Get-AppRoot {
     $app.Refresh()
-    if (!$app.MainWindowHandle.ToInt64()) { return }
+    if (-not $app.MainWindowHandle.ToInt64()) { return }
     $root = [AutomationElement]::FromHandle($app.MainWindowHandle)
     if ($root.Current.ProcessId -eq $app.Id -and $root.Current.Name -ceq 'Commonsafe') { $root }
 }
 function Find-OwnedElement($Parent, $Property, $Value) {
-    if (!$Parent) { return }
+    if (-not $Parent) { return }
     $element = $Parent.FindFirst([TreeScope]::Descendants,[PropertyCondition]::new($Property,$Value))
     if ($element -and $element.Current.ProcessId -ne $app.Id) { throw 'Unexpected UI process' }
     return $element
@@ -92,9 +93,9 @@ function Wait-Dialog($Title, $Owner = $null) {
     Wait-Condition -Description $Title -Check {
         $root = Get-AppRoot
         $parent = if ($Owner) { $Owner } else { $root }
-        if (!$parent -or !$root) { return }
+        if (-not $parent -or -not $root) { return }
         $dialog = Find-OwnedElement -Parent $root -Property ([AutomationElement]::NameProperty) -Value $Title
-        if (!$dialog -and $Owner) {
+        if (-not $dialog -and $Owner) {
             $dialog = Find-OwnedElement -Parent $Owner -Property ([AutomationElement]::NameProperty) -Value $Title
         }
         if ($dialog -and $dialog.Current.ClassName -eq '#32770' -and
@@ -112,7 +113,7 @@ function Wait-Control($Parent, $Id, $Class) {
             [AutomationElement]::FromHandle($direct)
         } else { Find-ControlId -Parent $Parent -Id $Id }
         if ($item -and $item.Current.ProcessId -ne $app.Id) { throw 'Unexpected UI process' }
-        if (!$item) { return }
+        if (-not $item) { return }
         $hwnd = $item.Current.NativeWindowHandle
         if ($hwnd -and [OrdinaryNamesTest]::IsChild($Parent.Current.NativeWindowHandle,$hwnd) -and
             [OrdinaryNamesTest]::GetDlgCtrlID($hwnd) -eq $Id -and
@@ -128,7 +129,7 @@ function Invoke-ControlButton($Parent, $Id) {
     }
 }
 function Invoke-Edit($Element, $Value) {
-    if (!$Element -or $Element.Current.ProcessId -ne $app.Id -or !$Element.Current.IsEnabled -or
+    if (-not $Element -or $Element.Current.ProcessId -ne $app.Id -or -not $Element.Current.IsEnabled -or
         [OrdinaryNamesTest]::NativeClass($Element.Current.NativeWindowHandle) -cne 'Edit' -or
         [OrdinaryNamesTest]::SendMessage($Element.Current.NativeWindowHandle,12,0,$Value) -eq [IntPtr]::Zero) {
         throw 'Native fictional input unavailable'
@@ -179,7 +180,7 @@ function Invoke-Picker($Cancel = $false, $Path = $fixture, $ExpectedEntries = $t
     }
     $edit = Wait-Condition -Description 'native filename edit' -Check {
         $control = Find-ControlId -Parent $picker -Id 'FileNameControlHost'
-        if (!$control) { $control = Find-ControlId -Parent $picker -Id 1148 }
+        if (-not $control) { $control = Find-ControlId -Parent $picker -Id 1148 }
         if ($control -and $control.Current.ClassName -eq 'Edit') { $control }
         elseif ($control) {
             Find-OwnedElement -Parent $control -Property ([AutomationElement]::ClassNameProperty) -Value 'Edit'
@@ -199,9 +200,9 @@ function Invoke-Picker($Cancel = $false, $Path = $fixture, $ExpectedEntries = $t
     $lockButton = Wait-Control -Parent $root -Id 1002 -Class 'Button'
     if ($lockButton.Current.Name.Replace('&','') -cne 'Lock vault') { throw 'Vault did not unlock' }
     $tree = Find-ControlId -Parent $root -Id 1006
-    if (!$tree -or !$tree.Current.IsEnabled) { throw 'Actual ordinary entry tree was unavailable' }
+    if (-not $tree -or -not $tree.Current.IsEnabled) { throw 'Actual ordinary entry tree was unavailable' }
     $count = [OrdinaryNamesTest]::SendMessage($tree.Current.NativeWindowHandle,0x1105,0,$null).ToInt64()
-    if (($ExpectedEntries -and $count -le 0) -or (!$ExpectedEntries -and $count -ne 0)) {
+    if (($ExpectedEntries -and $count -le 0) -or (-not $ExpectedEntries -and $count -ne 0)) {
         throw 'Unexpected ordinary fixture entry count'
     }
     Assert-Unchanged
@@ -212,7 +213,7 @@ function Invoke-Lock {
 }
 function Invoke-Close {
     Invoke-ControlButton -Parent (Get-AppRoot) -Id 2
-    if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Normal app close failed' }
+    if (-not $app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Normal app close failed' }
 }
 
 foreach ($phase in 'register','reopen','forgotten') {
@@ -257,7 +258,7 @@ foreach ($phase in 'register','reopen','forgotten') {
         }
         Invoke-Close
     } finally {
-        if (!$app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
+        if (-not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
         $app.Dispose()
         Assert-Unchanged
     }
@@ -269,13 +270,7 @@ function Invoke-CreateName($Manager) {
     Invoke-Edit -Element $edit -Value $label
     Invoke-ControlButton -Parent $Manager -Id 1118
 }
-function Invoke-CreateFolder($Directory, $Cancel = $false) {
-    $folder = Wait-Dialog -Title 'Choose local folder for new vault'
-    if ($Cancel) {
-        Invoke-ControlButton -Parent $folder -Id 2
-        Wait-Status -Text 'Selection cancelled. No saved names changed.'
-        return
-    }
+function Write-FolderPickerDiagnostic($Folder) {
     # IFileDialog's FOS_PICKFOLDERS control identity is different from GetOpenFileName.
     $observed = @($folder.FindAll([TreeScope]::Descendants,[PropertyCondition]::new(
         [AutomationElement]::ClassNameProperty,'Edit')) | Where-Object { $_.Current.ProcessId -eq $app.Id })
@@ -285,7 +280,8 @@ function Invoke-CreateFolder($Directory, $Cancel = $false) {
             [OrdinaryNamesTest]::IsWindowVisible($item.Current.NativeWindowHandle),
             ($item.Current.Name -in 'Folder:','Folder','File name:','File name'))
     }
-    $edit = Wait-Condition -Description 'native directory edit' -Check {
+}
+function Find-FolderPickerEdit($Folder) {
         foreach ($identity in 'FileNameControlHost','1148','1152') {
             $control = Find-ControlId -Parent $folder -Id $identity
             if ($control -and $control.Current.ClassName -eq 'Edit') { return $control }
@@ -301,7 +297,16 @@ function Invoke-CreateFolder($Directory, $Cancel = $false) {
             $name = $candidate.Current.Name
             if ($name -in 'Folder:','Folder','File name:','File name') { return $candidate }
         }
+}
+function Invoke-CreateFolder($Directory, $Cancel = $false) {
+    $folder = Wait-Dialog -Title 'Choose local folder for new vault'
+    if ($Cancel) {
+        Invoke-ControlButton -Parent $folder -Id 2
+        Wait-Status -Text 'Selection cancelled. No saved names changed.'
+        return
     }
+    Write-FolderPickerDiagnostic -Folder $folder
+    $edit = Wait-Condition -Description 'native directory edit' -Check { Find-FolderPickerEdit -Folder $folder }
     Invoke-Edit -Element $edit -Value $Directory
     Invoke-ControlButton -Parent $folder -Id 1
 }
@@ -342,7 +347,7 @@ try {
     Invoke-CreateFolder -Directory $creationDirectory
     Invoke-CreatePassword -Mismatch $true
     Wait-Status -Text 'New local vault created. Choose its file by name to unlock.'
-    if (!(Test-Path -LiteralPath $createdFile -PathType Leaf)) { throw 'Ordinary new vault was not published' }
+    if (-not (Test-Path -LiteralPath $createdFile -PathType Leaf)) { throw 'Ordinary new vault was not published' }
     $createdBytes = [IO.File]::ReadAllBytes($createdFile)
     if (($createdBytes | Select-Object -First 12) -join ',' -cne '3,217,162,154,103,251,75,181,1,0,4,0') {
         throw 'New vault does not have KDBX 4.1 header'
@@ -363,7 +368,7 @@ try {
     Write-Output 'PASS ordinary creation collision preserved file and name'
     Invoke-Close
 } finally {
-    if (!$app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
+    if (-not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
     $app.Dispose()
 }
 $app = Start-Process -FilePath $executable -WindowStyle Normal -PassThru
@@ -385,7 +390,7 @@ try {
     if ((Get-FileHash -LiteralPath $createdFile -Algorithm SHA256).Hash -ne $createdHash) { throw 'Created file changed' }
     Write-Output 'PASS ordinary creation relaunch, explicit unlock empty vault, lock and Forget unchanged'
 } finally {
-    if (!$app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
+    if (-not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
     $app.Dispose()
 }
 Assert-Unchanged
@@ -396,7 +401,7 @@ function Select-OrdinaryEntry($Title) {
     Invoke-Edit -Element (Wait-Control -Parent $root -Id 1005 -Class 'Edit') -Value $Title
     $tree = Wait-Control -Parent $root -Id 1006 -Class 'SysTreeView32'
     $handle = $tree.Current.NativeWindowHandle
-    $expectedCount = if ($Title -ceq 'Café & 雪') { 3 } else { 2 }
+    $expectedCount = if ($Title -ceq $originalCorpusTitle) { 3 } else { 2 }
     [void](Wait-Condition -Description "expected fictional tree count $expectedCount" -Check {
         [OrdinaryNamesTest]::Query($handle,0x1105,0,0).ToInt32() -eq $expectedCount
     })
@@ -413,18 +418,18 @@ function Select-OrdinaryEntry($Title) {
         }
         $row = [OrdinaryNamesTest]::Query($handle,0x110A,1,$row)
     }
-    if (!$found) { throw 'Expected fictional entry identity not found among duplicate titles' }
+    if (-not $found) { throw 'Expected fictional entry identity not found among duplicate titles' }
     $edit = Wait-Control -Parent $root -Id 1121 -Class 'Button'
     if ([OrdinaryNamesTest]::GetNextDlgTabItem($root.Current.NativeWindowHandle,$handle,$false) -ne
         $edit.Current.NativeWindowHandle) { throw 'Edit copy action missing from native tab order' }
 }
-function Start-CopyDraft($Title,$Name,$Folder,$Password) {
+function Invoke-CopyDraft($Title,$Name,$Folder,$FixtureKey) {
     $root = Get-AppRoot
     Invoke-ControlButton -Parent $root -Id 1121
     Invoke-Edit -Element (Wait-Control -Parent $root -Id 1125 -Class 'Edit') -Value $Title
     Invoke-Edit -Element (Wait-Control -Parent $root -Id 1127 -Class 'Edit') -Value $Folder
     Invoke-Edit -Element (Wait-Control -Parent $root -Id 1129 -Class 'Edit') -Value $Name
-    Invoke-Edit -Element (Wait-Control -Parent $root -Id 1131 -Class 'Edit') -Value $Password
+    Invoke-Edit -Element (Wait-Control -Parent $root -Id 1131 -Class 'Edit') -Value $FixtureKey
 }
 $label = 'CS82-edited-' + [guid]::NewGuid().ToString('N').Substring(0,8)
 $editFolder = Join-Path $env:RUNNER_TEMP ('commonsafe-edit-' + [guid]::NewGuid().ToString('N'))
@@ -437,14 +442,14 @@ try {
     if ((Get-NameCount -Manager $manager) -ne 0) { throw 'Expected empty names before copy editing' }
     Invoke-ControlButton -Parent $manager -Id 1
     Invoke-Picker
-    Select-OrdinaryEntry -Title 'Café & 雪'
-    Start-CopyDraft -Title 'Discarded change' -Name $label -Folder $editFolder -Password $publicCorpusKey
+    Select-OrdinaryEntry -Title $originalCorpusTitle
+    Invoke-CopyDraft -Title 'Discarded change' -Name $label -Folder $editFolder -FixtureKey $publicCorpusKey
     Invoke-ControlButton -Parent (Get-AppRoot) -Id 1133
     Wait-Status -Text 'Edit cancelled. Original unchanged.'
     if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Cancelled edit left a file' }
     Assert-Unchanged
     Write-Output 'PASS ordinary native edit cancel leaves original and destination unchanged'
-    Start-CopyDraft -Title 'Locked draft' -Name $label -Folder $editFolder -Password $publicCorpusKey
+    Invoke-CopyDraft -Title 'Locked draft' -Name $label -Folder $editFolder -FixtureKey $publicCorpusKey
     Invoke-Lock
     if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Lock published a draft' }
     $root = Get-AppRoot
@@ -457,8 +462,8 @@ try {
     $manager = Open-Manager
     Invoke-ControlButton -Parent $manager -Id 1
     Invoke-Picker
-    Select-OrdinaryEntry -Title 'Café & 雪'
-    Start-CopyDraft -Title 'Wrong master key' -Name $label -Folder $editFolder -Password ([guid]::NewGuid().ToString())
+    Select-OrdinaryEntry -Title $originalCorpusTitle
+    Invoke-CopyDraft -Title 'Wrong master key' -Name $label -Folder $editFolder -FixtureKey ([guid]::NewGuid().ToString())
     Invoke-ControlButton -Parent (Get-AppRoot) -Id 1132
     Wait-Status -Text 'Could not save copy. Original unchanged.'
     if ((Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 0) { throw 'Wrong master key published output' }
@@ -466,12 +471,12 @@ try {
     $manager = Open-Manager
     Invoke-ControlButton -Parent $manager -Id 1
     Invoke-Picker
-    Select-OrdinaryEntry -Title 'Café & 雪'
+    Select-OrdinaryEntry -Title $originalCorpusTitle
     Write-Output 'PASS actual ordinary edit lock clears draft, wrong key refuses publication, valid reopen permits retry'
-    Start-CopyDraft -Title 'Garden updated' -Name $label -Folder $editFolder -Password $publicCorpusKey
+    Invoke-CopyDraft -Title 'Garden updated' -Name $label -Folder $editFolder -FixtureKey $publicCorpusKey
     Invoke-ControlButton -Parent (Get-AppRoot) -Id 1132
     Wait-Status -Text 'Encrypted copy saved. Reopen its name to verify.'
-    if (!(Test-Path -LiteralPath $editedFile -PathType Leaf)) { throw 'Encrypted edited copy not published' }
+    if (-not (Test-Path -LiteralPath $editedFile -PathType Leaf)) { throw 'Encrypted edited copy not published' }
     $copyHash = (Get-FileHash -LiteralPath $editedFile -Algorithm SHA256).Hash
     if ($copyHash -eq $hash -or (Get-ChildItem -LiteralPath $editFolder -Force).Count -ne 1) {
         throw 'Edited copy not independently encrypted or left staging'
@@ -487,8 +492,8 @@ try {
     $manager = Open-Manager
     Invoke-ControlButton -Parent $manager -Id 1
     Invoke-Picker
-    Select-OrdinaryEntry -Title 'Café & 雪'
-    Start-CopyDraft -Title 'Do not replace' -Name $label -Folder $editFolder -Password $publicCorpusKey
+    Select-OrdinaryEntry -Title $originalCorpusTitle
+    Invoke-CopyDraft -Title 'Do not replace' -Name $label -Folder $editFolder -FixtureKey $publicCorpusKey
     Invoke-ControlButton -Parent (Get-AppRoot) -Id 1132
     Wait-Status -Text 'A copy with that name exists. No files changed.'
     if ((Get-FileHash -LiteralPath $editedFile -Algorithm SHA256).Hash -ne $copyHash -or
@@ -505,7 +510,7 @@ try {
     if ((Get-FileHash -LiteralPath $editedFile -Algorithm SHA256).Hash -ne $copyHash) { throw 'Copy changed after Forget' }
     Write-Output 'PASS ordinary edit collision, verified source unchanged, confirmed Forget leaves copy unchanged'
 } finally {
-    if (!$app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
+    if (-not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(5000) }
     $app.Dispose()
 }
 Assert-Unchanged

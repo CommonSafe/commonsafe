@@ -5,7 +5,7 @@
 #include <string_view>
 #include <vector>
 #include <utility>
-#include <windows.h>
+#include <Windows.h>
 
 namespace registration {
 enum class Kind { once, add, reopen, create };

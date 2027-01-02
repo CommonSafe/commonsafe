@@ -107,7 +107,7 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/commonsafe-ordinary-registration.xcresult" test
           xcrun xcresulttool get test-results summary \
             --path "$RUNNER_TEMP/commonsafe-ordinary-registration.xcresult" --format json | \
-            python3 ci/native-runner-study/check_test_results.py 3
+            python3 ci/native-runner-study/check_test_results.py 4
   windows-ordinary-registration:
     if: inputs.ordinary_vaults
     runs-on: windows-2022

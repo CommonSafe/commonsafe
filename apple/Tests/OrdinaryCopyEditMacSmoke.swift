@@ -30,9 +30,6 @@ final class OrdinaryCopyEditMacSmoke: XCTestCase {
         app.buttons["Cancel"].click()
         XCTAssertTrue(app.staticTexts["Café & 雪"].waitForExistence(timeout: 5))
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
-        try verifyRejectedSave(app, folder: folder, output: output, label: label)
-        XCTAssertEqual(try Data(contentsOf: source), original)
-        try verifyLockDiscardsDraft(app, folder: folder, output: output, source: source)
         try beginEdit(app, folder: folder)
         try saveDraft(app, label: label)
         XCTAssertTrue(app.staticTexts["Café & 雪"].waitForExistence(timeout: 5))
@@ -43,6 +40,34 @@ final class OrdinaryCopyEditMacSmoke: XCTestCase {
         try reopenCopy(app, label: label, output: output)
         XCTAssertEqual(try Data(contentsOf: source), original)
         XCTAssertEqual(try Data(contentsOf: output), copy)
+    }
+
+    func testWrongKeyAndLockDiscardOrdinaryDraft() throws {
+        continueAfterFailure = false
+        let corpus = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "4.1-aes-argon2id", withExtension: "kdbx"))
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CS82-recovery-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent(corpus.lastPathComponent)
+        try FileManager.default.copyItem(at: corpus, to: source)
+        let original = try Data(contentsOf: source)
+        let label = "CS82-rejected-copy"
+        let output = folder.appendingPathComponent(label + ".kdbx")
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        let choose = app.buttons["Choose vault…"]
+        if !choose.waitForExistence(timeout: 3) { app.typeKey("n", modifierFlags: .command) }
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        try OrdinaryMacPicker.selectFile(app, choose: choose, fixture: source)
+        try unlockEntry(app, title: "Café & 雪")
+        try verifyRejectedSave(app, folder: folder, output: output, label: label)
+        try verifyLockDiscardsDraft(app, folder: folder, output: output, source: source)
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        app.buttons["Lock vault"].click()
     }
 
     private func unlockEntry(_ app: XCUIApplication, title: String) throws {

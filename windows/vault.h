@@ -256,6 +256,7 @@ private:
     uint64_t session = 0;
     bool active = false;
     std::shared_ptr<const std::vector<uint8_t>> sourceCiphertext;
+    void captureCopySource(std::vector<uint8_t>&& database);
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
     bool customFieldsCurrent(const DraftCustomFields& expected) const;
     bool organizationCurrent(const DraftOrganization& expected) const;

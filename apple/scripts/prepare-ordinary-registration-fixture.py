@@ -59,6 +59,21 @@ def local_download_candidates(device: Path) -> list[Path]:
     return [provider / FILENAME, provider / "Downloads" / FILENAME]
 
 
+def prepare_folders(parent: Path, args: argparse.Namespace) -> None:
+    for wanted, folder in [
+        (args.prepare_creation_folder, "CS82-creation-destination"),
+        (args.prepare_edit_folder, "CS82-edit-destination"),
+    ]:
+        if wanted:
+            target = parent / folder
+            target.mkdir(mode=0o700, exist_ok=True)
+            if target.is_symlink() or not target.is_dir() or any(target.iterdir()):
+                raise ValueError(
+                    "Expected an empty dedicated folder; refusing to overwrite or clean it"
+                )
+            print(f"Verified empty dedicated folder: {folder}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("udid", type=lambda value: str(uuid.UUID(value)))
@@ -72,18 +87,7 @@ def main() -> None:
     )
     fixture = source.read_bytes()
     candidates = local_download_candidates(fixture_device(args.udid))
-    for wanted, folder in [
-        (args.prepare_creation_folder, "CS82-creation-destination"),
-        (args.prepare_edit_folder, "CS82-edit-destination"),
-    ]:
-        if wanted:
-            target = candidates[0].parent / folder
-            target.mkdir(mode=0o700, exist_ok=True)
-            if target.is_symlink() or not target.is_dir() or any(target.iterdir()):
-                raise ValueError(
-                    "Expected an empty dedicated folder; refusing to overwrite or clean it"
-                )
-            print(f"Verified empty dedicated folder: {folder}")
+    prepare_folders(candidates[0].parent, args)
     existing = [path for path in candidates if path.exists() or path.is_symlink()]
     if len(existing) > 1:
         raise ValueError(

@@ -10,7 +10,7 @@
 #include <new>
 #include <objbase.h>
 #include <utility>
-#include <windows.h>
+#include <Windows.h>
 
 namespace creation {
 namespace {
@@ -30,7 +30,7 @@ struct Snapshot {
 
 bool stopped(std::atomic_bool* cancelled) { return cancelled && cancelled->load(); }
 
-void collect(void* context, const uint8_t* bytes, size_t length) noexcept {
+void collect(auto* context, const uint8_t* bytes, size_t length) noexcept {
     auto& out = *static_cast<Snapshot*>(context);
     if (out.failed || !out.data.empty() || !bytes || length == 0 || length > commonsafe_max_database_bytes()) {
         out.failed = true;
@@ -38,7 +38,9 @@ void collect(void* context, const uint8_t* bytes, size_t length) noexcept {
     }
     try {
         out.data.assign(bytes,bytes+length);
-    } catch (...) {
+    } catch (const std::bad_alloc&) {
+        out.failed = true;
+    } catch (const std::length_error&) {
         out.failed = true;
     }
 }
@@ -56,15 +58,14 @@ std::optional<std::wstring> resolved(HANDLE handle) {
 
 bool localDirectory(HANDLE handle, std::wstring_view path) {
     BY_HANDLE_FILE_INFORMATION info{};
-    std::array<wchar_t,32> format{};
-    if (!GetFileInformationByHandle(handle,&info) ||
+    if (std::array<wchar_t,32> format{}; !GetFileInformationByHandle(handle,&info) ||
         !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
         (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
         !GetVolumeInformationByHandleW(handle,nullptr,0,nullptr,nullptr,nullptr,format.data(),
                                       static_cast<DWORD>(format.size())) ||
         std::wstring_view(format.data()) != L"NTFS") return false;
     // Reject network filesystems, device names and non-DOS volume aliases.
-    if (path.size() < 7 || path.substr(0,4) != L"\\\\?\\" ||
+    if (path.size() < 7 || !path.starts_with(LR"(\\?\)") ||
         path[5] != L':' || path[6] != L'\\') return false;
     const std::wstring drive(path.substr(4,3));
     return GetDriveTypeW(drive.c_str()) == DRIVE_FIXED;
@@ -78,8 +79,7 @@ bool pinAncestors(std::wstring_view path, std::vector<std::unique_ptr<File>>& pi
         auto dir = std::make_unique<File>(CreateFileW(prefix.c_str(),FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ | FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-        BY_HANDLE_FILE_INFORMATION details{};
-        if (!dir->valid() || !GetFileInformationByHandle(dir->value,&details) ||
+        if (BY_HANDLE_FILE_INFORMATION details{}; !dir->valid() || !GetFileInformationByHandle(dir->value,&details) ||
             !(details.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
             (details.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
         pins.push_back(std::move(dir));
@@ -118,9 +118,10 @@ Result abortStage(HANDLE handle, Result reason) {
 }
 
 Result renameNew(HANDLE stage, const std::wstring& name) {
+    using enum Result;
     const auto size = offsetof(FILE_RENAME_INFO,FileName) + (name.size()+1)*sizeof(wchar_t);
-    std::unique_ptr<void,decltype(&std::free)> storage(std::malloc(size),std::free);
-    if (!storage) return abortStage(stage,Result::unavailable);
+    std::unique_ptr<std::byte[]> storage(new (std::nothrow) std::byte[size]);
+    if (!storage) return abortStage(stage,unavailable);
     auto* info = new (storage.get()) FILE_RENAME_INFO{};
     info->ReplaceIfExists = FALSE;
     info->RootDirectory = nullptr;
@@ -129,14 +130,34 @@ Result renameNew(HANDLE stage, const std::wstring& name) {
     if (!SetFileInformationByHandle(stage,FileRenameInfo,info,static_cast<DWORD>(size))) {
         const auto code = GetLastError();
         const auto reason = code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS
-            ? Result::collision : Result::unavailable;
+            ? collision : unavailable;
         return abortStage(stage,reason);
     }
     try {
         const auto published = resolved(stage);
         return published && _wcsicmp(published->c_str(),name.c_str()) == 0 && FlushFileBuffers(stage)
-            ? Result::created : Result::uncertain;
-    } catch (...) { return Result::uncertain; }
+            ? created : uncertain;
+    } catch (const std::bad_alloc&) { return uncertain; }
+    catch (const std::length_error&) { return uncertain; }
+}
+
+Result publishPinned(const std::wstring& parentPath, const std::wstring& filename,
+                     const std::vector<uint8_t>& bytes, std::atomic_bool* cancelled) {
+    if (stopped(cancelled)) return Result::cancelled;
+    const auto stage = stageName();
+    if (!stage) return Result::unavailable;
+    const auto stagePath = std::filesystem::path(parentPath) / *stage;
+    const auto target = std::filesystem::path(parentPath) / filename;
+    File file(CreateFileW(stagePath.c_str(),GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES,FILE_SHARE_READ,
+        nullptr,CREATE_NEW,FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH,nullptr));
+    if (!file.valid()) return Result::unavailable;
+    if (BY_HANDLE_FILE_INFORMATION details{}; !GetFileInformationByHandle(file.value,&details) ||
+        (details.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        details.nNumberOfLinks != 1) return abortStage(file.value,Result::unavailable);
+    if (!writeSnapshot(file.value,bytes,cancelled) || stopped(cancelled)) {
+        return abortStage(file.value,stopped(cancelled) ? Result::cancelled : Result::unavailable);
+    }
+    return renameNew(file.value,target.native());
 }
 
 Result publish(const std::filesystem::path& directory, const std::wstring& filename,
@@ -147,37 +168,23 @@ Result publish(const std::filesystem::path& directory, const std::wstring& filen
     if (!parent.valid()) return Result::unavailable;
     const auto parentPath = resolved(parent.value);
     if (!parentPath || !localDirectory(parent.value,*parentPath)) return Result::unavailable;
-    std::vector<std::unique_ptr<File>> ancestry;
-    if (!pinAncestors(*parentPath,ancestry) || resolved(parent.value) != parentPath) return Result::unavailable;
-    if (stopped(cancelled)) return Result::cancelled;
-    const auto stage = stageName();
-    if (!stage) return Result::unavailable;
-    const auto stagePath = std::filesystem::path(*parentPath) / *stage;
-    const auto target = std::filesystem::path(*parentPath) / filename;
-    File file(CreateFileW(stagePath.c_str(),GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES,FILE_SHARE_READ,
-        nullptr,CREATE_NEW,FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH,nullptr));
-    if (!file.valid()) return Result::unavailable;
-    BY_HANDLE_FILE_INFORMATION details{};
-    if (!GetFileInformationByHandle(file.value,&details) ||
-        (details.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-        details.nNumberOfLinks != 1) return abortStage(file.value,Result::unavailable);
-    if (!writeSnapshot(file.value,bytes,cancelled) || stopped(cancelled)) {
-        return abortStage(file.value,stopped(cancelled) ? Result::cancelled : Result::unavailable);
+    if (std::vector<std::unique_ptr<File>> ancestry; pinAncestors(*parentPath,ancestry) &&
+        resolved(parent.value) == parentPath) {
+        return publishPinned(*parentPath,filename,bytes,cancelled);
     }
-    return renameNew(file.value,target.native());
+    return Result::unavailable;
 }
 }
 
 bool validName(std::wstring_view name) {
-    const auto normalized = registration::Catalog::normalized(name);
-    if (!normalized || *normalized != name || name.front() == L'.' || name.back() == L'.' ||
+    if (const auto normalized = registration::Catalog::normalized(name); !normalized || *normalized != name || name.front() == L'.' || name.back() == L'.' ||
         name.find_first_of(L"<>\"|?*") != std::wstring_view::npos) return false;
     std::wstring base(name.substr(0,name.find(L'.')));
     std::transform(base.begin(),base.end(),base.begin(),[](wchar_t ch) {
         return ch >= L'a' && ch <= L'z' ? static_cast<wchar_t>(ch-L'a'+L'A') : ch;
     });
     if (base == L"CON" || base == L"PRN" || base == L"AUX" || base == L"NUL") return false;
-    if (base.size() == 4 && (base.substr(0,3) == L"COM" || base.substr(0,3) == L"LPT")) {
+    if (base.size() == 4 && (base.starts_with(L"COM") || base.starts_with(L"LPT"))) {
         if (base.back() >= L'1' && base.back() <= L'9') return false;
         if (base.back() == 0x00B9 || base.back() == 0x00B2 || base.back() == 0x00B3) return false;
     }
@@ -191,32 +198,40 @@ Result createNew(const std::filesystem::path& directory, std::wstring_view name,
     try {
         Snapshot snapshot;
         const auto status = commonsafe_create_empty(password,length,cancelled,
-            [](void* context) -> int32_t { return stopped(static_cast<std::atomic_bool*>(context)) ? 1 : 0; },
+            [](auto* context) { return stopped(static_cast<std::atomic_bool*>(context)) ? 1 : 0; },
             &snapshot,collect);
         if (stopped(cancelled)) return Result::cancelled;
         if (status != 0 || snapshot.failed || snapshot.data.empty()) return Result::unavailable;
         return publish(directory,std::wstring(name)+L".kdbx",snapshot.data,cancelled);
-    } catch (...) {
+    } catch (const std::bad_alloc&) {
+        return Result::unavailable;
+    } catch (const std::filesystem::filesystem_error&) {
+        return Result::unavailable;
+    } catch (const std::length_error&) {
         return Result::unavailable;
     }
 }
-Result editCopy(const std::filesystem::path& directory, std::wstring_view name, const VaultCopySource& source,
-                const EntryId& id, uint32_t field, const uint8_t* value, size_t valueLength,
-                const uint8_t* password, size_t length, std::atomic_bool* cancelled) {
-    if (!validName(name) || !source.ciphertext || !password || length == 0 || length > 4096)
+Result editCopy(const std::filesystem::path& directory, std::wstring_view name,
+                const CopyEditRequest& request, std::atomic_bool* cancelled) {
+    if (!validName(name) || !request.source.ciphertext || !request.password ||
+        request.passwordLength == 0 || request.passwordLength > 4096)
         return Result::invalid;
     if (stopped(cancelled)) return Result::cancelled;
     try {
         Snapshot snapshot;
-        const auto& original = *source.ciphertext;
-        const auto status = commonsafe_edit_copy(source.session,original.data(),original.size(),password,length,
-            id.data(),field,value,valueLength,cancelled,
-            [](void* context) -> int32_t { return stopped(static_cast<std::atomic_bool*>(context)) ? 1 : 0; },
+        const auto& original = *request.source.ciphertext;
+        const auto status = commonsafe_edit_copy(request.source.session,original.data(),original.size(),
+            request.password,request.passwordLength,request.id.data(),request.field,request.value,request.valueLength,cancelled,
+            [](auto* context) { return stopped(static_cast<std::atomic_bool*>(context)) ? 1 : 0; },
             &snapshot,collect);
         if (stopped(cancelled)) return Result::cancelled;
         if (status != 0 || snapshot.failed || snapshot.data.empty()) return Result::unavailable;
         return publish(directory,std::wstring(name)+L".kdbx",snapshot.data,cancelled);
-    } catch (...) {
+    } catch (const std::bad_alloc&) {
+        return Result::unavailable;
+    } catch (const std::filesystem::filesystem_error&) {
+        return Result::unavailable;
+    } catch (const std::length_error&) {
         return Result::unavailable;
     }
 }

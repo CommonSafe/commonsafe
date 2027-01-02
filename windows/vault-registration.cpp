@@ -2,9 +2,10 @@
 #include "resource.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <memory>
 #include <objbase.h>
-#include <shlobj.h>
+#include <ShlObj.h>
 #include <utility>
 
 namespace registration {
@@ -136,8 +137,7 @@ std::optional<Catalog> Catalog::decode(std::string_view bytes) {
         const auto tab = line.find(L'\t');
         if (tab == std::wstring_view::npos) return {};
         const auto name = line.substr(tab+1);
-        const auto normalizedName = normalized(name);
-        if (!normalizedName || *normalizedName != name ||
+        if (const auto normalizedName = normalized(name); !normalizedName || *normalizedName != name ||
             !catalog.add({std::wstring(line.substr(0,tab)),std::wstring(name)})) return {};
         rest.remove_prefix(end+1);
     }
@@ -147,7 +147,8 @@ std::optional<Catalog> Catalog::decode(std::string_view bytes) {
 std::optional<Store> Store::appData() {
     PWSTR directory = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&directory))) return {};
-    const std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> owner(directory,CoTaskMemFree);
+    const auto release = [](wchar_t* value) { CoTaskMemFree(value); };
+    const std::unique_ptr<wchar_t,decltype(release)> owner(directory,release);
     return Store(std::filesystem::path(owner.get()) / L"CommonSafe");
 }
 
@@ -164,11 +165,11 @@ std::optional<Catalog> Store::load() const {
         nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if (file.value == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND) return Catalog{};
     LARGE_INTEGER size{};
-    if (!file.regular() || !GetFileSizeEx(file.value,&size) || size.QuadPart <= 0 ||
-        size.QuadPart > static_cast<LONGLONG>(Catalog::maximumBytes)) return {};
-    std::string bytes(static_cast<size_t>(size.QuadPart),'\0');
-    DWORD count{};
-    if (!ReadFile(file.value,bytes.data(),static_cast<DWORD>(bytes.size()),&count,nullptr) ||
+    if (!file.regular() || !GetFileSizeEx(file.value,&size)) return {};
+    const auto length = std::bit_cast<LONGLONG>(size);
+    if (length <= 0 || length > static_cast<LONGLONG>(Catalog::maximumBytes)) return {};
+    std::string bytes(static_cast<size_t>(length),'\0');
+    if (DWORD count{}; !ReadFile(file.value,bytes.data(),static_cast<DWORD>(bytes.size()),&count,nullptr) ||
         count != bytes.size()) return {};
     return Catalog::decode(bytes);
 }
@@ -193,22 +194,26 @@ bool Store::publish(const Catalog& catalog) const {
 }
 
 bool Store::finish(const Intent& intent, bool readOnly) const {
-    if (intent.kind == Kind::once) return true;
-    if (intent.kind == Kind::create || !readOnly || !ensureDirectory()) return false;
-    auto lock = acquireLock(root);
-    if (!lock.regular()) return false;
-    auto catalog = load();
-    if (!catalog) return false;
-    if (intent.kind == Kind::reopen) return catalog->contains(intent.value);
-    const auto id = newId();
-    return id && catalog->add({*id,intent.value}) && publish(*catalog);
+    using enum Kind;
+    if (intent.kind == once) return true;
+    if (intent.kind == create || !readOnly || !ensureDirectory()) return false;
+    // Keep the exclusive metadata lock alive throughout read-modify-publish.
+    if (auto lock = acquireLock(root); lock.regular()) {
+        auto catalog = load();
+        if (!catalog) return false;
+        if (intent.kind == reopen) return catalog->contains(intent.value);
+        const auto id = newId();
+        return id && catalog->add({*id,intent.value}) && publish(*catalog);
+    }
+    return false;
 }
 
 bool Store::forget(std::wstring_view id) const {
     if (!ensureDirectory()) return false;
-    auto lock = acquireLock(root);
-    if (!lock.regular()) return false;
-    auto catalog = load();
-    return catalog && catalog->forget(id) && publish(*catalog);
+    if (auto lock = acquireLock(root); lock.regular()) {
+        auto catalog = load();
+        return catalog && catalog->forget(id) && publish(*catalog);
+    }
+    return false;
 }
 }

@@ -200,8 +200,12 @@ struct OrdinaryVaultMatrixHeadless {
         precondition(matches.allSatisfy { $0.title == "Café & 雪" }, profile)
         let firstDetails = session.details(for: first)
         let secondDetails = session.details(for: second)
-        precondition(firstDetails?.username == " first <user> " &&
-                     firstDetails?.url == "https://fixture.example/?a=1&b=2", profile)
+        var fixtureURL = URLComponents()
+        fixtureURL.scheme = "https"
+        fixtureURL.host = "fixture.example"
+        fixtureURL.path = "/"
+        fixtureURL.queryItems = [URLQueryItem(name: "a", value: "1"), URLQueryItem(name: "b", value: "2")]
+        precondition(firstDetails?.username == " first <user> " && firstDetails?.url == fixtureURL.string, profile)
         precondition(secondDetails?.username == "" && secondDetails?.url == "", profile)
         let unchanged = try Data(contentsOf: url)
         precondition(unchanged == original, profile)

@@ -6,12 +6,23 @@
 #include <iostream>
 #include <iterator>
 #include <objbase.h>
+#include <ShlObj.h>
+#include <memory>
 #include <stdexcept>
 
 namespace {
+class TestFailure final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 void require(bool yes, const char* message) {
-    if (!yes) throw std::runtime_error(message);
+    if (!yes) throw TestFailure(message);
 }
+
+struct TaskMemory {
+    void operator()(wchar_t* value) const { CoTaskMemFree(value); }
+};
 
 struct Scratch {
     std::filesystem::path root;
@@ -19,9 +30,20 @@ struct Scratch {
         GUID id{};
         std::array<wchar_t,39> text{};
         require(SUCCEEDED(CoCreateGuid(&id)) && StringFromGUID2(id,text.data(),39) == 39,"scratch ID");
-        root = std::filesystem::temp_directory_path() / (std::wstring(L"CommonSafe-names-test-") + text.data());
+        PWSTR local = nullptr;
+        require(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&local)) && local,
+                "private per-user scratch parent");
+        const std::unique_ptr<wchar_t,TaskMemory> parent(local);
+        const auto attributes = GetFileAttributesW(parent.get());
+        require(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                !(attributes & FILE_ATTRIBUTE_REPARSE_POINT),"ordinary private scratch parent");
+        root = std::filesystem::path(parent.get()) / (std::wstring(L"CommonSafe-names-test-") + text.data());
         require(std::filesystem::create_directory(root),"scratch directory");
     }
+    Scratch(const Scratch&) = delete;
+    Scratch& operator=(const Scratch&) = delete;
+    Scratch(Scratch&&) = delete;
+    Scratch& operator=(Scratch&&) = delete;
     ~Scratch() {
         std::error_code error;
         std::filesystem::remove(root / L"VaultDisplayNames.v1",error);
@@ -83,16 +105,16 @@ void checkCopyEdit(const std::filesystem::path& ordinary) {
     id.back() = 11;
     const auto output = scratch.root / L"Edited.kdbx";
     std::atomic_bool cancelled(true);
-    require(creation::editCopy(scratch.root,L"Cancelled",*input,id,COMMONSAFE_FIELD_TITLE,
-        title.data(),title.size(),key.data(),key.size(),&cancelled) == creation::Result::cancelled,
+    require(creation::editCopy(scratch.root,L"Cancelled",{*input,id,COMMONSAFE_FIELD_TITLE,
+        title.data(),title.size(),key.data(),key.size()},&cancelled) == creation::Result::cancelled,
         "cancelled copy refuses output");
     require(!std::filesystem::exists(scratch.root / L"Cancelled.kdbx"),"no cancelled file");
-    require(creation::editCopy(scratch.root,L"Edited",*input,id,COMMONSAFE_FIELD_TITLE,
-        title.data(),title.size(),key.data(),key.size(),nullptr) == creation::Result::created,
+    require(creation::editCopy(scratch.root,L"Edited",{*input,id,COMMONSAFE_FIELD_TITLE,
+        title.data(),title.size(),key.data(),key.size()},nullptr) == creation::Result::created,
         "explicit separate copy saved");
     const auto copy = bytes(output);
-    require(creation::editCopy(scratch.root,L"Edited",*input,id,COMMONSAFE_FIELD_TITLE,
-        title.data(),title.size(),key.data(),key.size(),nullptr) == creation::Result::collision,
+    require(creation::editCopy(scratch.root,L"Edited",{*input,id,COMMONSAFE_FIELD_TITLE,
+        title.data(),title.size(),key.data(),key.size()},nullptr) == creation::Result::collision,
         "cannot replace existing copy");
     require(bytes(output)==copy && bytes(ordinary)==original,"source and existing copy unchanged");
     Vault reopened;
@@ -101,8 +123,8 @@ void checkCopyEdit(const std::filesystem::path& ordinary) {
     require(reopened.browse(changedTitle,entries) && entries.size()==1 && entries.front().id==id,"intended entry changed");
     require(reader.readOnlyRegistration() && reader.browse(changedTitle,entries) && entries.empty(),"reader unchanged");
     reader.lock();
-    require(creation::editCopy(scratch.root,L"Stale",*input,id,COMMONSAFE_FIELD_TITLE,
-        title.data(),title.size(),key.data(),key.size(),nullptr)!=creation::Result::created,
+    require(creation::editCopy(scratch.root,L"Stale",{*input,id,COMMONSAFE_FIELD_TITLE,
+        title.data(),title.size(),key.data(),key.size()},nullptr)!=creation::Result::created,
         "locked source cannot write a copy");
     require(!std::filesystem::exists(scratch.root / L"Stale.kdbx"),"stale file absent");
 }
@@ -116,7 +138,7 @@ void checkCatalog() {
     require(!Catalog::normalized(L"bad\nname"),"newline refused");
     require(!Catalog::normalized(L"   "),"blank refused");
     require(!Catalog::normalized(std::wstring(129,L'x')),"length limit");
-    require(Catalog::normalized(L"Garden \u96EA").has_value(),"Unicode name");
+    require(Catalog::normalized(std::wstring(L"Garden ") + static_cast<wchar_t>(0x96EA)).has_value(),"Unicode name");
     const auto encoded = catalog.encode();
     require(encoded.has_value(),"serialize");
     const auto decoded = Catalog::decode(*encoded);

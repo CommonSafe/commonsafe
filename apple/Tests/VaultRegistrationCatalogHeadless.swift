@@ -84,7 +84,8 @@ struct VaultRegistrationCatalogHeadless {
     private static func checkRejections(_ catalog: inout VaultRegistrationCatalog) throws {
         let before = catalog.entries
         try expectFailure { try catalog.register(id: missing, name: "   ") }
-        for invalid in ["/tmp/Garden", "folder\\file", "file:Garden", "a\nb", "a\u{0}b"] {
+        let invalidPath = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("Garden").path
+        for invalid in [invalidPath, "folder\\file", "file:Garden", "a\nb", "a\u{0}b"] {
             try expectFailure { try catalog.register(id: missing, name: invalid) }
         }
         let longName = String(repeating: "a", count: 129)

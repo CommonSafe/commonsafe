@@ -530,8 +530,8 @@ static void SaveCopyEdit(HWND dialog,DialogState& state)
     SetDlgItemTextW(dialog,IDC_STATUS,L"Authenticating and saving separate encrypted copy...");
     try {
         std::thread([work,source,id,field,destination] {
-            work->creationResult=creation::editCopy(destination,work->named->value,*source,id,field,
-                work->copyValue.data(),work->copyLength,work->key.data(),work->keyLength,&work->cancelled);
+            work->creationResult=creation::editCopy(destination,work->named->value,{*source,id,field,
+                work->copyValue.data(),work->copyLength,work->key.data(),work->keyLength},&work->cancelled);
             SecureZeroMemory(work->copyValue.data(),work->copyValue.size());
             SecureZeroMemory(work->key.data(),work->key.size());
             work->finished.store(true,std::memory_order_release);
@@ -853,12 +853,12 @@ static void RequestWindowClose(HWND dialog, DialogState& state)
 static bool ConfirmNewPassword(HWND dialog, const wchar_t* password, int length)
 {
     HWND edit = GetDlgItem(dialog,IDC_PASSWORD_CONFIRM);
-    wchar_t confirmation[1025]{};
+    std::array<wchar_t,1025> confirmation{};
     const int actual = GetWindowTextLengthW(edit);
-    const bool bounded = length > 0 && actual == length && actual < static_cast<int>(ARRAYSIZE(confirmation));
-    const bool same = bounded && GetWindowTextW(edit,confirmation,ARRAYSIZE(confirmation)) == actual &&
-        std::equal(password,password+length,confirmation);
-    SecureZeroMemory(confirmation,sizeof(confirmation));
+    const bool bounded = length > 0 && actual == length && actual < static_cast<int>(confirmation.size());
+    const bool same = bounded && GetWindowTextW(edit,confirmation.data(),static_cast<int>(confirmation.size())) == actual &&
+        std::equal(password,password+length,confirmation.begin());
+    SecureZeroMemory(confirmation.data(),sizeof(confirmation));
     SetWindowTextW(edit,L"");
     SendMessageW(edit,EM_EMPTYUNDOBUFFER,0,0);
     if (!same) SetDlgItemTextW(dialog,IDC_CREATE_STATUS,L"Enter the same nonempty master password twice.");
@@ -934,6 +934,33 @@ static INT_PTR CALLBACK PasswordProc(HWND dialog, UINT message, WPARAM wParam, L
     return FALSE;
 }
 
+static void OpenOrCreateWorker(const std::shared_ptr<UnlockWork>& work, const std::filesystem::path& file)
+{
+    try {
+#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
+        if (work->creationRequested && work->named) {
+            work->creationResult = creation::createNew(file,work->named->value,
+                work->key.data(),work->keyLength,&work->cancelled);
+            SecureZeroMemory(work->key.data(),work->key.size());
+            work->finished.store(true,std::memory_order_release);
+            return;
+        }
+#endif
+        auto vault = std::make_unique<Vault>();
+        if (!work->cancelled.load() &&
+            vault->open(file, work->key.data(), work->keyLength, &work->cancelled) &&
+            !work->cancelled.load()) {
+            work->opened = std::move(vault);
+        }
+    } catch (const std::bad_alloc&) {
+        // Report generic failure on the UI thread.
+    } catch (const std::filesystem::filesystem_error&) {
+        // Report generic failure on the UI thread.
+    }
+    SecureZeroMemory(work->key.data(), work->key.size());
+    work->finished.store(true, std::memory_order_release);
+}
+
 static void OpenVault(HWND dialog, DialogState& state
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
                       , const registration::Intent& intent
@@ -984,29 +1011,7 @@ static void OpenVault(HWND dialog, DialogState& state
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
                 if (creating) file = *folder;
 #endif
-                std::thread([work, file = std::move(file)] {
-                    try {
-#ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
-                        if (work->creationRequested && work->named) {
-                            work->creationResult = creation::createNew(file,work->named->value,
-                                work->key.data(),work->keyLength,&work->cancelled);
-                            SecureZeroMemory(work->key.data(),work->key.size());
-                            work->finished.store(true,std::memory_order_release);
-                            return;
-                        }
-#endif
-                        auto vault = std::make_unique<Vault>();
-                        if (!work->cancelled.load() &&
-                            vault->open(file, work->key.data(), work->keyLength, &work->cancelled) &&
-                            !work->cancelled.load()) {
-                            work->opened = std::move(vault);
-                        }
-                    } catch (...) {
-                        // Report generic failure on the UI thread.
-                    }
-                    SecureZeroMemory(work->key.data(), work->key.size());
-                    work->finished.store(true, std::memory_order_release);
-                }).detach();
+                std::thread(OpenOrCreateWorker,work,std::move(file)).detach();
                 state.pending = std::move(work);
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
                 UpdateDraftControls(dialog, state);
