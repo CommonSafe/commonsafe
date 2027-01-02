@@ -20,22 +20,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         // Wait for the remote folder picker itself, rather than its early host overlay.
         let open = app.buttons["Open"].firstMatch
         XCTAssertTrue(open.waitForExistence(timeout: 10))
-        let cancelLabel = NSPredicate(format: "label == %@", "Cancel")
-        let nativeButtons = app.buttons.matching(cancelLabel)
-        let allCancel = app.descendants(matching: .any).matching(cancelLabel)
-        XCTAssertTrue(allCancel.firstMatch.waitForExistence(timeout: 5))
-        // The iPad picker has a host accessibility placeholder and a separate actual remote button.
-        // Prefer the hittable real button; iPhone may expose an ordinary native Other instead.
-        if let pickerCancel = nativeButtons.allElementsBoundByIndex.first(where: { $0.isHittable }) ??
-            allCancel.allElementsBoundByIndex.first(where: { $0.isHittable }) {
-            pickerCancel.tap()
-        } else {
-            // The compact iPhone sheet can expose only a non-hittable host placeholder.
-            // Dismiss the real sheet using its standard swipe-down gesture.
-            let header = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09))
-            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-            header.press(forDuration: 0.1, thenDragTo: lower)
-        }
+        try OrdinaryMobilePicker.cancel(app)
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         XCTAssertFalse(app.secureTextFields["newVaultPassword"].exists)
     }
@@ -45,7 +30,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         defer { app.terminate() }
-        let label = "CS82-created-native-v1"
+        let label = "CS82-created-" + String(UUID().uuidString.prefix(8))
         try chooseCreationFolder(app)
         try fillCreationForm(app, label: label)
         let success = app.staticTexts["New local vault created. Choose its file by name to unlock."]
@@ -69,7 +54,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", filename)).firstMatch
         XCTAssertTrue(fixture.waitForExistence(timeout: 10) && fixture.isHittable)
         fixture.tap()
-        XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 10))
+        try OrdinaryMobilePicker.finishFileSelection(app, filename: filename)
         let password = app.secureTextFields["masterPassword"]
         XCTAssertTrue(password.waitForExistence(timeout: 5))
         password.tap()
@@ -106,13 +91,19 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         name.tap()
         name.typeText(label)
+        XCTAssertEqual(name.value as? String, label)
         password.tap()
         password.typeText(publicCorpusKey)
         confirmation.tap()
-        confirmation.typeText(String(publicCorpusKey.dropLast()))
+        let mismatched = "wrong"
+        confirmation.typeText(mismatched)
         let submit = app.buttons["Create vault"]
-        XCTAssertFalse(submit.isEnabled)
-        confirmation.typeText(String(publicCorpusKey.suffix(1)) + "\n")
+        // Assert the actual validation message and wait for the disabled accessibility state.
+        XCTAssertTrue(app.staticTexts["Passwords do not match."].waitForExistence(timeout: 5))
+        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: submit)
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed)
+        confirmation.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: mismatched.count))
+        confirmation.typeText(publicCorpusKey + "\n")
         XCTAssertTrue(submit.waitForExistence(timeout: 5) && submit.isEnabled)
         submit.tap()
     }
@@ -127,12 +118,7 @@ final class OrdinaryRegistrationMobileSmoke: XCTestCase {
         let register = app.buttons["Add existing vault…"]
         try prepareName(name, register: register, label: String(label))
         register.tap()
-        let cancel = app.navigationBars.buttons["Cancel"].firstMatch
-        let pickerCancel = cancel.waitForExistence(timeout: 5) ? cancel : app.buttons["Cancel"].firstMatch
-        guard pickerCancel.waitForExistence(timeout: 5), pickerCancel.isHittable else {
-            throw CocoaError(.featureUnsupported)
-        }
-        pickerCancel.tap()
+        try OrdinaryMobilePicker.cancel(app)
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         let predicate = NSPredicate(format: "label BEGINSWITH %@", "Choose file for " + label)
         let registered = app.buttons.matching(predicate).firstMatch

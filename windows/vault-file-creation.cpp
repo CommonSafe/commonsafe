@@ -120,9 +120,16 @@ Result abortStage(HANDLE handle, Result reason) {
 Result renameNew(HANDLE stage, const std::wstring& name) {
     using enum Result;
     const auto size = offsetof(FILE_RENAME_INFO,FileName) + (name.size()+1)*sizeof(wchar_t);
-    std::unique_ptr<std::byte[]> storage(new (std::nothrow) std::byte[size]);
-    if (!storage) return abortStage(stage,unavailable);
-    auto* info = new (storage.get()) FILE_RENAME_INFO{};
+    static_assert(alignof(std::max_align_t) >= alignof(FILE_RENAME_INFO));
+    std::vector<std::max_align_t> storage;
+    try {
+        storage.resize((size + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
+    } catch (const std::bad_alloc&) {
+        return abortStage(stage,unavailable);
+    } catch (const std::length_error&) {
+        return abortStage(stage,unavailable);
+    }
+    auto* info = new (storage.data()) FILE_RENAME_INFO{};
     info->ReplaceIfExists = FALSE;
     info->RootDirectory = nullptr;
     info->FileNameLength = static_cast<DWORD>(name.size()*sizeof(wchar_t));
@@ -141,13 +148,13 @@ Result renameNew(HANDLE stage, const std::wstring& name) {
     catch (const std::length_error&) { return uncertain; }
 }
 
-Result publishPinned(const std::wstring& parentPath, const std::wstring& filename,
+Result publishPinned(const std::filesystem::path& parentPath, const std::wstring& filename,
                      const std::vector<uint8_t>& bytes, std::atomic_bool* cancelled) {
     if (stopped(cancelled)) return Result::cancelled;
     const auto stage = stageName();
     if (!stage) return Result::unavailable;
-    const auto stagePath = std::filesystem::path(parentPath) / *stage;
-    const auto target = std::filesystem::path(parentPath) / filename;
+    const auto stagePath = parentPath / *stage;
+    const auto target = parentPath / filename;
     File file(CreateFileW(stagePath.c_str(),GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES,FILE_SHARE_READ,
         nullptr,CREATE_NEW,FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH,nullptr));
     if (!file.valid()) return Result::unavailable;
@@ -170,7 +177,7 @@ Result publish(const std::filesystem::path& directory, const std::wstring& filen
     if (!parentPath || !localDirectory(parent.value,*parentPath)) return Result::unavailable;
     if (std::vector<std::unique_ptr<File>> ancestry; pinAncestors(*parentPath,ancestry) &&
         resolved(parent.value) == parentPath) {
-        return publishPinned(*parentPath,filename,bytes,cancelled);
+        return publishPinned(std::filesystem::path(*parentPath),filename,bytes,cancelled);
     }
     return Result::unavailable;
 }

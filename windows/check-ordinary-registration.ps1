@@ -124,7 +124,7 @@ function Wait-Control($Parent, $Id, $Class) {
 }
 function Invoke-ControlButton($Parent, $Id) {
     $button = Wait-Control -Parent $Parent -Id $Id -Class 'Button'
-    if (![OrdinaryNamesTest]::PostMessage($button.Current.NativeWindowHandle,0x00F5,0,0)) {
+    if (-not [OrdinaryNamesTest]::PostMessage($button.Current.NativeWindowHandle,0x00F5,0,0)) {
         throw "Could not click control $Id"
     }
 }
@@ -148,8 +148,8 @@ function Select-Name($Manager) {
         [OrdinaryNamesTest]::SendMessage($list,0x018F,-1,$label).ToInt32() -ne 0) {
         throw 'Expected one unselected name'
     }
-    if (![OrdinaryNamesTest]::PostMessage($list,0x0100,0x24,1) -or
-        ![OrdinaryNamesTest]::PostMessage($list,0x0101,0x24,0xC0000001)) { throw 'Name selection failed' }
+    if (-not [OrdinaryNamesTest]::PostMessage($list,0x0100,0x24,1) -or
+        -not [OrdinaryNamesTest]::PostMessage($list,0x0101,0x24,0xC0000001)) { throw 'Name selection failed' }
     [void](Wait-Condition -Description 'explicit selection' -Check {
         [OrdinaryNamesTest]::SendMessage($list,0x0188,0,$null).ToInt32() -eq 0
     })

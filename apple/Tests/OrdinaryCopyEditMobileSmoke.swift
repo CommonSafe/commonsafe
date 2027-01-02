@@ -83,7 +83,7 @@ final class OrdinaryCopyEditMobileSmoke: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", copyFilename)).firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 10) && copy.isHittable)
         copy.tap()
-        XCTAssertTrue(app.staticTexts[copyFilename].waitForExistence(timeout: 10))
+        try OrdinaryMobilePicker.finishFileSelection(app, filename: copyFilename)
         try unlockEntry(app, title: "Café & 雪 updated")
         app.buttons["Lock vault"].tap()
         let forget = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Forget " + label)).firstMatch

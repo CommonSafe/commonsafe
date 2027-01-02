@@ -77,6 +77,7 @@ target_compile_features(vault-registration PUBLIC cxx_std_17 PRIVATE cxx_std_20)
 target_compile_definitions(vault-registration PRIVATE UNICODE _UNICODE NOMINMAX)
 target_link_libraries(vault-registration PUBLIC vault ole32 shell32 uuid)
 add_executable(Commonsafe WIN32 client.cpp client.rc)
+target_compile_features(Commonsafe PRIVATE cxx_std_20)
 target_compile_definitions(Commonsafe PRIVATE UNICODE _UNICODE)
 target_link_libraries(Commonsafe PRIVATE
     vault vault-registration comdlg32 comctl32 wtsapi32 "$<${draft_enabled}:ole32>")

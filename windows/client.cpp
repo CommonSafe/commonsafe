@@ -102,6 +102,7 @@ struct DialogState {
 #endif
     std::unique_ptr<Vault> vault = std::make_unique<Vault>();
     std::shared_ptr<UnlockWork> pending;
+    std::jthread ordinaryWorker;
     HWND passwordPrompt = nullptr;
     bool protectionReady = false;
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
@@ -136,6 +137,8 @@ struct DialogState {
     bool passwordVisible = false;
     uint64_t sampledAt = 0;
     uint64_t expires = 0;
+
+    ~DialogState() { if (pending) pending->cancelled.store(true); }
 };
 
 constexpr UINT_PTR codeTimer = 1;
@@ -529,13 +532,13 @@ static void SaveCopyEdit(HWND dialog,DialogState& state)
     EnableWindow(GetDlgItem(dialog,IDC_GO_TO_GROUP),FALSE);
     SetDlgItemTextW(dialog,IDC_STATUS,L"Authenticating and saving separate encrypted copy...");
     try {
-        std::thread([work,source,id,field,destination] {
+        state.ordinaryWorker = std::jthread([work,source,id,field,destination] {
             work->creationResult=creation::editCopy(destination,work->named->value,{*source,id,field,
                 work->copyValue.data(),work->copyLength,work->key.data(),work->keyLength},&work->cancelled);
             SecureZeroMemory(work->copyValue.data(),work->copyValue.size());
             SecureZeroMemory(work->key.data(),work->key.size());
             work->finished.store(true,std::memory_order_release);
-        }).detach();
+        });
     } catch (...) {
         state.pending.reset();
         LockVault(dialog,state);
@@ -953,9 +956,9 @@ static void OpenOrCreateWorker(const std::shared_ptr<UnlockWork>& work, const st
             work->opened = std::move(vault);
         }
     } catch (const std::bad_alloc&) {
-        // Report generic failure on the UI thread.
+        work->opened.reset();
     } catch (const std::filesystem::filesystem_error&) {
-        // Report generic failure on the UI thread.
+        work->opened.reset();
     }
     SecureZeroMemory(work->key.data(), work->key.size());
     work->finished.store(true, std::memory_order_release);
@@ -1011,7 +1014,7 @@ static void OpenVault(HWND dialog, DialogState& state
 #ifndef COMMONSAFE_EXPERIMENTAL_DRAFT
                 if (creating) file = *folder;
 #endif
-                std::thread(OpenOrCreateWorker,work,std::move(file)).detach();
+                state.ordinaryWorker = std::jthread(OpenOrCreateWorker,work,std::move(file));
                 state.pending = std::move(work);
 #ifdef COMMONSAFE_EXPERIMENTAL_DRAFT
                 UpdateDraftControls(dialog, state);

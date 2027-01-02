@@ -83,8 +83,8 @@ bool Vault::open(const std::filesystem::path& path, const uint8_t* password, siz
 void Vault::captureCopySource(std::vector<uint8_t>&& database)
 {
     if (!readOnlyRegistration()) return;
-    constexpr std::array<uint8_t,12> kdbx41{3,217,162,154,103,251,75,181,1,0,4,0};
-    if (database.size() < kdbx41.size() || !std::equal(kdbx41.begin(),kdbx41.end(),database.begin())) return;
+    if (constexpr std::array<uint8_t,12> kdbx41{3,217,162,154,103,251,75,181,1,0,4,0};
+        database.size() < kdbx41.size() || !std::equal(kdbx41.begin(),kdbx41.end(),database.begin())) return;
     try { sourceCiphertext = std::make_shared<const std::vector<uint8_t>>(std::move(database)); }
     catch (const std::bad_alloc&) { sourceCiphertext.reset(); }
 }

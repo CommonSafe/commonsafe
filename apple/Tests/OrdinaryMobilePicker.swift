@@ -24,6 +24,33 @@ enum OrdinaryMobilePicker {
         XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 5), .completed)
     }
 
+    static func cancel(_ app: XCUIApplication) throws {
+        let cancelLabel = NSPredicate(format: "label == %@", "Cancel")
+        let nativeButtons = app.buttons.matching(cancelLabel)
+        let allCancel = app.descendants(matching: .any).matching(cancelLabel)
+        guard allCancel.firstMatch.waitForExistence(timeout: 10) else { throw CocoaError(.featureUnsupported) }
+        // A large picker exposes a remote button; a compact sheet may expose only a host placeholder.
+        if let button = nativeButtons.allElementsBoundByIndex.first(where: { $0.isHittable }) ??
+            allCancel.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+            button.tap()
+        } else {
+            let header = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09))
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            header.press(forDuration: 0.1, thenDragTo: lower)
+        }
+    }
+
+    static func finishFileSelection(_ app: XCUIApplication, filename: String) throws {
+        let password = app.secureTextFields["masterPassword"]
+        if !password.waitForExistence(timeout: 5) {
+            // Some native picker runtimes require the selected row to be explicitly opened.
+            let open = app.buttons["Open"].firstMatch
+            if open.exists && open.isHittable { open.tap() }
+        }
+        XCTAssertTrue(password.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 5))
+    }
+
     static func chooseFile(_ app: XCUIApplication, choose: XCUIElement,
                            filename: String) throws {
         guard choose.waitForExistence(timeout: 5), choose.isHittable else { throw CocoaError(.fileReadUnknown) }
@@ -44,7 +71,7 @@ enum OrdinaryMobilePicker {
         }
         guard file.waitForExistence(timeout: 10), file.isHittable else { throw CocoaError(.fileReadNoSuchFile) }
         file.tap()
-        XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 10))
+        try finishFileSelection(app, filename: filename)
     }
 
 }
